@@ -10,17 +10,30 @@ namespace KetPsi.EntityFrameworkCore.Generator.Model;
 /// The properties that can be navigations: references to classes and collections of them. Which ones EF Core maps
 /// is decided at runtime from the model, so accessors are generated for every candidate of an included entity.
 /// </param>
+/// <param name="IsAbstract">
+/// Whether the type is abstract: the base of a hierarchy whose derived entities are read instead, or an error when no
+/// entity derives from it.
+/// </param>
 internal sealed record EntityShape(
     string TypeName,
     string ReaderName,
     Construction Construction,
     EquatableArray<PropertyShape> Properties,
     EquatableArray<DiagnosticInfo> Diagnostics,
-    EquatableArray<NavigationShape> Navigations = default)
+    EquatableArray<NavigationShape> Navigations = default,
+    bool IsAbstract = false)
 {
     /// <summary>Whether a reader can be generated: the entity can be constructed and every property read.</summary>
     public bool CanRead => Construction != Construction.None && Diagnostics.Count == 0;
 }
+
+/// <summary>
+/// An entity type derived from other entity types, as a table-per-hierarchy mapping has: a query of any of its base
+/// types can read rows of it, so it gets a reader and accessors whenever a base type does.
+/// </summary>
+/// <param name="BaseTypeNames">The fully qualified entity types it derives from, nearest first.</param>
+/// <param name="Shape">How to read it.</param>
+internal sealed record DerivedEntity(EquatableArray<string> BaseTypeNames, EntityShape Shape);
 
 internal enum Construction
 {

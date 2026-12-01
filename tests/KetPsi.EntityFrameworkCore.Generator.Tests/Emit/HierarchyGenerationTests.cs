@@ -1,0 +1,147 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using KetPsi.EntityFrameworkCore.Generator.Discovery;
+using KetPsi.EntityFrameworkCore.Generator.Emit;
+using KetPsi.EntityFrameworkCore.Generator.Model;
+using KetPsi.EntityFrameworkCore.Generator.Tests.Infrastructure;
+using KetPsi.EntityFrameworkCore.Infrastructure;
+
+namespace KetPsi.EntityFrameworkCore.Generator.Tests.Emit;
+
+/// <summary>Readers and navigation accessors for the types of a table-per-hierarchy mapping.</summary>
+public sealed class HierarchyGenerationTests
+{
+    private const string Model = TestSources.Usings + """
+        namespace Zoo;
+
+        public sealed class Keeper
+        {
+            public int Id { get; set; }
+            public List<Animal> Animals { get; set; } = [];
+        }
+
+        public abstract class Animal
+        {
+            public int Id { get; set; }
+            public string Name { get; set; } = "";
+            public int? KeeperId { get; set; }
+            public Keeper? Keeper { get; set; }
+        }
+
+        public class Cat : Animal
+        {
+            public int Lives { get; set; }
+        }
+
+        public class Dog : Animal
+        {
+            public string Breed { get; set; } = "";
+        }
+
+        // In the model only through its discriminator value.
+        public sealed class Puppy : Dog
+        {
+            public int AgeWeeks { get; set; }
+        }
+
+        public sealed class ZooDb : DbContext
+        {
+            public DbSet<Keeper> Keepers => Set<Keeper>();
+            public DbSet<Animal> Animals => Set<Animal>();
+            public DbSet<Cat> Cats => Set<Cat>();
+            public DbSet<Dog> Dogs => Set<Dog>();
+
+            protected override void OnModelCreating(ModelBuilder modelBuilder)
+                => modelBuilder.Entity<Animal>().HasDiscriminator<string>("Kind").HasValue<Cat>("cat").HasValue<Dog>("dog").HasValue<Puppy>("puppy");
+        }
+
+        """;
+
+    private static readonly Lazy<(GeneratorRun Run, Assembly Assembly)> Compiled = new(static () =>
+    {
+        var run = GeneratorHost.Run(GeneratorHost.Compile("Hierarchy", Model + """
+            public static class Queries
+            {
+                public static object Animals(ZooDb db) => db.Animals.AsNoTracking().ToList();
+
+                public static object Keepers(ZooDb db) => db.Keepers.Include(k => k.Animals).ToList();
+            }
+            """));
+        var assembly = run.Load();
+        RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
+        return (run, assembly);
+    });
+
+    [Fact]
+    public void AbstractRoot_IsNotAnError_AndOutputCompiles()
+    {
+        Assert.Empty(Compiled.Value.Run.Diagnostics);
+        Assert.Empty(Compiled.Value.Run.OutputProblems());
+    }
+
+    [Fact]
+    public void RootQuery_ReadsEveryConcreteType_EvenOneOnlyItsDiscriminatorNames()
+    {
+        var generated = Compiled.Value.Run.Generated(ReaderEmitter.HintName);
+
+        Assert.Contains("file sealed class Zoo_Cat_Reader", generated, StringComparison.Ordinal);
+        Assert.Contains("file sealed class Zoo_Dog_Reader", generated, StringComparison.Ordinal);
+        Assert.Contains("file sealed class Zoo_Puppy_Reader", generated, StringComparison.Ordinal);
+        Assert.DoesNotContain("Zoo_Animal_Reader", generated, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void DerivedQuery_ReadsItsOwnAndItsDerivedTypes()
+    {
+        var generated = GeneratorHost.Run(Model + """
+            public static class Queries
+            {
+                public static object Dogs(ZooDb db) => db.Dogs.AsNoTracking().ToList();
+            }
+            """).Generated(ReaderEmitter.HintName);
+
+        Assert.Contains("Zoo_Dog_Reader", generated, StringComparison.Ordinal);
+        Assert.Contains("Zoo_Puppy_Reader", generated, StringComparison.Ordinal);
+        Assert.DoesNotContain("Zoo_Cat_Reader", generated, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Zoo.Cat")]
+    [InlineData("Zoo.Dog")]
+    [InlineData("Zoo.Puppy")]
+    public void IncludedHierarchy_SetsTheInheritedNavigationOnEachConcreteType(string typeName)
+    {
+        var type = Compiled.Value.Assembly.GetType(typeName)!;
+        var keeper = Activator.CreateInstance(Compiled.Value.Assembly.GetType("Zoo.Keeper")!)!;
+        var animal = Activator.CreateInstance(type)!;
+
+        EntityNavigations.Get(type, "Keeper").SetReference(animal, keeper);
+
+        Assert.Same(keeper, type.GetProperty("Keeper")!.GetValue(animal));
+    }
+
+    [Fact]
+    public void Derived_ListsTheEntityBasesOfEachDerivedEntity_NestedOnesIncluded()
+    {
+        var compilation = GeneratorHost.Compile(TestSources.Usings + """
+            namespace App;
+
+            public static class Outer
+            {
+                public class Base { public int Id { get; set; } }
+                public class Middle : Base { }
+                public sealed class Leaf : Middle { public int Size { get; set; } }
+            }
+            """);
+
+        var derived = EntityDiscovery.Derived(
+            compilation,
+            new[] { "global::App.Outer.Base", "global::App.Outer.Leaf" }.ToEquatableArray(),
+            TestContext.Current.CancellationToken);
+
+        var leaf = Assert.Single(derived);
+        Assert.Equal("global::App.Outer.Leaf", leaf.Shape.TypeName);
+        Assert.Equal(["global::App.Outer.Base"], leaf.BaseTypeNames);
+        Assert.Equal(["Size", "Id"], leaf.Shape.Properties.Select(p => p.Name));
+    }
+}

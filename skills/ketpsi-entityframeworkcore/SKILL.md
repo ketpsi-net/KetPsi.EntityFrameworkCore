@@ -448,11 +448,18 @@ Same behavior as EF Core:
 - Comparisons and ordering on a converted column use the stored values, as in EF Core: an enum stored as a string
   orders by name, and `Score > 9` on an `int` stored as text compares text. Members of a converted value
   (`b.Id.Value == 1`) can't be translated, as in EF Core (KP2003); compare the whole value (`b.Id == id`).
-- Entities need a non-abstract class with an accessible parameterless constructor (private setters/constructors are
-  fine, KP3004). Shadow properties work.
+- Entities need a class with an accessible parameterless constructor (private setters/constructors are fine, KP3004);
+  the abstract base of a hierarchy is fine. Shadow properties work.
+- Table-per-hierarchy inheritance (EF Core's default) works as in EF Core: a set of the base type reads every row as
+  the type its discriminator names, a set of a derived type (`db.Cats`) adds the discriminator filter, and so does a
+  base whose discriminator mapping is not complete. Derived types the model names only through
+  `HasValue<T>()` or `Entity<T>()` get readers too. Includes, tracking, query filters on the root, `ExecuteDelete` and
+  `ExecuteUpdate` work across the hierarchy. A row with a discriminator no type has throws, as in EF Core. Type tests
+  inside queries (`is`, `as`, casts, `OfType<T>()`) are not translated yet.
 - Not supported yet: converters on class types other than `string` and `byte[]`, on a non-generic
   `Property("Name")`, and in `DefaultTypeMapping` for `SqlQuery` (KP3002); owned/complex types and JSON columns
-  (KP3003), inheritance, entities not mapped to a table (views count as unsupported). `SqlQuery<T>` applies no
+  (KP3003), table-per-type and table-per-concrete-type inheritance, entities not mapped to a table (views count as
+  unsupported). `SqlQuery<T>` applies no
   converters, so a result or property only a converter can store is KP1004.
 - Query filters (`HasQueryFilter`) are translated at build time with the same predicate rules (KP3005 otherwise) and
   always apply unless `IgnoreQueryFilters()` is used. Values read from the context (for example a tenant id field)

@@ -56,7 +56,8 @@ internal static class EntityShapeBuilder
             construction,
             properties.ToEquatableArray(),
             diagnostics.ToEquatableArray(),
-            navigations.ToEquatableArray());
+            navigations.ToEquatableArray(),
+            entity.IsAbstract);
     }
 
     /// <summary>

@@ -13,6 +13,12 @@ internal static class EntityDiscovery
 {
     private const string EntityMethod = "Entity";
     private const string SetMethod = "Set";
+    private const string HasValueMethod = "HasValue";
+    private const string GlobalPrefix = "global::";
+    private const string DiscriminatorBuilder = "Microsoft.EntityFrameworkCore.Metadata.Builders.DiscriminatorBuilder";
+
+    // Derived entities of referenced assemblies have no source location; their diagnostics are reported without one.
+    private static readonly LocationInfo NoLocation = new("", default, default);
 
     /// <summary>
     /// Entity types declared through types: <c>DbSet&lt;T&gt;</c> properties of DbContext types and
@@ -44,15 +50,21 @@ internal static class EntityDiscovery
         return names.ToEquatableArray();
     }
 
-    /// <summary>Whether <paramref name="node"/> may be <c>modelBuilder.Entity&lt;T&gt;()</c> or <c>Set&lt;T&gt;()</c>.</summary>
+    /// <summary>
+    /// Whether <paramref name="node"/> may be <c>modelBuilder.Entity&lt;T&gt;()</c>, <c>Set&lt;T&gt;()</c> or a
+    /// discriminator's <c>HasValue&lt;T&gt;(value)</c>.
+    /// </summary>
     public static bool IsModelCall(SyntaxNode node, CancellationToken cancellationToken)
         => node is InvocationExpressionSyntax invocation && GetGenericName(invocation) is
         {
-            Identifier.ValueText: EntityMethod or SetMethod,
+            Identifier.ValueText: EntityMethod or SetMethod or HasValueMethod,
             TypeArgumentList.Arguments.Count: 1,
         };
 
-    /// <summary>The entity type of a <c>ModelBuilder.Entity&lt;T&gt;</c> or <c>DbContext.Set&lt;T&gt;</c> call, or <see langword="null"/>.</summary>
+    /// <summary>
+    /// The entity type of a <c>ModelBuilder.Entity&lt;T&gt;</c>, <c>DbContext.Set&lt;T&gt;</c> or
+    /// <c>DiscriminatorBuilder.HasValue&lt;T&gt;</c> call, or <see langword="null"/>.
+    /// </summary>
     public static string? GetModelCallEntity(GeneratorSyntaxContext context, CancellationToken cancellationToken)
     {
         if (context.SemanticModel.GetSymbolInfo(context.Node, cancellationToken).Symbol is not IMethodSymbol method
@@ -64,7 +76,8 @@ internal static class EntityDiscovery
 
         var owner = method.ContainingType.OriginalDefinition.ToDisplayString();
         var isModelCall = (method.Name == EntityMethod && owner == KnownTypes.ModelBuilder)
-            || (method.Name == SetMethod && owner == KnownTypes.DbContext);
+            || (method.Name == SetMethod && owner == KnownTypes.DbContext)
+            || (method.Name == HasValueMethod && owner.StartsWith(DiscriminatorBuilder, StringComparison.Ordinal));
         return isModelCall ? TypeName(entityType) : null;
     }
 
@@ -81,6 +94,67 @@ internal static class EntityDiscovery
         }
 
         return names.ToEquatableArray();
+    }
+
+    /// <summary>
+    /// The entities that derive from other entities, as a table-per-hierarchy mapping's types do, with the shape each
+    /// is read with. EF Core maps a derived type only when the model names it, so the entities found are all there are.
+    /// </summary>
+    public static EquatableArray<DerivedEntity> Derived(Compilation compilation, EquatableArray<string> entities, CancellationToken cancellationToken)
+    {
+        var names = new HashSet<string>(entities, StringComparer.Ordinal);
+        var derived = new List<DerivedEntity>();
+        foreach (var name in entities)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (Resolve(compilation, name) is not { } type)
+            {
+                continue;
+            }
+
+            var bases = new List<string>();
+            for (var baseType = type.BaseType; baseType is not null && baseType.SpecialType != SpecialType.System_Object; baseType = baseType.BaseType)
+            {
+                if (names.Contains(TypeName(baseType)))
+                {
+                    bases.Add(TypeName(baseType));
+                }
+            }
+
+            if (bases.Count > 0)
+            {
+                derived.Add(new DerivedEntity(bases.ToEquatableArray(), EntityShapeBuilder.Build(type, compilation, NoLocation)));
+            }
+        }
+
+        return derived.ToEquatableArray();
+    }
+
+    // The type with a fully qualified name; nested types' names separate them with '+' in metadata. Generic entities
+    // are not resolved, and cannot be part of a hierarchy here.
+    private static INamedTypeSymbol? Resolve(Compilation compilation, string name)
+    {
+        if (!name.StartsWith(GlobalPrefix, StringComparison.Ordinal) || name.IndexOf('<') >= 0)
+        {
+            return null;
+        }
+
+        var metadataName = name.Substring(GlobalPrefix.Length);
+        while (true)
+        {
+            if (compilation.GetTypeByMetadataName(metadataName) is { } type && TypeName(type) == name)
+            {
+                return type;
+            }
+
+            var dot = metadataName.LastIndexOf('.');
+            if (dot < 0)
+            {
+                return null;
+            }
+
+            metadataName = metadataName.Substring(0, dot) + "+" + metadataName.Substring(dot + 1);
+        }
     }
 
     /// <summary>The name entity types are compared by.</summary>

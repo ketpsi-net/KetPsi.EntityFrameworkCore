@@ -302,7 +302,7 @@ internal sealed class IncludeLoader
         }
 
         var inverse = _bindEntity(navigation.TargetClrType).GetNavigation(inverseName);
-        var accessor = EntityNavigations.Get(navigation.TargetClrType, inverseName);
+        var accessor = EntityNavigations.Get(target.GetType(), inverseName);
         if (!inverse.IsCollection)
         {
             accessor.SetReference(target, source);

@@ -98,6 +98,33 @@ public sealed class HierarchyTests : IDisposable
                 SqlQuery.Where(SqlQuery.ToSqlQueryable(_zoo.Keepers), new ExistsTemplate(new CollectionTemplate(nameof(Keeper.Animals))), []),
                 [nameof(Keeper.Id), nameof(Keeper.Name)], [], static (_, _, _) => 0)));
 
+    [Fact]
+    public void DeleteOfADerivedSet_KeepsTheRowsOfItsTypes()
+    {
+        var tail = ((SqlQueryable<Cat>)SqlQuery.ToSqlQueryable(_zoo.Cats)).Tail;
+        var (entity, bind, filtersFor) = Prepare(tail);
+
+        var statement = SqlBuilder.BuildDelete(entity, tail, SqlServerDialect.Instance, null, filtersFor, bind);
+
+        Assert.EndsWith("DELETE FROM [t0] FROM [Animals] AS [t0] WHERE [t0].[Discriminator] = @p0", statement.CommandText, StringComparison.Ordinal);
+        Assert.Equal("Cat", Assert.Single(statement.Parameters).Value);
+    }
+
+    [Fact]
+    public void UpdateOfADerivedSet_KeepsTheRowsOfItsTypes()
+    {
+        var tail = ((SqlQueryable<Dog>)SqlQuery.ToSqlQueryable(_zoo.Dogs)).Tail;
+        var (entity, bind, filtersFor) = Prepare(tail);
+
+        var statement = SqlBuilder.BuildUpdate(
+            entity, tail, SqlServerDialect.Instance, null, filtersFor, [new UpdateSetter(nameof(Dog.Breed), new SlotValueTemplate(0), ["Mutt"])], bind);
+
+        Assert.EndsWith(
+            "UPDATE [t0] SET [t0].[Breed] = @p2 FROM [Animals] AS [t0] WHERE ([t0].[Discriminator] = @p0 OR [t0].[Discriminator] = @p1)",
+            statement.CommandText,
+            StringComparison.Ordinal);
+    }
+
     // --- Reading.
 
     [Fact]
@@ -177,10 +204,14 @@ public sealed class HierarchyTests : IDisposable
 
     private string Sql(QueryNode tail)
     {
-        var bind = new Func<Type, BoundEntity>(type => ModelBinder.GetEntity(_zoo.Model, type));
-        var filtersFor = QueryRunner.FiltersFor(_zoo, tail);
-        var entity = QueryRunner.RootEntity(bind, QueryRunner.RootOf(tail));
+        var (entity, bind, filtersFor) = Prepare(tail);
         return SqlBuilder.Build(entity, tail, SqlServerDialect.Instance, QueryTerminal.Rows, filters: filtersFor(entity), filtersFor: filtersFor, bindEntity: bind).CommandText;
+    }
+
+    private (BoundEntity Entity, Func<Type, BoundEntity> Bind, Func<BoundEntity, IReadOnlyList<KetPsi.EntityFrameworkCore.Filters.ResolvedQueryFilter>> FiltersFor) Prepare(QueryNode tail)
+    {
+        var bind = new Func<Type, BoundEntity>(type => ModelBinder.GetEntity(_zoo.Model, type));
+        return (QueryRunner.RootEntity(bind, QueryRunner.RootOf(tail)), bind, QueryRunner.FiltersFor(_zoo, tail));
     }
 
     // A row with the entity's columns, in order: each named column's value, null for the others.

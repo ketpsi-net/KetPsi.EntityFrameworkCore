@@ -35,7 +35,7 @@ public sealed class FakeZooContext(FakeDbConnection connection, QueryTrackingBeh
         EntityReaders.Register(new ReflectionReader<Car>());
         foreach (var type in EntityTypes.Append(typeof(Animal)))
         {
-            foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
             {
                 if (!property.PropertyType.IsValueType && property.PropertyType != typeof(string))
                 {
