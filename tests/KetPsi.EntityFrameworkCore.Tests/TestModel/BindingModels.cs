@@ -19,16 +19,6 @@ public sealed class Product
     public decimal Price { get; set; }
 }
 
-public abstract class Animal
-{
-    public int Id { get; set; }
-}
-
-public sealed class Dog : Animal
-{
-    public string Breed { get; set; } = "";
-}
-
 public sealed class Order
 {
     public int Id { get; set; }
@@ -83,15 +73,6 @@ public sealed class ConverterContext : BindingContext
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder)
         => modelBuilder.Entity<Product>().Property(p => p.Name).HasConversion(v => v.ToUpperInvariant(), v => v);
-}
-
-public sealed class InheritanceContext : BindingContext
-{
-    protected override void OnModelCreating(ModelBuilder modelBuilder)
-    {
-        modelBuilder.Entity<Animal>();
-        modelBuilder.Entity<Dog>();
-    }
 }
 
 public sealed class OwnedContext : BindingContext

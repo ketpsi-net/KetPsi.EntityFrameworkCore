@@ -25,7 +25,9 @@ internal static class QueryFilterResolver
             return [];
         }
 
+        // A hierarchy's filters are declared on its root, and apply to every type derived from it.
         var contextType = context.GetType();
+        var filterType = entity.Hierarchy?.RootClrType ?? entity.ClrType;
         var filters = new List<ResolvedQueryFilter>(entity.FilterKeys.Count);
         foreach (var key in entity.FilterKeys)
         {
@@ -34,7 +36,7 @@ internal static class QueryFilterResolver
                 continue;
             }
 
-            var registration = QueryFilters.Find(contextType, entity.ClrType, key)
+            var registration = QueryFilters.Find(contextType, filterType, key)
                 ?? throw new InvalidOperationException(string.Format(
                     CultureInfo.InvariantCulture,
                     ExceptionMessages.QueryFilterNotTranslated,

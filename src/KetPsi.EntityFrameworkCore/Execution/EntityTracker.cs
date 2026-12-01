@@ -40,7 +40,11 @@ internal sealed class EntityTracker<[DynamicallyAccessedMembers(EntityMembers.Re
         // Shadow values must be in place before attaching, so EF Core snapshots them as original values.
         foreach (var (name, ordinal, clrType) in _shadowProperties)
         {
-            entry.Property(name).CurrentValue = KeyReader.ToClrValue(row.GetValue(ordinal), clrType);
+            // A shadow property of another type of the hierarchy is not the row's.
+            if (entry.Metadata.FindProperty(name) is not null)
+            {
+                entry.Property(name).CurrentValue = KeyReader.ToClrValue(row.GetValue(ordinal), clrType);
+            }
         }
 
         entry.State = EntityState.Unchanged;

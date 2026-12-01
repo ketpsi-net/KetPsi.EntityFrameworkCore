@@ -215,7 +215,7 @@ internal sealed class IncludeLoader
         var key = keyReader.Read(row);
         if (IsTracking)
         {
-            if (segment.Operations.FindTracked(_context, key) is { } existing)
+            if (segment.FindTracked(row, _context, key) is { } existing)
             {
                 return existing;
             }
@@ -226,7 +226,11 @@ internal sealed class IncludeLoader
             // Shadow values must be in place before attaching, so EF Core snapshots them as original values.
             foreach (var (name, ordinal, clrType) in segment.ShadowProperties)
             {
-                entry.Property(name).CurrentValue = KeyReader.ToClrValue(row.GetValue(ordinal), clrType);
+                // A shadow property of another type of the hierarchy is not the row's.
+                if (entry.Metadata.FindProperty(name) is not null)
+                {
+                    entry.Property(name).CurrentValue = KeyReader.ToClrValue(row.GetValue(ordinal), clrType);
+                }
             }
 
             entry.State = EntityState.Unchanged;
@@ -235,7 +239,7 @@ internal sealed class IncludeLoader
 
         if (_tracking == QueryTrackingBehavior.NoTrackingWithIdentityResolution)
         {
-            var type = segment.Entity.ClrType;
+            var type = segment.IdentityType;
             if (!_identities.TryGetValue(type, out var identities))
             {
                 _identities.Add(type, identities = new Dictionary<object?[], object>(KeyReader.Comparer));
@@ -421,7 +425,7 @@ internal sealed class IncludeLoader
     /// <summary>Reads one entity from its columns in a row.</summary>
     private sealed class SegmentReader
     {
-        private readonly int[] _ordinals;
+        private readonly EntityMaterializer _materializer;
 
         public SegmentReader(EntitySegment segment)
         {
@@ -429,8 +433,7 @@ internal sealed class IncludeLoader
             Offset = segment.Offset;
             Parent = segment.Parent;
             Navigation = segment.Navigation;
-            Operations = EntityReaders.GetOperations(Entity.ClrType);
-            _ordinals = [.. Entity.GetOrdinals(Operations.PropertyNames).Select(o => o < 0 ? o : o + Offset)];
+            _materializer = new EntityMaterializer(Entity, Offset);
             Key = Entity.PrimaryKey is null ? null : new KeyReader(Entity, Offset);
             ShadowProperties = [.. Entity.ShadowProperties.Select(p => (p.Name, Offset + KeyReader.Ordinal(Entity, p), p.ClrType))];
             ForeignKeys = [.. Entity.ForeignKeys.Select(fk => (fk, new KeyReader(Entity, fk.Properties, Offset)))];
@@ -444,7 +447,8 @@ internal sealed class IncludeLoader
 
         public BoundNavigation? Navigation { get; }
 
-        public EntityOperations Operations { get; }
+        /// <summary>The type identities are resolved by: a hierarchy's root, whose types share one key space.</summary>
+        public Type IdentityType => Entity.Hierarchy?.RootClrType ?? Entity.ClrType;
 
         public KeyReader? Key { get; }
 
@@ -456,7 +460,9 @@ internal sealed class IncludeLoader
         /// <summary>Whether a left join found the entity: a missing one has null key columns.</summary>
         public bool IsPresent(DbDataReader row) => Key is null || !row.IsDBNull(Key.FirstOrdinal);
 
-        public object Materialize(DbDataReader row) => Operations.Read(row, _ordinals);
+        public object Materialize(DbDataReader row) => _materializer.Read(row);
+
+        public object? FindTracked(DbDataReader row, DbContext context, object?[] key) => _materializer.FindTracked(row, context, key);
     }
 
     private sealed class PairComparer : IEqualityComparer<(object Owner, object Item)>

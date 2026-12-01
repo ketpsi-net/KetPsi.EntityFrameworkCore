@@ -127,14 +127,6 @@ public sealed class ModelBinderTests
     }
 
     [Fact]
-    public void GetEntity_BaseOfHierarchy_Throws()
-        => Assert.Throws<NotSupportedException>(Bind<InheritanceContext, Animal>);
-
-    [Fact]
-    public void GetEntity_DerivedInHierarchy_Throws()
-        => Assert.Throws<NotSupportedException>(Bind<InheritanceContext, Dog>);
-
-    [Fact]
     public void GetEntity_OwnerOfOwnedType_Throws()
         => Assert.Throws<NotSupportedException>(Bind<OwnedContext, Order>);
 
