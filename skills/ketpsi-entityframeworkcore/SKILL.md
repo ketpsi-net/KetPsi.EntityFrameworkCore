@@ -453,11 +453,13 @@ Same behavior as EF Core:
 - Table-per-hierarchy inheritance (EF Core's default) works as in EF Core: a set of the base type reads every row as
   the type its discriminator names, a set of a derived type (`db.Cats`) adds the discriminator filter, and so does a
   base whose discriminator mapping is not complete. Derived types the model names only through
-  `HasValue<T>()` or `Entity<T>()` get readers too. Includes, tracking, query filters on the root, `ExecuteDelete` and
+  `HasValue<T>()` or `Entity<T>()` get readers too, and so do classes derived from an entity in a referenced project
+  (a model project), since its model may map them. Includes, tracking, query filters on the root, `ExecuteDelete` and
   `ExecuteUpdate` work across the hierarchy. A row with a discriminator no type has throws, as in EF Core.
 - Type tests read the discriminator, as in EF Core: `a is Cat`, `!(a is Cat)`, `a.GetType() == typeof(Dog)` (that type
   only), `OfType<Cat>()` on a query or on a collection navigation (`k.Animals.OfType<Cat>().Any(...)`), and
-  `EF.Property<string>(a, "Discriminator")`. A derived type's property is read through a cast in a predicate, an
+  `EF.Property<string>(a, "Discriminator")` (`EF.Property` works for any property, shadow ones included, in predicates
+  and orderings). A derived type's property is read through a cast in a predicate, an
   ordering or a projection: `((Cat)a).Lives`, `(a as Dog)!.Breed`; `Select(a => a as Cat)` is null for other types. Expression trees have no patterns, so `is not`, `is Cat or Dog` and
   `is Cat c` don't compile in a query; use `!(a is Cat)` and `||`.
 - When sibling types both have a property of the same name (`Cat.Color`, `Dog.Color`), a query of their base must

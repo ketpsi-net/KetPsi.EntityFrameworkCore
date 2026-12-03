@@ -97,37 +97,78 @@ internal static class EntityDiscovery
     }
 
     /// <summary>
-    /// The entities that derive from other entities, as a table-per-hierarchy mapping's types do, with the shape each
-    /// is read with. EF Core maps a derived type only when the model names it, so the entities found are all there are.
+    /// The entities with those that derive from other entities, as a table-per-hierarchy mapping's types do, and the
+    /// shape each derived one is read with. A class derived from an entity is one too when a model the generator can't
+    /// see, such as one in a referenced project, may map it: it is inferred.
     /// </summary>
-    public static EquatableArray<DerivedEntity> Derived(Compilation compilation, EquatableArray<string> entities, CancellationToken cancellationToken)
+    public static EntityModel Model(Compilation compilation, EquatableArray<string> entities, CancellationToken cancellationToken)
     {
-        var names = new HashSet<string>(entities, StringComparer.Ordinal);
-        var derived = new List<DerivedEntity>();
-        foreach (var name in entities)
+        var named = new HashSet<string>(entities, StringComparer.Ordinal);
+        var classes = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
+        CollectDerivedClasses(compilation.Assembly.GlobalNamespace, classes, cancellationToken);
+        foreach (var assembly in compilation.SourceModule.ReferencedAssemblySymbols)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (Resolve(compilation, name) is not { } type)
+            if (UsesEntityFrameworkCore(assembly))
             {
-                continue;
-            }
-
-            var bases = new List<string>();
-            for (var baseType = type.BaseType; baseType is not null && baseType.SpecialType != SpecialType.System_Object; baseType = baseType.BaseType)
-            {
-                if (names.Contains(TypeName(baseType)))
-                {
-                    bases.Add(TypeName(baseType));
-                }
-            }
-
-            if (bases.Count > 0)
-            {
-                derived.Add(new DerivedEntity(bases.ToEquatableArray(), EntityShapeBuilder.Build(type, compilation, NoLocation)));
+                CollectDerivedClasses(assembly.GlobalNamespace, classes, cancellationToken);
             }
         }
 
-        return derived.ToEquatableArray();
+        foreach (var name in entities)
+        {
+            if (!classes.ContainsKey(name) && Resolve(compilation, name) is { BaseType: { SpecialType: not SpecialType.System_Object } } type)
+            {
+                classes.Add(name, type);
+            }
+        }
+
+        // The classes with an entity among their bases are entities of its hierarchy.
+        var hierarchy = new HashSet<string>(
+            classes.Where(c => Bases(c.Value).Any(named.Contains)).Select(static c => c.Key),
+            StringComparer.Ordinal);
+        var derived = new List<DerivedEntity>();
+        foreach (var name in hierarchy.OrderBy(static n => n, StringComparer.Ordinal))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var type = classes[name];
+            var bases = Bases(type).Where(b => named.Contains(b) || hierarchy.Contains(b)).ToEquatableArray();
+            derived.Add(new DerivedEntity(bases, EntityShapeBuilder.Build(type, compilation, NoLocation), Inferred: !named.Contains(name)));
+        }
+
+        named.UnionWith(hierarchy);
+        return new EntityModel(named.OrderBy(static n => n, StringComparer.Ordinal).ToEquatableArray(), derived.ToEquatableArray());
+    }
+
+    // The names of a type's base classes, nearest first, object excluded.
+    private static IEnumerable<string> Bases(INamedTypeSymbol type)
+    {
+        for (var baseType = type.BaseType; baseType is not null && baseType.SpecialType != SpecialType.System_Object; baseType = baseType.BaseType)
+        {
+            yield return TypeName(baseType);
+        }
+    }
+
+    // Non-generic classes with a base class other than object, nested ones included.
+    private static void CollectDerivedClasses(INamespaceOrTypeSymbol container, Dictionary<string, INamedTypeSymbol> classes, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (container is INamespaceSymbol @namespace)
+        {
+            foreach (var member in @namespace.GetNamespaceMembers())
+            {
+                CollectDerivedClasses(member, classes, cancellationToken);
+            }
+        }
+
+        foreach (var type in container.GetTypeMembers())
+        {
+            if (type is { TypeKind: TypeKind.Class, IsStatic: false, IsGenericType: false, BaseType: { SpecialType: not SpecialType.System_Object } })
+            {
+                classes[TypeName(type)] = type;
+            }
+
+            CollectDerivedClasses(type, classes, cancellationToken);
+        }
     }
 
     // The type with a fully qualified name; nested types' names separate them with '+' in metadata. Generic entities

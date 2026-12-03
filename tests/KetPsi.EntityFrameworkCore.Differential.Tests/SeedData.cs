@@ -125,6 +125,26 @@ internal static class SeedData
 
     public static DateTime GadgetDay(int day) => new(2026, 1, day);
 
+    // A shelter without pets.
+    public static IEnumerable<Shelter> Shelters() =>
+    [
+        new() { Id = 1, Name = "North" },
+        new() { Id = 2, Name = "South" },
+        new() { Id = 3, Name = "Empty" },
+    ];
+
+    // Each type of the hierarchy, a dog and a cat of the same color (stored in different columns), a pet without a
+    // shelter, null colors, and a pet the root's filter hides.
+    public static IEnumerable<Pet> Pets() =>
+    [
+        new Cat { Id = 1, Name = "Tom", Lives = 9, Color = "black", ShelterId = 1 },
+        new Dog { Id = 2, Name = "Rex", Breed = "Lab", Color = "brown", ShelterId = 1 },
+        new Puppy { Id = 3, Name = "Bit", Breed = "Pug", Color = "black", AgeWeeks = 8, ShelterId = 2 },
+        new Cat { Id = 4, Name = "Kit", Lives = 3, Color = null, ShelterId = 2 },
+        new Dog { Id = 5, Name = "Ace", Breed = "Pug", Color = null, ShelterId = null },
+        new Cat { Id = 6, Name = "_Ghost", Lives = 7, Color = "white", ShelterId = 1 },
+    ];
+
     public static Guid ExternalId(int id) => new($"00000000-0000-0000-0000-{id:D12}");
 
     public static int Revision(int id) => id * 10;

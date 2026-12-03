@@ -33,7 +33,16 @@ internal sealed record EntityShape(
 /// </summary>
 /// <param name="BaseTypeNames">The fully qualified entity types it derives from, nearest first.</param>
 /// <param name="Shape">How to read it.</param>
-internal sealed record DerivedEntity(EquatableArray<string> BaseTypeNames, EntityShape Shape);
+/// <param name="Inferred">
+/// Whether no model call or <c>DbSet</c> the generator sees names it: a class derived from an entity, which a model in
+/// another project can map. It gets a reader when it can have one, and reports nothing, since it may not be mapped.
+/// </param>
+internal sealed record DerivedEntity(EquatableArray<string> BaseTypeNames, EntityShape Shape, bool Inferred = false);
+
+/// <summary>The entity types, and those of them that derive from other entity types.</summary>
+/// <param name="Names">Every entity type, the inferred derived ones included, sorted.</param>
+/// <param name="Derived">The entity types that derive from other entity types.</param>
+internal sealed record EntityModel(EquatableArray<string> Names, EquatableArray<DerivedEntity> Derived);
 
 internal enum Construction
 {

@@ -38,9 +38,13 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
             .CreateSyntaxProvider(EntityDiscovery.IsModelCall, EntityDiscovery.GetModelCallEntity)
             .Where(static name => name is not null)
             .Collect();
-        var entities = symbolEntities
+        var entityModel = symbolEntities
             .Combine(modelCallEntities)
-            .Select(static (pair, _) => EntityDiscovery.Merge(pair.Left, pair.Right));
+            .Select(static (pair, _) => EntityDiscovery.Merge(pair.Left, pair.Right))
+            .Combine(context.CompilationProvider)
+            .Select(static (pair, ct) => EntityDiscovery.Model(pair.Right, pair.Left, ct));
+        var entities = entityModel.Select(static (model, _) => model.Names);
+        var derivedEntities = entityModel.Select(static (model, _) => model.Derived);
 
         var invocationSites = context.SyntaxProvider
             .CreateSyntaxProvider(CallSiteAnalyzer.IsCandidate, CallSiteAnalyzer.Analyze)
@@ -56,9 +60,6 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
         var entitySites = callSites
             .Combine(entities)
             .Select(static (pair, _) => ForEntities(pair.Left, pair.Right));
-        var derivedEntities = entities
-            .Combine(context.CompilationProvider)
-            .Select(static (pair, ct) => EntityDiscovery.Derived(pair.Right, pair.Left, ct));
 
         var interceptorsEnabled = context.AnalyzerConfigOptionsProvider
             .Select(static (options, _) => InterceptorsEnabled(options.GlobalOptions));
@@ -191,8 +192,12 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
     {
         var entities = ReadableEntities(sites, derived);
 
-        // An abstract base with derived entities is read as them, which report their own problems.
-        foreach (var diagnostic in entities.Where(e => !(e.IsAbstract && HasDerived(e, derived))).SelectMany(static e => e.Diagnostics))
+        // An abstract base with derived entities is read as them, which report their own problems; an inferred derived
+        // class may not be mapped, so it reports nothing and is read only when it can be.
+        var inferred = new HashSet<string>(derived.Where(static d => d.Inferred).Select(static d => d.Shape.TypeName), StringComparer.Ordinal);
+        foreach (var diagnostic in entities
+            .Where(e => !(e.IsAbstract && HasDerived(e, derived)) && !inferred.Contains(e.TypeName))
+            .SelectMany(static e => e.Diagnostics))
         {
             context.ReportDiagnostic(diagnostic.ToDiagnostic());
         }

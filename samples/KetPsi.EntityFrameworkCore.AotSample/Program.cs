@@ -555,6 +555,22 @@ await CheckAsync(
     },
     "1,2,3|1:2024:5.0:DUNE;5:2024:3.6:NEUROMANCER;6:2024:6.0:KIND OF BLUE;8:2024:4.4:FOUNDATION|False:4;True:4|2:13,1");
 
+await CheckAsync(
+    "Table-per-hierarchy: each row as its type, derived sets, type tests, casts and tracking",
+    db =>
+    {
+        var types = string.Join(",", db.Pets.AsNoTracking().OrderBy(p => p.Id).ToList().Select(p => p.GetType().Name));
+        var dogs = string.Join(",", db.Dogs.AsNoTracking().OrderBy(d => d.Id).ToList().Select(d => d.Id + ":" + d.Color));
+        var cats = string.Join(",", db.Pets.AsNoTracking().Where(p => p is Cat && ((Cat)p).Lives > 5).Select(p => p.Id).ToList());
+        var exact = string.Join(",", db.Pets.AsNoTracking().Where(p => p.GetType() == typeof(Dog) || (p as Dog)!.Color == "black").OrderBy(p => p.Id).Select(p => p.Id).ToList());
+        var puppies = string.Join(",", db.Pets.OfType<Puppy>().AsNoTracking().ToList().Select(p => p.AgeWeeks));
+        var asCats = db.Pets.AsNoTracking().OrderBy(p => p.Id).Select(p => p as Cat).ToList().Count(c => c is not null);
+        var tracked = db.Pets.Where(p => p.Id == 3).ToList();
+        var discriminator = db.Entry(tracked[0]).Property("Discriminator").CurrentValue;
+        return Task.FromResult($"{types}|{dogs}|{cats}|{exact}|{puppies}|{asCats}|{discriminator}");
+    },
+    "Cat,Dog,Puppy,Cat|2:brown,3:black|1|2,3|8|2|Puppy");
+
 var title = "dune";
 var cheapest = 10m;
 await CheckAsync(

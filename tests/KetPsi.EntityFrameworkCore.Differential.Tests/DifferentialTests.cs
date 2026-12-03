@@ -719,6 +719,39 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             { "GadgetRoundingHalves", [] },
             { "GadgetComputedMembersInSql", ["!"] },
             { "DistinctGadgetYears", [] },
+            { "Pets", [] },
+            { "PetsTracked", [] },
+            { "Dogs", [] },
+            { "CatsOrderedByLives", [] },
+            { "PetsIgnoringFilters", [] },
+            { "PetsThatAreCats", [] },
+            { "PetsThatAreNotDogs", [] },
+            { "PetsThatAreCatsOrPuppies", [] },
+            { "PetsExactlyDogs", [] },
+            { "PetsNotExactlyDogs", [] },
+            { "PetsOfTypeDog", [] },
+            { "PetsNotNamedOfTypeCat", ["Tom"] },
+            { "PetsOfTypePuppyYoungerThan", [10] },
+            { "PetsWithMoreLivesThan", [5] },
+            { "PetsWithDogColor", ["black"] },
+            { "PetsWithCatColor", ["black"] },
+            { "DogsWithColor", ["brown"] },
+            { "PetsOrderedByLives", [] },
+            { "PetsByDiscriminator", ["Puppy"] },
+            { "PetsByDiscriminator", ["Cat"] },
+            { "PetsAsCats", [] },
+            { "PetsAsCatsTracked", [] },
+            { "PetLives", [] },
+            { "PetLivesNotNullable", [] },
+            { "SheltersWithCatsOfLives", [5] },
+            { "SheltersWithCatsOfLives", [1] },
+            { "SheltersWithDogs", [] },
+            { "SheltersWithPets", [] },
+            { "SheltersWithPetsTracked", [] },
+            { "PetsWithShelter", [] },
+            { "CountDogs", [] },
+            { "DeletePuppies", [] },
+            { "DeleteDogs", [] },
         };
 
 #if NET10_0_OR_GREATER
@@ -776,6 +809,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "FromSqlTracked()", "FromSqlAsWrittenTracked()",
         "TicketsTracked()", "FindTicket(2)", "FindTicketTwice(3)", "TicketsWithNotesTracked()", "LoadModifySaveTicket(3)",
         "BlogsWithPostsTracked()", "BlogsAndPostsTracked()", "UpdateTrackedGadget()",
+        "PetsTracked()", "PetsAsCatsTracked()", "SheltersWithPetsTracked()",
     };
 
     // Queries whose results have a defined order; other results are compared sorted by Id.
@@ -795,6 +829,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "GadgetsOrderedByLowerName", "GadgetsOrderedByDiscount", "GadgetsOrderedByCategoryAndName", "GadgetsOrderedByVariable",
         "GadgetsPagedByTotal", "AuthorsOrderedByBlogCount", "BlogsOrderedByPostCount", "BlogsPagedByPostCount",
         "CategoriesOrderedByAverageRating", "BlogCountsPaged", "BlogPostsPaged", "GadgetMonthsPaged", "GadgetsOrderedByMonthAndDay", "GadgetsOrderedByDistanceFromTen",
+        "CatsOrderedByLives", "PetsOrderedByLives",
     };
 
     private static string Key(string query, object?[] arguments)
@@ -854,7 +889,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         if (value is IEnumerable rows and not string && !OrderedQueries.Contains(query))
         {
             var items = rows.Cast<object?>().ToList();
-            value = items.TrueForAll(static r => r is Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory)
+            value = items.TrueForAll(static r => r is Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet)
                 ? items.OrderBy(r => KeyOf(r!)).ToList()
                 : items.OrderBy(SortKey, StringComparer.Ordinal).ToList();
         }
@@ -890,7 +925,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
     private static string SortKey(object? value) => value switch
     {
         null => "",
-        Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory => value.GetType().Name + "#" + KeyOf(value).ToString("D6", CultureInfo.InvariantCulture),
+        Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet => value.GetType().Name + "#" + KeyOf(value).ToString("D6", CultureInfo.InvariantCulture),
         _ when IsScalar(value) => Scalar(value),
         System.Runtime.CompilerServices.ITuple tuple => string.Join("|", Enumerable.Range(0, tuple.Length).Select(i => SortKey(tuple[i]))),
         _ when GroupingKey(value) is { } grouping => "group|" + SortKey(grouping.Key),
@@ -938,6 +973,8 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         TicketNote note => note.Id,
         Gadget gadget => gadget.Id,
         GadgetCategory category => category.Id,
+        Shelter shelter => shelter.Id,
+        Pet pet => pet.Id,
         _ => throw new ArgumentException(entity.GetType().Name, nameof(entity)),
     };
 
@@ -946,7 +983,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
     // point at each other, which collection types hold them, and in what order.
     private static string Describe(object? value)
     {
-        if (value is null or Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory)
+        if (value is null or Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet)
         {
             return value is null ? "null" : new Graph().Describe([value]);
         }
@@ -977,6 +1014,10 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             CultureInfo.InvariantCulture,
             $"{g.Id}|{g.Name}|{g.Code ?? "null"}|{g.Note ?? "null"}|{g.Price:0.00}|{g.Cost?.ToString("0.00", CultureInfo.InvariantCulture) ?? "null"}|{g.Quantity}|{g.Discount?.ToString(CultureInfo.InvariantCulture) ?? "null"}|{g.Stock}|{g.Views}|{g.Rating:R}|{g.CreatedAt:O}|{g.ShippedAt?.ToString("O", CultureInfo.InvariantCulture) ?? "null"}|{g.IsActive}|{g.IsFeatured?.ToString() ?? "null"}|{g.Shade}|{g.CategoryId}"),
         GadgetCategory c => string.Create(CultureInfo.InvariantCulture, $"{c.Id}|{c.Name}|{c.Prefix ?? "null"}"),
+        Shelter s => string.Create(CultureInfo.InvariantCulture, $"{s.Id}|{s.Name}"),
+        Cat c => string.Create(CultureInfo.InvariantCulture, $"{c.Id}|{c.Name}|{c.ShelterId?.ToString(CultureInfo.InvariantCulture) ?? "null"}|{c.Lives}|{c.Color ?? "null"}"),
+        Puppy p => string.Create(CultureInfo.InvariantCulture, $"{p.Id}|{p.Name}|{p.ShelterId?.ToString(CultureInfo.InvariantCulture) ?? "null"}|{p.Breed}|{p.Color ?? "null"}|{p.AgeWeeks}"),
+        Dog d => string.Create(CultureInfo.InvariantCulture, $"{d.Id}|{d.Name}|{d.ShelterId?.ToString(CultureInfo.InvariantCulture) ?? "null"}|{d.Breed}|{d.Color ?? "null"}"),
         _ => throw new ArgumentException(entity.GetType().Name, nameof(entity)),
     };
 
@@ -1007,6 +1048,8 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             TicketNote note => $"|ticket={Ref(note.Ticket)}",
             Gadget gadget => $"|category={Ref(gadget.Category)}",
             GadgetCategory category => $"|gadgets={Collection(category.Gadgets)}",
+            Shelter shelter => $"|pets={Collection(shelter.Pets)}",
+            Pet pet => $"|shelter={Ref(pet.Shelter)}",
             _ => "",
         };
 
@@ -1015,7 +1058,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         private string Value(object? value) => value switch
         {
             null => "null",
-            Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory => Ref(value),
+            Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet => Ref(value),
             _ when IsScalar(value) => Scalar(value),
             System.Runtime.CompilerServices.ITuple tuple => "(" + string.Join(",", Enumerable.Range(0, tuple.Length).Select(i => Value(tuple[i]))) + ")",
             _ when GroupingKey(value) is { } grouping => "group " + Value(grouping.Key) + "[" + string.Join(",", grouping.Elements.Select(Value)) + "]",

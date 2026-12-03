@@ -37,6 +37,10 @@ try {
             '--nativeaot')
 
         Write-Host "Generating the compiled model for $framework"
+
+        # A current dotnet-ef runs on .NET 10 or later; the net9.0 app's design-time host rolls forward to it, and
+        # still generates the model with the app's own EF Core 9 Design package.
+        $env:DOTNET_ROLL_FORWARD = if ($framework -eq 'net9.0') { 'LatestMajor' } else { $null }
         & dotnet @arguments
         if ($LASTEXITCODE -ne 0) {
             throw "dotnet ef failed for $framework"
@@ -45,4 +49,5 @@ try {
 }
 finally {
     Remove-Item Env:KetPsiDesignTime
+    Remove-Item Env:DOTNET_ROLL_FORWARD -ErrorAction SilentlyContinue
 }

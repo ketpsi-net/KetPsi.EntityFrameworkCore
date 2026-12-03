@@ -36,6 +36,8 @@ public sealed class SqlServerFixture : IAsyncLifetime
         db.TicketNotes.AddRange(SeedData.TicketNotes());
         db.GadgetCategories.AddRange(SeedData.GadgetCategories());
         db.Gadgets.AddRange(SeedData.Gadgets());
+        db.Shelters.AddRange(SeedData.Shelters());
+        db.Pets.AddRange(SeedData.Pets());
 
         await db.SaveChangesAsync();
     }

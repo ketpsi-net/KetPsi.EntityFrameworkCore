@@ -209,14 +209,18 @@ public sealed class HierarchyGenerationTests
             }
             """);
 
-        var derived = EntityDiscovery.Derived(
+        var model = EntityDiscovery.Model(
             compilation,
             new[] { "global::App.Outer.Base", "global::App.Outer.Leaf" }.ToEquatableArray(),
             TestContext.Current.CancellationToken);
 
-        var leaf = Assert.Single(derived);
-        Assert.Equal("global::App.Outer.Leaf", leaf.Shape.TypeName);
-        Assert.Equal(["global::App.Outer.Base"], leaf.BaseTypeNames);
+        // Middle derives from an entity without being named: it is inferred, as a model elsewhere may map it.
+        Assert.Equal(["global::App.Outer.Base", "global::App.Outer.Leaf", "global::App.Outer.Middle"], model.Names);
+        Assert.Equal(
+            [("global::App.Outer.Leaf", false), ("global::App.Outer.Middle", true)],
+            model.Derived.Select(d => (d.Shape.TypeName, d.Inferred)));
+        var leaf = model.Derived[0];
+        Assert.Equal(["global::App.Outer.Middle", "global::App.Outer.Base"], leaf.BaseTypeNames);
         Assert.Equal(["Size", "Id"], leaf.Shape.Properties.Select(p => p.Name));
     }
 }
