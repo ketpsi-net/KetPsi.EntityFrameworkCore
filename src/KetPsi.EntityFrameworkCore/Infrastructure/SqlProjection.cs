@@ -334,6 +334,23 @@ public static class SqlProjection
         return Infrastructure.SqlQuery.Joined(query.Context, query.Tail, inner, outerKeys, innerKeys, propertyNames, entityPaths, reader);
     }
 
+    /// <summary>Appends a join of <paramref name="kind"/> after a projection the generator reads through.</summary>
+    /// <exception cref="InvalidOperationException">The inner query belongs to another context.</exception>
+    public static IQueryable<TResult> Join<TOuter, [DynamicallyAccessedMembers(EntityMembers.Required)] TInner, TResult>(
+        IQueryable<TOuter> outer,
+        IEnumerable<TInner> inner,
+        JoinKind kind,
+        IReadOnlyList<string> outerKeys,
+        IReadOnlyList<string> innerKeys,
+        IReadOnlyList<string> propertyNames,
+        IReadOnlyList<string> entityPaths,
+        ProjectionReader<TResult> reader)
+        where TInner : class
+    {
+        var query = ToProjected(outer);
+        return Infrastructure.SqlQuery.Joined(query.Context, query.Tail, inner, outerKeys, innerKeys, propertyNames, entityPaths, reader, kind);
+    }
+
     private static ProjectedQueryable<T> AppendOrder<T>(IQueryable<T> source, string propertyPath, bool descending, bool isThenBy)
     {
         ArgumentException.ThrowIfNullOrEmpty(propertyPath);

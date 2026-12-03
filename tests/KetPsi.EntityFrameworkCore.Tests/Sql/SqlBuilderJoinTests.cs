@@ -130,15 +130,97 @@ public sealed class SqlBuilderJoinTests : IDisposable
         Assert.True(IgnoredQueryFilters.FromChain(joined.Tail).All);
     }
 
+    // --- Left joins: GroupJoin followed by SelectMany of DefaultIfEmpty, and LeftJoin.
+
+    [Fact]
+    public void LeftJoin_KeepsOuterRowsWithoutAMatch()
+        => Assert.Equal(
+            "SELECT [t0].[Id], [t1].[Name] FROM [Book] AS [t0] LEFT JOIN [Writer] AS [t1] ON [t0].[WriterId] = [t1].[Id]",
+            Sql(Join(Query<Book>(), Query<Writer>(), ["WriterId"], ["Id"], ["Id", "$0.Name"], kind: JoinKind.Left)));
+
+    [Fact]
+    public void LeftJoin_FiltersTheJoinedRowsInOn_SoTheOuterRowsStay()
+    {
+        var inner = Where(Query<Writer>(), new ComparisonTemplate(nameof(Writer.Name), ComparisonOperator.NotEqual, 0), "Ann");
+        var hidden = new ComparisonTemplate(nameof(Writer.Name), ComparisonOperator.NotEqual, 0);
+
+        Assert.Equal(
+            "SELECT [t0].[Id] FROM [Book] AS [t0] LEFT JOIN [Writer] AS [t1] ON [t0].[WriterId] = [t1].[Id] AND [t1].[Name] <> @p0 AND [t1].[Name] <> @p1",
+            Sql(
+                Join(Query<Book>(), inner, ["WriterId"], ["Id"], ["Id"], kind: JoinKind.Left),
+                entity => entity.ClrType == typeof(Writer) ? [new ResolvedQueryFilter(Key: null, hidden, ["hidden"])] : []));
+    }
+
+    [Fact]
+    public void LeftJoin_InnerPredicateThroughANavigation_Throws()
+        => Assert.Throws<NotSupportedException>(() => Sql(Join(
+            Query<Book>(), Where(Query<Writer>(), new NullCheckTemplate(nameof(Writer.Profile), isNull: false)), ["WriterId"], ["Id"], ["Id"], kind: JoinKind.Left)));
+
+    [Fact]
+    public void LeftJoin_TestOfTheMissingEntity_ReadsItsKey()
+    {
+        var pair = Join(Query<Book>(), Query<Writer>(), ["WriterId"], ["Id"], [], ["", "$0"], JoinKind.Left);
+
+        Assert.EndsWith(
+            " WHERE [t1].[Id] IS NULL",
+            Sql(SqlProjection.Where(pair, new NullCheckTemplate("$0", isNull: true), [])),
+            StringComparison.Ordinal);
+        Assert.EndsWith(
+            " WHERE [t1].[Id] IS NOT NULL",
+            Sql(SqlProjection.Where(pair, new NullCheckTemplate("$0", isNull: false), [])),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LeftJoin_AfterAnotherJoin_ReadsItsEntity()
+    {
+        var pair = Join(Query<Book>(), Query<Writer>(), ["WriterId"], ["Id"], [], ["", "$0"], JoinKind.Left);
+        var second = SqlProjection.Join(pair, Query<WriterProfile>(), JoinKind.Left, ["$0.Id"], ["WriterId"], ["Id", "$1.Id"], [], static (_, _, _) => 0);
+
+        Assert.Equal(
+            "SELECT [t0].[Id], [t2].[Id] FROM [Book] AS [t0] LEFT JOIN [Writer] AS [t1] ON [t0].[WriterId] = [t1].[Id] " +
+            "LEFT JOIN [WriterProfile] AS [t2] ON [t1].[Id] = [t2].[WriterId]",
+            Sql(second));
+    }
+
+    // --- Cross joins: SelectMany of another set.
+
+    [Fact]
+    public void CrossJoin_PairsEveryRow_AndFiltersTheJoinedRowsInWhere()
+    {
+        var inner = Where(Query<Writer>(), new ComparisonTemplate(nameof(Writer.Name), ComparisonOperator.NotEqual, 0), "Ann");
+        var hidden = new ComparisonTemplate(nameof(Writer.Name), ComparisonOperator.NotEqual, 0);
+
+        Assert.Equal(
+            "SELECT [t0].[Id], [t1].[Id] FROM [Book] AS [t0] CROSS JOIN [Writer] AS [t1] WHERE [t1].[Name] <> @p0 AND [t1].[Name] <> @p1",
+            Sql(
+                Join(Query<Book>(), inner, [], [], ["Id", "$0.Id"], kind: JoinKind.Cross),
+                entity => entity.ClrType == typeof(Writer) ? [new ResolvedQueryFilter(Key: null, hidden, ["hidden"])] : []));
+    }
+
+    [Fact]
+    public void CrossJoin_WithKeys_Throws()
+        => Assert.Throws<ArgumentException>(() => Join(Query<Book>(), Query<Writer>(), ["WriterId"], ["Id"], ["Id"], kind: JoinKind.Cross));
+
+    [Fact]
+    public void KeyedJoin_WithoutKeys_Throws()
+        => Assert.Throws<ArgumentException>(() => Join(Query<Book>(), Query<Writer>(), [], [], ["Id"], kind: JoinKind.Left));
+
     private static IQueryable<T> Where<T>(IQueryable<T> source, PredicateTemplate predicate, params object?[] values)
         where T : class
         => SqlQuery.Where(source, predicate, values);
 
     private static IQueryable<int> Join<TOuter, TInner>(
-        IQueryable<TOuter> outer, IQueryable<TInner> inner, string[] outerKeys, string[] innerKeys, string[] propertyNames, string[]? entityPaths = null)
+        IQueryable<TOuter> outer,
+        IQueryable<TInner> inner,
+        string[] outerKeys,
+        string[] innerKeys,
+        string[] propertyNames,
+        string[]? entityPaths = null,
+        JoinKind kind = JoinKind.Inner)
         where TOuter : class
         where TInner : class
-        => SqlQuery.Join(outer, inner, outerKeys, innerKeys, propertyNames, entityPaths ?? [], static (_, _, _) => 0);
+        => SqlQuery.Join(outer, inner, kind, outerKeys, innerKeys, propertyNames, entityPaths ?? [], static (_, _, _) => 0);
 
     private string Sql<T>(
         IQueryable<T> query, Func<BoundEntity, IReadOnlyList<ResolvedQueryFilter>>? filtersFor = null, QueryTerminal terminal = QueryTerminal.Rows)

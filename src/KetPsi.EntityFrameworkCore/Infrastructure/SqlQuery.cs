@@ -412,6 +412,36 @@ public static class SqlQuery
         return Joined(query.Context, query.Tail, inner, outerKeys, innerKeys, propertyNames, entityPaths, reader);
     }
 
+    /// <summary>
+    /// Appends a join of <paramref name="kind"/> with its result selector, which is a projection of both entities:
+    /// <c>GroupJoin</c> followed by <c>SelectMany</c>, <c>LeftJoin</c>, or a cross join. A left join's missing inner
+    /// entity is <see langword="null"/>, and its non-nullable columns read as EF Core reads them.
+    /// </summary>
+    /// <param name="outer">The entity query.</param>
+    /// <param name="inner">The joined entity query: a set with filters, of the same context.</param>
+    /// <param name="kind">How the rows combine.</param>
+    /// <param name="outerKeys">The paths of the outer key parts; none for a cross join.</param>
+    /// <param name="innerKeys">The inner entity's key properties, one for each outer key part.</param>
+    /// <param name="propertyNames">The property paths the reader reads; those of the inner entity start with its join path.</param>
+    /// <param name="entityPaths">The paths of the entities the reader uses.</param>
+    /// <param name="reader">Builds each result.</param>
+    /// <exception cref="InvalidOperationException">The inner query belongs to another context.</exception>
+    public static IQueryable<TResult> Join<[DynamicallyAccessedMembers(EntityMembers.Required)] TOuter, [DynamicallyAccessedMembers(EntityMembers.Required)] TInner, TResult>(
+        IQueryable<TOuter> outer,
+        IEnumerable<TInner> inner,
+        JoinKind kind,
+        IReadOnlyList<string> outerKeys,
+        IReadOnlyList<string> innerKeys,
+        IReadOnlyList<string> propertyNames,
+        IReadOnlyList<string> entityPaths,
+        ProjectionReader<TResult> reader)
+        where TOuter : class
+        where TInner : class
+    {
+        var query = ToSqlQueryable(outer);
+        return Joined(query.Context, query.Tail, inner, outerKeys, innerKeys, propertyNames, entityPaths, reader, kind);
+    }
+
     internal static ProjectedQueryable<TResult> Joined<[DynamicallyAccessedMembers(EntityMembers.Required)] TInner, TResult>(
         DbContext context,
         QueryNode tail,
@@ -420,7 +450,8 @@ public static class SqlQuery
         IReadOnlyList<string> innerKeys,
         IReadOnlyList<string> propertyNames,
         IReadOnlyList<string> entityPaths,
-        ProjectionReader<TResult> reader)
+        ProjectionReader<TResult> reader,
+        JoinKind kind = JoinKind.Inner)
         where TInner : class
     {
         ArgumentNullException.ThrowIfNull(inner);
@@ -429,10 +460,15 @@ public static class SqlQuery
         ArgumentNullException.ThrowIfNull(propertyNames);
         ArgumentNullException.ThrowIfNull(entityPaths);
         ArgumentNullException.ThrowIfNull(reader);
-        if (outerKeys.Count == 0 || outerKeys.Count != innerKeys.Count)
+        if (kind == JoinKind.Cross ? outerKeys.Count + innerKeys.Count != 0 : outerKeys.Count == 0 || outerKeys.Count != innerKeys.Count)
         {
             throw new ArgumentException(
-                string.Format(CultureInfo.InvariantCulture, ExceptionMessages.JoinKeysMismatch, outerKeys.Count, innerKeys.Count), nameof(innerKeys));
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    kind == JoinKind.Cross ? ExceptionMessages.CrossJoinWithKeys : ExceptionMessages.JoinKeysMismatch,
+                    outerKeys.Count,
+                    innerKeys.Count),
+                nameof(innerKeys));
         }
 
         if (propertyNames.Count == 0 && entityPaths.Count == 0)
@@ -448,7 +484,7 @@ public static class SqlQuery
             throw new InvalidOperationException(ExceptionMessages.MultipleContexts);
         }
 
-        var joined = new JoinNode(tail, innerQuery.Tail, outerKeys, innerKeys);
+        var joined = new JoinNode(tail, innerQuery.Tail, outerKeys, innerKeys, kind);
         return new ProjectedQueryable<TResult>(context, new ProjectionNode(joined, propertyNames, entityPaths), reader);
     }
 
