@@ -752,6 +752,17 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             { "CountDogs", [] },
             { "DeletePuppies", [] },
             { "DeleteDogs", [] },
+            { "LeftJoinBlogPosts", [] },
+            { "InnerGroupJoinBlogPosts", [] },
+            { "LeftJoinEntities", [] },
+            { "LeftJoinEntitiesTracked", [] },
+            { "LeftJoinBlogsWithoutPosts", [] },
+            { "LeftJoinFilteredInner", ["p101"] },
+            { "LeftJoinNonNullableOfMissing", [] },
+            { "LeftJoinPaged", [] },
+            { "LeftJoinCount", [] },
+            { "LeftJoinAuthorBlogs", [] },
+            { "LeftJoinTwice", [] },
         };
 
 #if NET10_0_OR_GREATER
@@ -809,7 +820,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "FromSqlTracked()", "FromSqlAsWrittenTracked()",
         "TicketsTracked()", "FindTicket(2)", "FindTicketTwice(3)", "TicketsWithNotesTracked()", "LoadModifySaveTicket(3)",
         "BlogsWithPostsTracked()", "BlogsAndPostsTracked()", "UpdateTrackedGadget()",
-        "PetsTracked()", "PetsAsCatsTracked()", "SheltersWithPetsTracked()",
+        "PetsTracked()", "PetsAsCatsTracked()", "SheltersWithPetsTracked()", "LeftJoinEntitiesTracked()",
     };
 
     // Queries whose results have a defined order; other results are compared sorted by Id.
@@ -829,7 +840,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "GadgetsOrderedByLowerName", "GadgetsOrderedByDiscount", "GadgetsOrderedByCategoryAndName", "GadgetsOrderedByVariable",
         "GadgetsPagedByTotal", "AuthorsOrderedByBlogCount", "BlogsOrderedByPostCount", "BlogsPagedByPostCount",
         "CategoriesOrderedByAverageRating", "BlogCountsPaged", "BlogPostsPaged", "GadgetMonthsPaged", "GadgetsOrderedByMonthAndDay", "GadgetsOrderedByDistanceFromTen",
-        "CatsOrderedByLives", "PetsOrderedByLives",
+        "CatsOrderedByLives", "PetsOrderedByLives", "LeftJoinPaged",
     };
 
     private static string Key(string query, object?[] arguments)

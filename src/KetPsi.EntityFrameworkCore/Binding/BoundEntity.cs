@@ -125,6 +125,12 @@ internal sealed class BoundEntity
     public BoundSkipNavigation? FindSkipNavigation(string navigationName)
         => _skipNavigationsByName.TryGetValue(navigationName, out var navigation) ? navigation : null;
 
+    /// <summary>
+    /// The name that reads the entity's first key column, such as <c>$0.&lt;key&gt;</c>, whose null tells a left join's
+    /// missing entity, as EF Core tests it.
+    /// </summary>
+    public const string KeyName = "<key>";
+
     /// <summary>The name of a property read through a cast to <paramref name="type"/>, such as <c>Dog:Color</c>.</summary>
     public static string QualifiedName(Type type, string propertyName) => type.Name + ":" + propertyName;
 
@@ -135,6 +141,13 @@ internal sealed class BoundEntity
     /// <exception cref="NotSupportedException">Several types of the hierarchy have a property of that name.</exception>
     public BoundProperty GetProperty(string propertyName)
     {
+        if (propertyName == KeyName)
+        {
+            return PrimaryKey is { Count: > 0 } key
+                ? key[0]
+                : throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.LeftJoinKeyless, ClrType));
+        }
+
         if (!_propertiesByName.TryGetValue(propertyName, out var property))
         {
             throw new InvalidOperationException(

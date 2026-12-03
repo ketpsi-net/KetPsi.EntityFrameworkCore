@@ -52,7 +52,9 @@ public sealed class JoinDiagnosticsTests
     [InlineData("var r = db.Posts.Join(db.Blogs, p => p.BlogId, b => b.Id, (p, b) => new { p, b }).Count(x => x.b.Name.PadLeft(2) == \"a\");", "KP2001", "x.b.Name.PadLeft(2)")]
     [InlineData("var r = db.Posts.Join(db.Blogs, p => p.BlogId, b => b.Id, (p, b) => new { p, b }).Where(x => x.b.Name.PadLeft(2) == \"a\").ToList();", "KP2001", "x.b.Name.PadLeft(2)")]
     [InlineData("var r = db.Posts.Join(db.Blogs, p => p.BlogId, b => b.Id, (p, b) => p.Id, EqualityComparer<int>.Default).ToList();", "KP1006", "Join")]
-    [InlineData("var r = db.Blogs.GroupJoin(db.Posts, b => b.Id, p => p.BlogId, (b, ps) => b).ToList();", "KP1001", "GroupJoin")]
+    [InlineData("var r = db.Blogs.GroupJoin(db.Posts, b => b.Id, p => p.BlogId, (b, ps) => b).ToList();", "KP2012", "(b, ps) => b")]
+    [InlineData("var r = db.Blogs.GroupJoin(db.Posts, b => b.Id, p => p.BlogId, (b, ps) => new { b, ps }).Select(x => x.b.Id).ToList();", "KP2012", "Select")]
+    [InlineData("var r = db.Blogs.GroupJoin(db.Posts, b => b.Id, p => p.BlogId, (b, ps) => new { b, ps }).SelectMany(x => x.ps.Where(p => p.Id > 1), (x, p) => p.Id).ToList();", "KP2012", "x.ps.Where(p => p.Id > 1)")]
     [InlineData("Expression<Func<Post, int>> key = p => p.BlogId; var r = db.Posts.Join(db.Blogs, key, b => b.Id, (p, b) => p.Id).ToList();", "KP1005", "key")]
     public void UnsupportedJoin_ReportsAtTheConstruct(string body, string id, string text)
     {

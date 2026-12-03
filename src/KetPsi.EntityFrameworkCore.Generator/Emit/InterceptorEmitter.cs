@@ -46,6 +46,8 @@ internal static class InterceptorEmitter
             && (kind is not (OperatorKind.Include or OperatorKind.ThenInclude) || site.Include is not null)
             && (kind != OperatorKind.Select || site.Projection is not null)
             && (kind != OperatorKind.Join || site.Join is not null && site.Projection is not null)
+            && (kind != OperatorKind.GroupJoin || site.Join is not null)
+            && (kind != OperatorKind.SelectMany || site.Join is not null && site.Projection is not null)
             && (kind is not (OperatorKind.SqlQuery or OperatorKind.SqlQueryRaw) || site.SqlQuery is not null && site.Projection is not null)
             && (!IsAggregate(kind) || site.Aggregate is not null)
             && (kind != OperatorKind.ExecuteUpdate || site.Update is not null)
@@ -76,7 +78,7 @@ internal static class InterceptorEmitter
             WriteInterceptor(writer, sites[i], i);
         }
 
-        if (sites.Any(static s => s.Operator is OperatorKind.Select or OperatorKind.Join or OperatorKind.SqlQuery or OperatorKind.SqlQueryRaw || s.Group is not null))
+        if (sites.Any(static s => s.Operator is OperatorKind.Select or OperatorKind.Join or OperatorKind.SelectMany or OperatorKind.SqlQuery or OperatorKind.SqlQueryRaw || s.Group is not null))
         {
             // Converts a reader lambda to its delegate type, inferring the projected type, which can be anonymous.
             writer
@@ -173,6 +175,18 @@ internal static class InterceptorEmitter
         if (site.Operator == OperatorKind.Join)
         {
             WriteJoin(writer, site, source, fallback);
+            return;
+        }
+
+        if (site.Operator == OperatorKind.GroupJoin)
+        {
+            WriteGroupJoin(writer, site, source, fallback);
+            return;
+        }
+
+        if (site.Operator == OperatorKind.SelectMany)
+        {
+            WriteSelectMany(writer, site, source, fallback);
             return;
         }
 
@@ -427,6 +441,65 @@ internal static class InterceptorEmitter
             .Line($"    (global::System.Collections.Generic.IEnumerable<{join.InnerType}>)(object){parameters[1].Name},")
             .Line($"    {Strings(join.OuterKeys)},")
             .Line($"    {Strings(join.InnerKeys)},")
+            .Line($"    {Strings(projection.PropertyPaths)},")
+            .Line($"    {Strings(projection.EntityPaths)},")
+            .Line($"    {ReaderHelper}({projection.ReaderCode}));")
+            .Close();
+    }
+
+    // GroupJoin of the entity query or of a projection: it only records the inner query and the keys, which the
+    // SelectMany over its groups joins.
+    private static void WriteGroupJoin(CodeWriter writer, CallSite site, string source, string fallback)
+    {
+        var signature = site.Signature!;
+        var parameters = signature.Parameters;
+        var join = site.Join!;
+        var result = signature.TypeParameters[signature.TypeParameters.Count - 1];
+        string call;
+        if (site.ProjectedFrom is null)
+        {
+            call = $"{SqlQuery}.GroupJoin<{site.ElementType}, {join.InnerType}, {result}>";
+            writer
+                .Line($"var query = ({Queryable}<{site.ElementType}>)(object){source};")
+                .Open($"if (!{SqlQuery}.IsInterceptable(query))");
+        }
+        else
+        {
+            call = $"{SqlProjection}.GroupJoin<{signature.TypeParameters[0]}, {join.InnerType}, {result}>";
+            writer
+                .Line($"var query = {source};")
+                .Open($"if (!{SqlProjection}.IsInterceptable(query))");
+        }
+
+        writer
+            .Line($"return {fallback};")
+            .Close()
+            .Line()
+            .Line($"return {call}(")
+            .Line($"    query,")
+            .Line($"    (global::System.Collections.Generic.IEnumerable<{join.InnerType}>)(object){parameters[1].Name},")
+            .Line($"    {Strings(join.OuterKeys)},")
+            .Line($"    {Strings(join.InnerKeys)});")
+            .Close();
+    }
+
+    // SelectMany over the groups of a GroupJoin: the join itself, of the kind its collection selector reads the group
+    // with, and its result selector, whose captured values are read like a Select's.
+    private static void WriteSelectMany(CodeWriter writer, CallSite site, string source, string fallback)
+    {
+        var parameters = site.Signature!.Parameters;
+        var projection = site.Projection!;
+        var result = site.Signature.TypeParameters[site.Signature.TypeParameters.Count - 1];
+        writer
+            .Open($"if (!{SqlQuery}.IsGroupJoin({source}))")
+            .Line($"return {fallback};")
+            .Close()
+            .Line();
+        WriteCaptures(writer, projection.CaptureCount, parameters[2].Name);
+        writer
+            .Line($"return ({Queryable}<{result}>)(object){SqlQuery}.SelectMany(")
+            .Line($"    {source},")
+            .Line($"    global::KetPsi.EntityFrameworkCore.Infrastructure.JoinKind.{site.Join!.Kind},")
             .Line($"    {Strings(projection.PropertyPaths)},")
             .Line($"    {Strings(projection.EntityPaths)},")
             .Line($"    {ReaderHelper}({projection.ReaderCode}));")

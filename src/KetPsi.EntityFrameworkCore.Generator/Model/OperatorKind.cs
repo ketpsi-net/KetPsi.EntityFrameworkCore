@@ -47,4 +47,6 @@ internal enum OperatorKind
     SqlQuery,
     SqlQueryRaw,
     OfType,
+    GroupJoin,
+    SelectMany,
 }

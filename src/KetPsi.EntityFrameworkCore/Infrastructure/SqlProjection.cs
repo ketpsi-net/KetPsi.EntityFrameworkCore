@@ -334,6 +334,16 @@ public static class SqlProjection
         return Infrastructure.SqlQuery.Joined(query.Context, query.Tail, inner, outerKeys, innerKeys, propertyNames, entityPaths, reader);
     }
 
+    /// <summary>Appends <c>GroupJoin</c> after a projection the generator reads through, such as the pair of an earlier join.</summary>
+    /// <exception cref="InvalidOperationException">The inner query belongs to another context.</exception>
+    public static IQueryable<TResult> GroupJoin<TOuter, [DynamicallyAccessedMembers(EntityMembers.Required)] TInner, TResult>(
+        IQueryable<TOuter> outer, IEnumerable<TInner> inner, IReadOnlyList<string> outerKeys, IReadOnlyList<string> innerKeys)
+        where TInner : class
+    {
+        var query = ToProjected(outer);
+        return Infrastructure.SqlQuery.GroupJoined<TInner, TResult>(query.Context, query.Tail, inner, outerKeys, innerKeys);
+    }
+
     /// <summary>Appends a join of <paramref name="kind"/> after a projection the generator reads through.</summary>
     /// <exception cref="InvalidOperationException">The inner query belongs to another context.</exception>
     public static IQueryable<TResult> Join<TOuter, [DynamicallyAccessedMembers(EntityMembers.Required)] TInner, TResult>(

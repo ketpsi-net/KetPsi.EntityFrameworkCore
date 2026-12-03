@@ -206,6 +206,9 @@ internal static class ExceptionMessages
 
     public const string JoinKeysMismatch = "A Join needs the same number of outer and inner key parts, at least one; there are {0} and {1}.";
 
+    public const string GroupJoinWithoutSelectMany =
+        "A GroupJoin runs as a join only when SelectMany over its groups follows it, optionally with DefaultIfEmpty() for a left join.";
+
     public const string CrossJoinWithKeys = "A cross join has no keys; there are {0} outer and {1} inner key parts.";
 
     public const string LeftJoinInnerNavigation =
