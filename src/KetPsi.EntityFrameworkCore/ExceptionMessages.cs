@@ -29,8 +29,11 @@ internal static class ExceptionMessages
     public const string EntityNotMappedToTable =
         "The entity type '{0}' is not mapped to a table. KetPsi.EntityFrameworkCore only queries entities mapped to a table.";
 
+    public const string DiscriminatorNotMatched =
+        "Unable to materialize entity instance of type '{0}'. No discriminators matched the discriminator value '{1}'.";
+
     public const string EntityInheritanceNotSupported =
-        "The entity type '{0}' is part of an inheritance hierarchy, which KetPsi.EntityFrameworkCore does not support yet.";
+        "The entity type '{0}' is part of an inheritance hierarchy mapped table-per-type or table-per-concrete-type, which KetPsi.EntityFrameworkCore does not support yet; table-per-hierarchy is supported.";
 
     public const string OwnedEntityNotSupported =
         "The entity type '{0}' is owned, or owns other entity types, which KetPsi.EntityFrameworkCore does not support yet.";
@@ -40,6 +43,9 @@ internal static class ExceptionMessages
 
     public const string PropertyColumnMissing =
         "The property '{0}.{1}' has no column in table '{2}'.";
+
+    public const string PropertyAmbiguousInHierarchy =
+        "The types derived from '{0}' have several properties named '{1}'. Read it through a cast, such as ((Derived)x).{1}, or query the derived type's set.";
 
     public const string PropertyNotMapped =
         "The entity type '{0}' has no mapped property '{1}'. The property may be ignored in the EF Core model.";

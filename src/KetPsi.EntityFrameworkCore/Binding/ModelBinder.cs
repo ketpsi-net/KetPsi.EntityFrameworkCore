@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using KetPsi.EntityFrameworkCore.Filters;
+using KetPsi.EntityFrameworkCore.Infrastructure.Templates;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
@@ -32,7 +34,9 @@ internal static class ModelBinder
         var entityType = model.GetEntityTypes().FirstOrDefault(e => e.ClrType == clrType && !e.HasSharedClrType)
             ?? throw new InvalidOperationException(Format(ExceptionMessages.EntityNotInModel, clrType));
 
-        if (entityType.BaseType is not null || entityType.GetDerivedTypes().Any())
+        // Table-per-hierarchy maps a hierarchy to one table; table-per-type and table-per-concrete-type are not supported.
+        var isHierarchy = entityType.BaseType is not null || entityType.GetDerivedTypes().Any();
+        if (isHierarchy && (entityType.GetRootType().GetMappingStrategy() ?? RelationalAnnotationNames.TphMappingStrategy) != RelationalAnnotationNames.TphMappingStrategy)
         {
             throw new NotSupportedException(Format(ExceptionMessages.EntityInheritanceNotSupported, clrType));
         }
@@ -52,9 +56,16 @@ internal static class ModelBinder
         var schema = entityType.GetSchema();
         var storeObject = StoreObjectIdentifier.Table(table, schema);
 
-        var properties = entityType.GetProperties()
-            .Select(property => BindProperty(property, storeObject, clrType, table))
-            .ToArray();
+        // The entity's properties, inherited ones included, then those of the types derived from it, whose columns its
+        // rows can have; a property of two sibling types can have a column of its own each, such as Dog_Color.
+        var bound = new Dictionary<IProperty, BoundProperty>(ReferenceEqualityComparer.Instance);
+        foreach (var property in entityType.GetProperties().Concat(entityType.GetDerivedTypes().SelectMany(static t => t.GetDeclaredProperties())))
+        {
+            bound.Add(property, BindProperty(property, storeObject, clrType, table));
+        }
+
+        var properties = bound.Values.ToArray();
+        var hierarchy = isHierarchy ? BindHierarchy(entityType, bound) : null;
 
         return new BoundEntity(
             clrType,
@@ -62,18 +73,50 @@ internal static class ModelBinder
             schema,
             properties,
             GetPrimaryKey(entityType, properties),
-            GetFilterKeys(entityType),
+            GetFilterKeys(entityType.GetRootType()),
             [.. entityType.GetNavigations().Select(navigation => BindNavigation(navigation, properties))],
             [.. entityType.GetSkipNavigations().Select(navigation => BindSkipNavigation(navigation, properties))],
             [.. entityType.GetForeignKeys()
                 .Where(static fk => fk.PrincipalKey.IsPrimaryKey() && (fk.DependentToPrincipal ?? fk.PrincipalToDependent) is not null)
-                .Select(fk => BindForeignKey(fk, properties))]);
+                .Select(fk => BindForeignKey(fk, properties))],
+            hierarchy);
+    }
+
+    /// <summary>
+    /// The discriminator and the concrete types of a table-per-hierarchy entity, and the condition EF Core adds to keep
+    /// their rows: for a derived type, its own value and those of the types derived from it; for the root, only when its
+    /// discriminator mapping is not complete.
+    /// </summary>
+    private static BoundHierarchy BindHierarchy(IEntityType entityType, Dictionary<IProperty, BoundProperty> bound)
+    {
+        var root = entityType.GetRootType();
+        var discriminator = entityType.FindDiscriminatorProperty()
+            ?? throw new NotSupportedException(Format(ExceptionMessages.EntityInheritanceNotSupported, entityType.ClrType));
+        var types = entityType.GetDerivedTypesInclusive()
+            .Where(static t => !t.ClrType.IsAbstract)
+            .Select(t => new BoundConcreteType(
+                t.ClrType,
+                t.GetDiscriminatorValue(),
+                t.GetProperties().ToDictionary(static p => p.Name, p => bound[p], StringComparer.Ordinal)))
+            .ToArray();
+
+        ResolvedQueryFilter? filter = null;
+        if (entityType != root || !root.GetIsDiscriminatorMappingComplete())
+        {
+            var values = types.Select(static t => t.DiscriminatorValue).ToArray();
+            var predicate = Enumerable.Range(1, values.Length - 1).Aggregate(
+                (PredicateTemplate)new ComparisonTemplate(discriminator.Name, ComparisonOperator.Equal, 0),
+                (any, i) => new OrTemplate(any, new ComparisonTemplate(discriminator.Name, ComparisonOperator.Equal, i)));
+            filter = new ResolvedQueryFilter(Key: null, predicate, values);
+        }
+
+        return new BoundHierarchy(root.ClrType, bound[discriminator], types, filter);
     }
 
     private static BoundForeignKey BindForeignKey(IForeignKey foreignKey, BoundProperty[] properties)
         => new(
             [.. foreignKey.Properties.Select(key => properties.First(p => p.Name == key.Name))],
-            foreignKey.PrincipalEntityType.ClrType,
+            foreignKey.PrincipalEntityType.GetRootType().ClrType,
             foreignKey.DependentToPrincipal?.Name,
             foreignKey.PrincipalToDependent?.Name,
             foreignKey.IsUnique);

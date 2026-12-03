@@ -66,6 +66,34 @@ public sealed class Coupon
     public Product Product { get; set; } = null!;
 }
 
+/// <summary>The abstract root of a table-per-hierarchy mapping, with EF Core's default string discriminator.</summary>
+public abstract class Pet
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+}
+
+/// <summary>Has a property named like its sibling's, which EF Core stores in a column of its own here, Cat_Color.</summary>
+public sealed class Cat : Pet
+{
+    public int Lives { get; set; }
+
+    public string? Color { get; set; }
+}
+
+public class Dog : Pet
+{
+    public string Breed { get; set; } = "";
+
+    public string? Color { get; set; }
+}
+
+public sealed class Puppy : Dog
+{
+    public int AgeWeeks { get; set; }
+}
+
 /// <summary>A projection target built through its constructor.</summary>
 public sealed record ProductPrice(int Id, decimal Price);
 
@@ -90,6 +118,10 @@ public sealed class ShopDb(DbContextOptions<ShopDb> options) : DbContext(options
     public DbSet<Review> Reviews => Set<Review>();
 
     public DbSet<Coupon> Coupons => Set<Coupon>();
+
+    public DbSet<Pet> Pets => Set<Pet>();
+
+    public DbSet<Dog> Dogs => Set<Dog>();
 
     public static DbContextOptions<ShopDb> Options(string connectionString)
     {
@@ -129,6 +161,21 @@ public sealed class ShopDb(DbContextOptions<ShopDb> options) : DbContext(options
             b.Property(c => c.IsActive).HasConversion(new BoolToStringConverter("N", "Y")).HasMaxLength(1);
             b.HasOne(c => c.Product).WithMany().HasForeignKey(c => c.ProductId);
         });
+
+        modelBuilder.Entity<Pet>(b =>
+        {
+            b.ToTable("Pets", "shop");
+            b.Property(p => p.Id).ValueGeneratedNever();
+            b.Property(p => p.Name).HasMaxLength(20);
+        });
+
+        modelBuilder.Entity<Cat>(b => b.Property(c => c.Color).HasMaxLength(10));
+        modelBuilder.Entity<Dog>(b =>
+        {
+            b.Property(d => d.Breed).HasMaxLength(10);
+            b.Property(d => d.Color).HasMaxLength(10);
+        });
+        modelBuilder.Entity<Puppy>();
     }
 }
 

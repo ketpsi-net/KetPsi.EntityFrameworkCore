@@ -4,6 +4,7 @@ namespace KetPsi.EntityFrameworkCore.Generator.Discovery;
 internal static class KnownTypes
 {
     public const string DbContext = "Microsoft.EntityFrameworkCore.DbContext";
+    public const string EF = "Microsoft.EntityFrameworkCore.EF";
     public const string DbSet = "Microsoft.EntityFrameworkCore.DbSet`1";
     public const string ModelBuilder = "Microsoft.EntityFrameworkCore.ModelBuilder";
     public const string EntityTypeConfiguration = "Microsoft.EntityFrameworkCore.IEntityTypeConfiguration`1";

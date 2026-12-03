@@ -448,11 +448,28 @@ Same behavior as EF Core:
 - Comparisons and ordering on a converted column use the stored values, as in EF Core: an enum stored as a string
   orders by name, and `Score > 9` on an `int` stored as text compares text. Members of a converted value
   (`b.Id.Value == 1`) can't be translated, as in EF Core (KP2003); compare the whole value (`b.Id == id`).
-- Entities need a non-abstract class with an accessible parameterless constructor (private setters/constructors are
-  fine, KP3004). Shadow properties work.
+- Entities need a class with an accessible parameterless constructor (private setters/constructors are fine, KP3004);
+  the abstract base of a hierarchy is fine. Shadow properties work.
+- Table-per-hierarchy inheritance (EF Core's default) works as in EF Core: a set of the base type reads every row as
+  the type its discriminator names, a set of a derived type (`db.Cats`) adds the discriminator filter, and so does a
+  base whose discriminator mapping is not complete. Derived types the model names only through
+  `HasValue<T>()` or `Entity<T>()` get readers too, and so do classes derived from an entity in a referenced project
+  (a model project), since its model may map them. Includes, tracking, query filters on the root, `ExecuteDelete` and
+  `ExecuteUpdate` work across the hierarchy. A row with a discriminator no type has throws, as in EF Core.
+- Type tests read the discriminator, as in EF Core: `a is Cat`, `!(a is Cat)`, `a.GetType() == typeof(Dog)` (that type
+  only), `OfType<Cat>()` on a query or on a collection navigation (`k.Animals.OfType<Cat>().Any(...)`), and
+  `EF.Property<string>(a, "Discriminator")` (`EF.Property` works for any property, shadow ones included, in predicates
+  and orderings). A derived type's property is read through a cast in a predicate, an
+  ordering or a projection: `((Cat)a).Lives`, `(a as Dog)!.Breed`; `Select(a => a as Cat)` is null for other types. Expression trees have no patterns, so `is not`, `is Cat or Dog` and
+  `is Cat c` don't compile in a query; use `!(a is Cat)` and `||`.
+- When sibling types both have a property of the same name (`Cat.Color`, `Dog.Color`), a query of their base must
+  read it through a cast (`((Dog)a).Color`) or query the derived set (`db.Dogs`); the bare name throws
+  `NotSupportedException`. Not supported yet: navigations through a cast (KP2002) and `ThenInclude` through `as`
+  (KP1002).
 - Not supported yet: converters on class types other than `string` and `byte[]`, on a non-generic
   `Property("Name")`, and in `DefaultTypeMapping` for `SqlQuery` (KP3002); owned/complex types and JSON columns
-  (KP3003), inheritance, entities not mapped to a table (views count as unsupported). `SqlQuery<T>` applies no
+  (KP3003), table-per-type and table-per-concrete-type inheritance, entities not mapped to a table (views count as
+  unsupported). `SqlQuery<T>` applies no
   converters, so a result or property only a converter can store is KP1004.
 - Query filters (`HasQueryFilter`) are translated at build time with the same predicate rules (KP3005 otherwise) and
   always apply unless `IgnoreQueryFilters()` is used. Values read from the context (for example a tenant id field)

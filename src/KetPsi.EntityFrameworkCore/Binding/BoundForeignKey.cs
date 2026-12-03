@@ -5,7 +5,7 @@ namespace KetPsi.EntityFrameworkCore.Binding;
 /// up these navigations between the entities a tracking or identity-resolving query returns.
 /// </summary>
 /// <param name="Properties">The foreign key properties of this entity, in the order of the principal's key.</param>
-/// <param name="PrincipalClrType">The CLR type of the principal entity.</param>
+/// <param name="PrincipalClrType">The CLR type of the principal entity, or of its hierarchy's root, whose types share one key space.</param>
 /// <param name="DependentToPrincipal">The reference on this entity to the principal, or <see langword="null"/>.</param>
 /// <param name="PrincipalToDependent">The navigation on the principal to this entity, or <see langword="null"/>.</param>
 /// <param name="IsUnique">Whether the principal has at most one dependent, so its navigation is a reference.</param>

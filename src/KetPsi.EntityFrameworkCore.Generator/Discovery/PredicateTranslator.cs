@@ -320,6 +320,14 @@ internal sealed class PredicateTranslator
             case var _ when !ReferencesParameter(node) && IsBoolean(node):
                 return $"new {Templates}.BooleanValueTemplate(new {Templates}.SlotValueTemplate({AddValue(node, path)}))";
 
+            // x is Cat: a test of the row's type, which reads the discriminator. Expression trees have no patterns.
+            case BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.IsExpression):
+                return TypeTest(binary.Left, _model.GetTypeInfo(binary.Right, _cancellationToken).Type, exact: false, node);
+
+            // x.GetType() == typeof(Cat): rows of that type only, not of the types derived from it.
+            case BinaryExpressionSyntax binary when ExactTypeTest(binary) is { } exact:
+                return exact;
+
             case BinaryExpressionSyntax binary when ComparisonOf(binary) is { } comparison:
                 return TranslateComparison(binary, comparison, path);
 
@@ -617,8 +625,24 @@ internal sealed class PredicateTranslator
             return (navigation, conditions);
         }
 
-        if (!_allowNavigations || source is not MemberAccessExpressionSyntax member || PropertyPath(member, out var depth) is not { } chain
-            || !EntityShapeBuilder.IsCollectionNavigation(chain[chain.Count - 1].Type))
+        // OfType<T>() on a collection keeps the rows of T and the types derived from it.
+        if (source is InvocationExpressionSyntax ofTypeCall
+            && _model.GetSymbolInfo(ofTypeCall, _cancellationToken).Symbol is IMethodSymbol { Name: "OfType", TypeArguments.Length: 1 } ofTypeMethod
+            && ofTypeMethod.TypeArguments[0] is INamedTypeSymbol { TypeKind: TypeKind.Class } ofType
+            && EnumerableCall(ofTypeCall, ofTypeMethod, (ofTypeCall.Expression as MemberAccessExpressionSyntax)?.Expression) is var (ofTypeSource, ofTypeArguments)
+            && ofTypeArguments.Count == 0)
+        {
+            if (CollectionSource(ofTypeSource) is not var (ofTypeNavigation, ofTypeConditions))
+            {
+                return null;
+            }
+
+            ofTypeConditions.Add($"new {Templates}.TypeTestTemplate(\"\", typeof({TypeName(ofType, source)}), false)");
+            return (ofTypeNavigation, ofTypeConditions);
+        }
+
+        if (!_allowNavigations || source is not MemberAccessExpressionSyntax member || PropertyPath(member, out var depth, out var cast) is not { } chain
+            || cast is not null || !EntityShapeBuilder.IsCollectionNavigation(chain[chain.Count - 1].Type))
         {
             return null;
         }
@@ -714,7 +738,7 @@ internal sealed class PredicateTranslator
     // Whether an expression reads a collection navigation of a row, such as x.Posts in x.Posts.Distinct().
     private bool ReadsCollection(ExpressionSyntax node)
         => node.DescendantNodesAndSelf().OfType<MemberAccessExpressionSyntax>().Any(member =>
-            PropertyPath(member, out _) is { } chain && EntityShapeBuilder.IsCollectionNavigation(chain[chain.Count - 1].Type));
+            PropertyPath(member, out _, out _) is { } chain && EntityShapeBuilder.IsCollectionNavigation(chain[chain.Count - 1].Type));
 
     private static string Collection(string navigation, List<string> conditions)
         => conditions.Count == 0
@@ -1213,7 +1237,7 @@ internal sealed class PredicateTranslator
             return _operands(node);
         }
 
-        if (node is not MemberAccessExpressionSyntax member || PropertyPath(member, out _) is not { } chain
+        if (node is not MemberAccessExpressionSyntax member || PropertyPath(member, out _, out _) is not { } chain
             || !_allowNavigations && chain.Count > 1 || !EntityShapeBuilder.IsReadableScalar(chain[chain.Count - 1].Type))
         {
             return null;
@@ -1265,6 +1289,78 @@ internal sealed class PredicateTranslator
             ? type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
             : throw Fail(DiagnosticDescriptors.ExpressionNotSupported, syntax);
 
+    /// <summary>A test of the type of the row, or of a reference navigation's target, as EF Core reads the discriminator.</summary>
+    private string TypeTest(ExpressionSyntax operand, ITypeSymbol? type, bool exact, SyntaxNode node)
+    {
+        operand = StripParentheses(operand);
+        if (_operands is not null || _readValue is not null || type is not INamedTypeSymbol { TypeKind: TypeKind.Class } tested)
+        {
+            throw Fail(DiagnosticDescriptors.ExpressionNotSupported, node);
+        }
+
+        var path = IsParameter(operand)
+            ? Outer(_scopes.Count - 1 - ScopeOf(operand))
+            : NavigationPath(operand) ?? throw Fail(DiagnosticDescriptors.ExpressionNotSupported, node);
+        var exactness = exact ? "true" : "false";
+        return $"new {Templates}.TypeTestTemplate(\"{path}\", typeof({TypeName(tested, node)}), {exactness})";
+    }
+
+    // x.GetType() == typeof(T) or !=, either way round; null for any other comparison.
+    private string? ExactTypeTest(BinaryExpressionSyntax binary)
+    {
+        if (!binary.IsKind(SyntaxKind.EqualsExpression) && !binary.IsKind(SyntaxKind.NotEqualsExpression))
+        {
+            return null;
+        }
+
+        var (left, right) = (StripParentheses(binary.Left), StripParentheses(binary.Right));
+        var (getType, typeOf) = left is TypeOfExpressionSyntax ? (right, left as TypeOfExpressionSyntax) : (left, right as TypeOfExpressionSyntax);
+        if (typeOf is null
+            || getType is not InvocationExpressionSyntax { ArgumentList.Arguments.Count: 0, Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "GetType" } access }
+            || _model.GetSymbolInfo(getType, _cancellationToken).Symbol is not IMethodSymbol { ContainingType.SpecialType: SpecialType.System_Object }
+            || !ReferencesParameter(access.Expression))
+        {
+            return null;
+        }
+
+        var test = TypeTest(access.Expression, _model.GetTypeInfo(typeOf.Type, _cancellationToken).Type, exact: true, binary);
+        return binary.IsKind(SyntaxKind.EqualsExpression) ? test : $"new {Templates}.NotTemplate({test})";
+    }
+
+    /// <summary>
+    /// <c>(T)x</c> or <c>x as T</c>, where <c>T</c> derives from the type of <c>x</c>: a derived type's member read
+    /// through its base, which EF Core reads from the derived type's column. Null for anything else.
+    /// </summary>
+    private (ExpressionSyntax Operand, INamedTypeSymbol Type)? Downcast(ExpressionSyntax node)
+    {
+        var (operand, typeSyntax) = StripParentheses(node) switch
+        {
+            CastExpressionSyntax cast => (cast.Expression, cast.Type),
+            BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.AsExpression) && binary.Right is TypeSyntax type => (binary.Left, type),
+            _ => (null, null),
+        };
+        if (operand is null || typeSyntax is null
+            || _model.GetTypeInfo(typeSyntax, _cancellationToken).Type is not INamedTypeSymbol { TypeKind: TypeKind.Class } derived
+            || _model.GetTypeInfo(operand, _cancellationToken).Type is not INamedTypeSymbol from
+            || SymbolEqualityComparer.Default.Equals(derived, from))
+        {
+            return null;
+        }
+
+        for (var baseType = derived.BaseType; baseType is not null; baseType = baseType.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(baseType, from))
+            {
+                return (StripParentheses(operand), derived);
+            }
+        }
+
+        return null;
+    }
+
+    // The name a property read through a cast has at runtime, such as Dog:Color: siblings can each have a Color.
+    private static string QualifiedName(INamedTypeSymbol type, IPropertySymbol property) => type.Name + ":" + property.Name;
+
     /// <summary>
     /// The entity property <paramref name="node"/> reads directly (<c>x.Prop</c>), or the operand it is; null when it
     /// does not involve the lambda parameter. Other uses of the parameter are diagnostics.
@@ -1284,9 +1380,17 @@ internal sealed class PredicateTranslator
 
         if (node is MemberAccessExpressionSyntax member)
         {
-            if (_allowNavigations && PropertyPath(member, out var depth) is { } chain)
+            if (_allowNavigations && PropertyPath(member, out var depth, out var cast) is { } chain)
             {
-                return ThroughNavigations(chain, node, depth);
+                return ThroughNavigations(chain, node, depth, cast);
+            }
+
+            if (Downcast(member.Expression) is var (castOperand, castType) && IsParameter(castOperand))
+            {
+                return _model.GetSymbolInfo(member, _cancellationToken).Symbol is IPropertySymbol { } castProperty
+                    && EntityShapeBuilder.IsReadableScalar(castProperty.Type)
+                    ? new PredicateOperand(QualifiedName(castType, castProperty), castProperty.Type)
+                    : throw Fail(DiagnosticDescriptors.NavigationNotSupported, node);
             }
 
             if (IsParameter(member.Expression))
@@ -1315,17 +1419,61 @@ internal sealed class PredicateTranslator
             throw Fail(DiagnosticDescriptors.NavigationNotSupported, node);
         }
 
+        if (node is InvocationExpressionSyntax call && EfProperty(call) is { } efProperty)
+        {
+            return efProperty;
+        }
+
         throw Fail(
             node is InvocationExpressionSyntax ? DiagnosticDescriptors.MethodNotSupported : DiagnosticDescriptors.ExpressionNotSupported,
             node);
     }
 
     /// <summary>
+    /// <c>EF.Property&lt;T&gt;(x, "Name")</c> with a constant name: the property, shadow ones included, such as a
+    /// hierarchy's <c>Discriminator</c>; null for any other call.
+    /// </summary>
+    private PredicateOperand? EfProperty(InvocationExpressionSyntax call)
+    {
+        if (_model.GetSymbolInfo(call, _cancellationToken).Symbol is not IMethodSymbol { Name: "Property", TypeArguments.Length: 1 } method
+            || method.ContainingType.ToDisplayString() != KnownTypes.EF
+            || call.ArgumentList.Arguments.Count != 2
+            || _model.GetConstantValue(call.ArgumentList.Arguments[1].Expression, _cancellationToken) is not { HasValue: true, Value: string name }
+            || name.Length == 0)
+        {
+            return null;
+        }
+
+        var entity = StripParentheses(call.ArgumentList.Arguments[0].Expression);
+        if (!EntityShapeBuilder.IsReadableScalar(method.TypeArguments[0]))
+        {
+            throw Fail(DiagnosticDescriptors.NavigationNotSupported, call);
+        }
+
+        if (IsParameter(entity))
+        {
+            return new PredicateOperand(Outer(_scopes.Count - 1 - ScopeOf(entity)) + name, method.TypeArguments[0]);
+        }
+
+        return NavigationPath(entity) is { } path
+            ? new PredicateOperand(path + "." + name, method.TypeArguments[0])
+            : throw Fail(DiagnosticDescriptors.ExpressionNotSupported, call);
+    }
+
+    /// <summary>
     /// The property path a chain of reference navigations ends with, such as <c>Blog.Name</c> for <c>x.Blog.Name</c>.
     /// A collection on the way, a member of a scalar, or a chain that ends with a navigation is a diagnostic.
     /// </summary>
-    private PredicateOperand ThroughNavigations(IReadOnlyList<IPropertySymbol> chain, ExpressionSyntax node, int depth)
+    private PredicateOperand ThroughNavigations(IReadOnlyList<IPropertySymbol> chain, ExpressionSyntax node, int depth, INamedTypeSymbol? cast = null)
     {
+        // A derived type's property through a cast; its navigations are not read through one.
+        if (cast is not null)
+        {
+            return chain.Count == 1 && EntityShapeBuilder.IsReadableScalar(chain[0].Type)
+                ? new PredicateOperand(Outer(depth) + QualifiedName(cast, chain[0]), chain[0].Type)
+                : throw Fail(DiagnosticDescriptors.NavigationNotSupported, node);
+        }
+
         for (var i = 0; i < chain.Count - 1; i++)
         {
             var type = chain[i].Type;
@@ -1353,7 +1501,7 @@ internal sealed class PredicateTranslator
     private string? NavigationPath(ExpressionSyntax node)
     {
         if (!_allowNavigations || _operands is not null || StripParentheses(node) is not MemberAccessExpressionSyntax member
-            || PropertyPath(member, out var depth) is not { } chain)
+            || PropertyPath(member, out var depth, out var cast) is not { } chain || cast is not null)
         {
             return null;
         }
@@ -1367,9 +1515,10 @@ internal sealed class PredicateTranslator
     /// The properties a member chain reads from a lambda parameter, outermost first, and how many collection conditions
     /// out that parameter's row is; null for anything else.
     /// </summary>
-    private List<IPropertySymbol>? PropertyPath(MemberAccessExpressionSyntax member, out int depth)
+    private List<IPropertySymbol>? PropertyPath(MemberAccessExpressionSyntax member, out int depth, out INamedTypeSymbol? cast)
     {
         depth = 0;
+        cast = null;
         var chain = new List<IPropertySymbol>();
         ExpressionSyntax current = member;
         while (StripParentheses(current) is MemberAccessExpressionSyntax access)
@@ -1381,6 +1530,12 @@ internal sealed class PredicateTranslator
 
             chain.Insert(0, property);
             current = access.Expression;
+        }
+
+        if (Downcast(current) is var (operand, type))
+        {
+            cast = type;
+            current = operand;
         }
 
         if (!IsParameter(current))

@@ -335,7 +335,14 @@ internal static class QueryRunner
         {
             if (!filters.TryGetValue(bound, out var resolved))
             {
-                filters.Add(bound, resolved = QueryFilterResolver.Resolve(context, bound, ignored));
+                // A derived type of a hierarchy keeps the rows of its types, whatever filters are ignored, as in EF Core.
+                resolved = QueryFilterResolver.Resolve(context, bound, ignored);
+                if (bound.Hierarchy?.Filter is { } discriminator)
+                {
+                    resolved = [discriminator, .. resolved];
+                }
+
+                filters.Add(bound, resolved);
             }
 
             return resolved;
@@ -345,10 +352,20 @@ internal static class QueryRunner
     private static PreparedRows<T> PrepareRows<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(SqlQueryable<T> query, int? rowLimit)
         where T : class
     {
-        var reader = EntityReaders.Get<T>();
         var (entity, dialect, statement) = PrepareWithEntity(query, QueryTerminal.Rows, rowLimit);
-        var ordinals = entity.GetOrdinals(reader.PropertyNames);
-        Func<DbDataReader, T> materialize = row => reader.Read(row, ordinals);
+        Func<DbDataReader, T> materialize;
+        if (entity.Hierarchy is null)
+        {
+            var reader = EntityReaders.Get<T>();
+            var ordinals = entity.GetOrdinals(reader.PropertyNames);
+            materialize = row => reader.Read(row, ordinals);
+        }
+        else
+        {
+            // Each row is created as the concrete type its discriminator names, with that type's reader.
+            var materializer = new EntityMaterializer(entity);
+            materialize = row => (T)materializer.Read(row);
+        }
 
         // Keyless entity types are never tracked or identity-resolved, as in EF Core.
         var tracking = ResolveTracking(query.Tail, query.Context.ChangeTracker.QueryTrackingBehavior);

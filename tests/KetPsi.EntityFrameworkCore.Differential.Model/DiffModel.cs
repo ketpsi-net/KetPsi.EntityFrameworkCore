@@ -208,6 +208,48 @@ public sealed class Gadget
     public GadgetCategory Category { get; set; } = null!;
 }
 
+/// <summary>A shelter, whose pets are of every type of the hierarchy.</summary>
+public sealed class Shelter
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public List<Pet> Pets { get; set; } = [];
+}
+
+/// <summary>The abstract root of a table-per-hierarchy mapping, with EF Core's default string discriminator.</summary>
+public abstract class Pet
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public int? ShelterId { get; set; }
+
+    public Shelter? Shelter { get; set; }
+}
+
+public sealed class Cat : Pet
+{
+    public int Lives { get; set; }
+
+    public string? Color { get; set; }
+}
+
+/// <summary>Has a property named like its sibling's, which EF Core maps to a column of its own, Dog_Color.</summary>
+public class Dog : Pet
+{
+    public string Breed { get; set; } = "";
+
+    public string? Color { get; set; }
+}
+
+public sealed class Puppy : Dog
+{
+    public int AgeWeeks { get; set; }
+}
+
 public sealed class DiffDb(string connectionString, int tenantId, CommandCounter? counter = null) : DbContext
 {
     public const string SoftDeleteFilter = "SoftDelete";
@@ -237,6 +279,14 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
     public DbSet<Gadget> Gadgets => Set<Gadget>();
 
     public DbSet<GadgetCategory> GadgetCategories => Set<GadgetCategory>();
+
+    public DbSet<Shelter> Shelters => Set<Shelter>();
+
+    public DbSet<Pet> Pets => Set<Pet>();
+
+    public DbSet<Cat> Cats => Set<Cat>();
+
+    public DbSet<Dog> Dogs => Set<Dog>();
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
@@ -350,6 +400,31 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             g.Property(x => x.Cost).HasPrecision(18, 2);
             g.HasOne(x => x.Category).WithMany(c => c.Gadgets).HasForeignKey(x => x.CategoryId);
         });
+
+        modelBuilder.Entity<Shelter>(s =>
+        {
+            s.ToTable("Shelters", "diff");
+            s.Property(x => x.Id).ValueGeneratedNever();
+            s.Property(x => x.Name).HasMaxLength(20);
+        });
+
+        // One table for the hierarchy; the root's filter applies to every derived set, as in EF Core.
+        modelBuilder.Entity<Pet>(p =>
+        {
+            p.ToTable("Pets", "diff");
+            p.Property(x => x.Id).ValueGeneratedNever();
+            p.Property(x => x.Name).HasMaxLength(20);
+            p.HasOne(x => x.Shelter).WithMany(s => s.Pets).HasForeignKey(x => x.ShelterId);
+            p.HasQueryFilter(x => !x.Name.StartsWith("_"));
+        });
+
+        modelBuilder.Entity<Cat>(c => c.Property(x => x.Color).HasMaxLength(10));
+        modelBuilder.Entity<Dog>(d =>
+        {
+            d.Property(x => x.Breed).HasMaxLength(10);
+            d.Property(x => x.Color).HasMaxLength(10);
+        });
+        modelBuilder.Entity<Puppy>();
     }
 }
 

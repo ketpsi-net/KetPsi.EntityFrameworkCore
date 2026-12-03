@@ -637,8 +637,27 @@ internal sealed class SqlBuilder
             Prefixed(like.Value, path, depth), Prefixed(like.Pattern, path, depth), like.Escape is null ? null : Prefixed(like.Escape, path, depth)),
         NullOrEmptyTemplate empty => new NullOrEmptyTemplate(Prefixed(empty.Value, path, depth), empty.OrWhiteSpace),
         ExistsTemplate exists => new ExistsTemplate(Prefixed(exists.Collection, path, depth)),
+        TypeTestTemplate test => new TypeTestTemplate(NavigationName(test.NavigationPath, path, depth), test.Type, test.Exact),
         _ => throw new UnreachableException(template.GetType().ToString()),
     };
+
+    // A navigation path of the row at depth, which can be empty for the row itself, read through path as Name reads names.
+    private static string NavigationName(string navigationPath, string path, int depth)
+    {
+        var outer = 0;
+        while (outer < navigationPath.Length && navigationPath[outer] == '^')
+        {
+            outer++;
+        }
+
+        if (outer != depth)
+        {
+            return navigationPath;
+        }
+
+        var rest = navigationPath[outer..];
+        return navigationPath[..outer] + path + (rest.Length == 0 ? "" : "." + rest);
+    }
 
     /// <summary>The value with each name read through <paramref name="path"/>.</summary>
     private static ValueTemplate Prefixed(ValueTemplate template, string path, int depth = 0) => template switch
@@ -1133,13 +1152,15 @@ internal sealed class SqlBuilder
     /// </summary>
     private string RenderEntityPredicate(PredicateTemplate template, IReadOnlyList<object?> values)
     {
-        if (TemplateNames(template).All(_entity.HasProperty))
+        // A type test resolves to new templates, which are bound each time rather than cached by instance.
+        var expanded = ExpandNavigationChecks(template);
+        if (ReferenceEquals(expanded, template) && TemplateNames(template).All(_entity.HasProperty))
         {
             return RenderPredicate(_entity.BindPredicate(template), values, negated: false, State.Alias);
         }
 
         var (resolve, column) = PathColumns();
-        var predicate = PredicateBinder.Bind(ExpandNavigationChecks(template), resolve, _entity.ClrType);
+        var predicate = PredicateBinder.Bind(expanded, resolve, _entity.ClrType);
         var reads = _readsCollections;
         _readsCollections = true;
         try
@@ -1155,13 +1176,14 @@ internal sealed class SqlBuilder
     /// <summary>A computed value of the queried entity at the current level, such as an order key; its names are property paths.</summary>
     private SqlValue RenderEntityValue(ValueTemplate template, IReadOnlyList<object?> values, BoundProperty? hint = null)
     {
-        if (ValueNames(template).All(_entity.HasProperty))
+        var expanded = ExpandNavigationChecks(template);
+        if (ReferenceEquals(expanded, template) && ValueNames(template).All(_entity.HasProperty))
         {
             return RenderValue(_entity.BindValue(template), values, ColumnsAt(State.Alias), hint);
         }
 
         var (resolve, column) = PathColumns();
-        var value = PredicateBinder.Bind(ExpandNavigationChecks(template), resolve, _entity.ClrType);
+        var value = PredicateBinder.Bind(expanded, resolve, _entity.ClrType);
         var reads = _readsCollections;
         _readsCollections = true;
         try
@@ -1205,6 +1227,7 @@ internal sealed class SqlBuilder
         LikeTemplate like => ValueNames(like.Value).Concat(ValueNames(like.Pattern)).Concat(like.Escape is null ? [] : ValueNames(like.Escape)),
         NullOrEmptyTemplate empty => ValueNames(empty.Value),
         ExistsTemplate exists => [exists.Collection.NavigationPath],
+        DiscriminatorTemplate test => test.PropertyName is null ? [] : [test.PropertyName],
         _ => throw new UnreachableException(template.GetType().ToString()),
     };
 
@@ -1233,6 +1256,8 @@ internal sealed class SqlBuilder
     {
         switch (template)
         {
+            case TypeTestTemplate test:
+                return ResolveTypeTest(test);
             case NullCheckTemplate nullCheck when NavigationAt(nullCheck.PropertyName) is var (_, navigation):
                 return navigation.TargetKey
                     .Select(key => nullCheck.PropertyName + "." + key)
@@ -1640,8 +1665,48 @@ internal sealed class SqlBuilder
         BoundLike like => RenderLike(like, values, negated, column),
         BoundNullOrEmpty empty => RenderNullOrEmpty(empty, values, negated, column),
         BoundExists exists => (negated ? "NOT EXISTS (" : "EXISTS (") + RenderSubquery(exists.Collection, values, static _ => ExistsProjection) + ")",
+        BoundDiscriminatorTest test => RenderDiscriminatorTest(test, negated, column),
         _ => throw new UnreachableException(predicate.GetType().ToString()),
     };
+
+    /// <summary>A type test, as the discriminator values of the matching types; each is sent as a parameter.</summary>
+    private string RenderDiscriminatorTest(BoundDiscriminatorTest test, bool negated, Func<BoundProperty, string> column)
+    {
+        if (test.MatchesAll || test.Values.Count == 0 || test.Discriminator is null)
+        {
+            return test.MatchesAll != negated ? AlwaysTrue : AlwaysFalse;
+        }
+
+        var discriminator = column(test.Discriminator);
+        var parts = test.Values.Select(value => discriminator + (negated ? " <> " : " = ") + AddParameter(value!, test.Discriminator)).ToList();
+        return parts.Count == 1 ? parts[0] : "(" + string.Join(negated ? " AND " : " OR ", parts) + ")";
+    }
+
+    /// <summary>
+    /// A type test resolved against the entity its path reaches: the discriminator values of the types that match, as
+    /// EF Core compares them.
+    /// </summary>
+    private DiscriminatorTemplate ResolveTypeTest(TypeTestTemplate test)
+    {
+        if (IsOuterName(test.NavigationPath))
+        {
+            var outer = OuterBuilder(test.NavigationPath).ResolveTypeTest(new TypeTestTemplate(test.NavigationPath[1..], test.Type, test.Exact));
+            return new DiscriminatorTemplate(outer.PropertyName is null ? null : "^" + outer.PropertyName, outer.Values, outer.MatchesAll);
+        }
+
+        var entity = EntityAt(test.NavigationPath);
+        if (entity.Hierarchy is not { } hierarchy)
+        {
+            return new DiscriminatorTemplate(null, [], test.Matches(entity.ClrType));
+        }
+
+        var matching = hierarchy.Types.Where(t => test.Matches(t.ClrType)).ToList();
+        var name = hierarchy.Discriminator.Name;
+        return new DiscriminatorTemplate(
+            test.NavigationPath.Length == 0 ? name : test.NavigationPath + "." + name,
+            [.. matching.Select(static t => t.DiscriminatorValue)],
+            matching.Count == hierarchy.Types.Count);
+    }
 
     /// <summary>
     /// <c>Contains</c>, <c>StartsWith</c> or <c>EndsWith</c>, as EF Core writes them: a value is sent as a <c>LIKE</c>

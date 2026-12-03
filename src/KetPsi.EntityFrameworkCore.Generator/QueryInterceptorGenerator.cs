@@ -38,9 +38,13 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
             .CreateSyntaxProvider(EntityDiscovery.IsModelCall, EntityDiscovery.GetModelCallEntity)
             .Where(static name => name is not null)
             .Collect();
-        var entities = symbolEntities
+        var entityModel = symbolEntities
             .Combine(modelCallEntities)
-            .Select(static (pair, _) => EntityDiscovery.Merge(pair.Left, pair.Right));
+            .Select(static (pair, _) => EntityDiscovery.Merge(pair.Left, pair.Right))
+            .Combine(context.CompilationProvider)
+            .Select(static (pair, ct) => EntityDiscovery.Model(pair.Right, pair.Left, ct));
+        var entities = entityModel.Select(static (model, _) => model.Names);
+        var derivedEntities = entityModel.Select(static (model, _) => model.Derived);
 
         var invocationSites = context.SyntaxProvider
             .CreateSyntaxProvider(CallSiteAnalyzer.IsCandidate, CallSiteAnalyzer.Analyze)
@@ -70,7 +74,9 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
         context.RegisterSourceOutput(configurations.Combine(references), static (spc, pair) => EmitQueryFilters(spc, pair.Left, pair.Right));
 
         context.RegisterSourceOutput(entitySites.Combine(interceptorsEnabled), static (spc, pair) => Report(spc, pair.Left, pair.Right));
-        context.RegisterSourceOutput(entitySites.Combine(references), static (spc, pair) => EmitReaders(spc, pair.Left, pair.Right));
+        context.RegisterSourceOutput(
+            entitySites.Combine(derivedEntities).Combine(references),
+            static (spc, pair) => EmitReaders(spc, pair.Left.Left, pair.Left.Right, pair.Right));
         context.RegisterSourceOutput(
             entitySites.Combine(interceptorsEnabled).Combine(references),
             static (spc, pair) => EmitInterceptors(spc, pair.Left.Left, pair.Left.Right, pair.Right));
@@ -117,14 +123,16 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
 
     /// <summary>
     /// The entities that get a reader: element types of supported operators, included entities and projected
-    /// entities, once each.
+    /// entities, and the entities derived from any of them, once each.
     /// </summary>
-    internal static IReadOnlyList<EntityShape> ReadableEntities(EquatableArray<CallSite> sites)
-        => Distinct(sites
-            .Where(static s => s.Operator is not null)
-            .SelectMany(static s => new[] { s.Entity, s.Include?.Target }
-                .Concat(s.Projection?.Entities ?? [])
-                .Concat(s.Group?.GroupBy?.Entities ?? [])))
+    internal static IReadOnlyList<EntityShape> ReadableEntities(EquatableArray<CallSite> sites, EquatableArray<DerivedEntity> derived = default)
+        => Distinct(WithDerived(
+            sites
+                .Where(static s => s.Operator is not null)
+                .SelectMany(static s => new[] { s.Entity, s.Include?.Target }
+                    .Concat(s.Projection?.Entities ?? [])
+                    .Concat(s.Group?.GroupBy?.Entities ?? [])),
+            derived))
             .ToList();
 
     /// <summary>
@@ -132,14 +140,40 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
     /// model decides at runtime which navigations connect the entities a query reads, so every navigation of these
     /// entities can be set.
     /// </summary>
-    internal static IReadOnlyList<EntityShape> NavigationEntities(EquatableArray<CallSite> sites)
-        => Distinct(sites
-            .Where(static s => s.Operator is not null)
-            .SelectMany(static s => (s.Include is { } include ? new[] { include.Source, include.Target } : [])
-                .Concat(s.Projection?.Entities ?? [])
-                .Concat(s.Group?.GroupBy?.Entities ?? [])))
+    internal static IReadOnlyList<EntityShape> NavigationEntities(EquatableArray<CallSite> sites, EquatableArray<DerivedEntity> derived = default)
+        => Distinct(WithDerived(
+            sites
+                .Where(static s => s.Operator is not null)
+                .SelectMany(static s => (s.Include is { } include ? new[] { include.Source, include.Target } : [])
+                    .Concat(s.Projection?.Entities ?? [])
+                    .Concat(s.Group?.GroupBy?.Entities ?? [])),
+            derived))
             .Where(static e => e.Navigations.Count > 0)
             .ToList();
+
+    private static bool HasDerived(EntityShape entity, EquatableArray<DerivedEntity> derived)
+        => derived.Any(d => d.BaseTypeNames.Contains(entity.TypeName, StringComparer.Ordinal));
+
+    // Each entity, followed by the entities derived from it: a query of a base type reads rows as their own types.
+    private static IEnumerable<EntityShape?> WithDerived(IEnumerable<EntityShape?> entities, EquatableArray<DerivedEntity> derived)
+    {
+        foreach (var entity in entities)
+        {
+            yield return entity;
+            if (entity is null)
+            {
+                continue;
+            }
+
+            foreach (var type in derived)
+            {
+                if (type.BaseTypeNames.Contains(entity.TypeName, StringComparer.Ordinal))
+                {
+                    yield return type.Shape;
+                }
+            }
+        }
+    }
 
     private static IEnumerable<EntityShape> Distinct(IEnumerable<EntityShape?> entities)
         => entities
@@ -153,10 +187,17 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
             HasRuntime: compilation.GetTypeByMetadataName(RuntimeReaderRegistry) is not null,
             HasSqlServer: compilation.GetTypeByMetadataName(SqlServerDialectType) is not null);
 
-    private static void EmitReaders(SourceProductionContext context, EquatableArray<CallSite> sites, GenerationReferences references)
+    private static void EmitReaders(
+        SourceProductionContext context, EquatableArray<CallSite> sites, EquatableArray<DerivedEntity> derived, GenerationReferences references)
     {
-        var entities = ReadableEntities(sites);
-        foreach (var diagnostic in entities.SelectMany(static e => e.Diagnostics))
+        var entities = ReadableEntities(sites, derived);
+
+        // An abstract base with derived entities is read as them, which report their own problems; an inferred derived
+        // class may not be mapped, so it reports nothing and is read only when it can be.
+        var inferred = new HashSet<string>(derived.Where(static d => d.Inferred).Select(static d => d.Shape.TypeName), StringComparer.Ordinal);
+        foreach (var diagnostic in entities
+            .Where(e => !(e.IsAbstract && HasDerived(e, derived)) && !inferred.Contains(e.TypeName))
+            .SelectMany(static e => e.Diagnostics))
         {
             context.ReportDiagnostic(diagnostic.ToDiagnostic());
         }
@@ -167,7 +208,7 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
             return;
         }
 
-        context.AddSource(ReaderEmitter.HintName, ReaderEmitter.Emit(readable, references.HasSqlServer, NavigationEntities(sites)));
+        context.AddSource(ReaderEmitter.HintName, ReaderEmitter.Emit(readable, references.HasSqlServer, NavigationEntities(sites, derived)));
     }
 
     /// <summary>

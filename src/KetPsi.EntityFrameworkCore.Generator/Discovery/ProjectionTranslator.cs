@@ -556,6 +556,10 @@ internal sealed partial class ProjectionTranslator
                 // (int?)x.Blog.Id is null when there is no blog, as in EF Core, rather than an error.
                 return Member(path, conversion.Operand.Syntax, asNullable: true);
 
+            // x as Cat is null for the rows of other types, as in EF Core, where a cast would throw.
+            case IConversionOperation { IsTryCast: true } tryCast:
+                return $"(({Translate(tryCast.Operand)}) as {NameOf(tryCast.Type!.WithNullableAnnotation(NullableAnnotation.NotAnnotated), tryCast.Syntax)})";
+
             case IConversionOperation conversion:
                 return $"(({NameOf(conversion.Type!, conversion.Syntax)})({Translate(conversion.Operand)}))";
 

@@ -11,11 +11,17 @@ internal static class SampleDatabase
 
     private const string CreateDatabase = $"IF DB_ID('{DatabaseName}') IS NULL CREATE DATABASE [{DatabaseName}];";
 
-    private const string ResetSchema = """
+    // A batch of its own: SQL Server compiles a batch before running it, so inserts into a table that an older sample
+    // created with other columns would fail before the drop runs.
+    private const string DropTables = """
         IF SCHEMA_ID('shop') IS NULL EXEC('CREATE SCHEMA shop');
+        IF OBJECT_ID('shop.Pets') IS NOT NULL DROP TABLE shop.Pets;
         IF OBJECT_ID('shop.Coupons') IS NOT NULL DROP TABLE shop.Coupons;
         IF OBJECT_ID('shop.Reviews') IS NOT NULL DROP TABLE shop.Reviews;
         IF OBJECT_ID('shop.Products') IS NOT NULL DROP TABLE shop.Products;
+        """;
+
+    private const string CreateTables = """
         CREATE TABLE shop.Products (
             Id int NOT NULL PRIMARY KEY,
             Name nvarchar(100) NOT NULL,
@@ -54,6 +60,20 @@ internal static class SampleDatabase
             (2, N'TENOFF', N'Fixed', N'Y', 2),
             (3, N'OLD', N'Percent', N'N', 1),
             (4, N'GAMER', N'Fixed', N'Y', 4);
+        CREATE TABLE shop.Pets (
+            Id int NOT NULL PRIMARY KEY,
+            Discriminator nvarchar(8) NOT NULL,
+            Name nvarchar(20) NOT NULL,
+            Lives int NULL,
+            Cat_Color nvarchar(10) NULL,
+            Breed nvarchar(10) NULL,
+            Color nvarchar(10) NULL,
+            AgeWeeks int NULL);
+        INSERT INTO shop.Pets (Id, Discriminator, Name, Lives, Cat_Color, Breed, Color, AgeWeeks) VALUES
+            (1, N'Cat', N'Tom', 9, N'black', NULL, NULL, NULL),
+            (2, N'Dog', N'Rex', NULL, NULL, N'Lab', N'brown', NULL),
+            (3, N'Puppy', N'Bit', NULL, NULL, N'Pug', N'black', 8),
+            (4, N'Cat', N'Kit', 3, NULL, NULL, NULL, NULL);
         """;
 
     /// <summary>Recreates the sample table and returns the connection string of the sample database.</summary>
@@ -68,7 +88,8 @@ internal static class SampleDatabase
         var connectionString = new SqlConnectionStringBuilder(serverConnectionString) { InitialCatalog = DatabaseName }.ConnectionString;
         await using var database = new SqlConnection(connectionString);
         await database.OpenAsync(cancellationToken);
-        await ExecuteAsync(database, ResetSchema, cancellationToken);
+        await ExecuteAsync(database, DropTables, cancellationToken);
+        await ExecuteAsync(database, CreateTables, cancellationToken);
 
         return connectionString;
     }

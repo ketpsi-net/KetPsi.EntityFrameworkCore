@@ -214,6 +214,21 @@ internal static class InterceptorEmitter
             return;
         }
 
+        if (site.Operator == OperatorKind.OfType)
+        {
+            // OfType takes an untyped query: the entity query it is gets the type its operators run on.
+            var query = $"global::System.Linq.IQueryable<{site.ElementType}>";
+            var result = ResultElementType(signature.ReturnType);
+            writer
+                .Open($"if ({source} is {query} query && {SqlQuery}.IsInterceptable(query))")
+                .Line($"return {SqlQuery}.OfType<{site.ElementType}, {result}>(query);")
+                .Close()
+                .Line()
+                .Line($"return {signature.ContainingType}.{signature.Name}<{result}>({arguments});")
+                .Close();
+            return;
+        }
+
         if (signature.ContainingType == Enumerable)
         {
             // Enumerable.ToList and ToArray accept any sequence; only KetPsi queries and DbSets run here.
@@ -662,6 +677,13 @@ internal static class InterceptorEmitter
         => values.Count == 0
             ? "global::System.Array.Empty<string>()"
             : "new string[] { " + string.Join(", ", values.Select(static v => "\"" + v + "\"")) + " }";
+
+    // The element type of the IQueryable<T> a query operator returns.
+    private static string ResultElementType(string returnType)
+    {
+        var open = returnType.IndexOf('<');
+        return returnType.Substring(open + 1, returnType.LastIndexOf('>') - open - 1);
+    }
 
     private static string Body(CallSite site, string source, string template)
     {

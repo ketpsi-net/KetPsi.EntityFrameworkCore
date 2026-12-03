@@ -9,11 +9,13 @@ namespace KetPsi.EntityFrameworkCore.Binding;
 internal sealed class BoundEntity
 {
     private readonly Dictionary<string, BoundProperty> _propertiesByName;
+    private readonly HashSet<string> _ambiguousNames;
     private readonly Dictionary<string, BoundNavigation> _navigationsByName;
     private readonly Dictionary<string, BoundSkipNavigation> _skipNavigationsByName;
     private readonly ConcurrentDictionary<PredicateTemplate, BoundPredicate> _predicates = new();
     private readonly ConcurrentDictionary<ValueTemplate, BoundValue> _values = new();
     private readonly ConcurrentDictionary<IReadOnlyList<string>, int[]> _ordinals = new(ReferenceEqualityComparer.Instance);
+    private readonly ConcurrentDictionary<(IReadOnlyList<string> Names, BoundConcreteType Type), int[]> _typeOrdinals = new(NamesAndTypeComparer.Instance);
 
     public BoundEntity(
         Type clrType,
@@ -24,7 +26,8 @@ internal sealed class BoundEntity
         IReadOnlyList<string?> filterKeys,
         IReadOnlyList<BoundNavigation>? navigations = null,
         IReadOnlyList<BoundSkipNavigation>? skipNavigations = null,
-        IReadOnlyList<BoundForeignKey>? foreignKeys = null)
+        IReadOnlyList<BoundForeignKey>? foreignKeys = null,
+        BoundHierarchy? hierarchy = null)
     {
         ClrType = clrType;
         Table = table;
@@ -35,7 +38,31 @@ internal sealed class BoundEntity
         FilterKeys = filterKeys;
         Navigations = navigations ?? [];
         ForeignKeys = foreignKeys ?? [];
-        _propertiesByName = properties.ToDictionary(static p => p.Name, StringComparer.Ordinal);
+        Hierarchy = hierarchy;
+
+        // The entity's own properties come first; a derived type's property of the same name is read through its type.
+        _propertiesByName = new Dictionary<string, BoundProperty>(StringComparer.Ordinal);
+        foreach (var property in properties)
+        {
+            _propertiesByName.TryAdd(property.Name, property);
+        }
+
+        // Sibling types can each have a property of the same name, such as Cat.Color and Dog.Color: the name alone can't
+        // tell which one a query of their base means.
+        _ambiguousNames = [.. properties.GroupBy(static p => p.Name, StringComparer.Ordinal).Where(static g => g.Count() > 1).Select(static g => g.Key)];
+
+        // A property read through a cast, such as ((Dog)a).Color, is named with the type: two siblings can each have one.
+        foreach (var type in hierarchy?.Types ?? [])
+        {
+            for (var named = type.ClrType; named is not null && named != typeof(object); named = named.BaseType)
+            {
+                foreach (var (name, property) in type.Properties)
+                {
+                    _propertiesByName.TryAdd(QualifiedName(named, name), property);
+                }
+            }
+        }
+
         _navigationsByName = Navigations.ToDictionary(static n => n.Name, StringComparer.Ordinal);
         _skipNavigationsByName = (skipNavigations ?? []).ToDictionary(static n => n.Name, StringComparer.Ordinal);
     }
@@ -46,7 +73,16 @@ internal sealed class BoundEntity
 
     public string? Schema { get; }
 
-    /// <summary>Every mapped property, in model order.</summary>
+    /// <summary>
+    /// For a type of a table-per-hierarchy mapping, the discriminator and the concrete types its rows can be;
+    /// <see langword="null"/> for an entity outside a hierarchy.
+    /// </summary>
+    public BoundHierarchy? Hierarchy { get; }
+
+    /// <summary>
+    /// Every mapped property, in model order: the entity's own and inherited ones, then those of the types derived from
+    /// it, whose columns its rows can have.
+    /// </summary>
     public IReadOnlyList<BoundProperty> Properties { get; }
 
     /// <summary>
@@ -89,15 +125,27 @@ internal sealed class BoundEntity
     public BoundSkipNavigation? FindSkipNavigation(string navigationName)
         => _skipNavigationsByName.TryGetValue(navigationName, out var navigation) ? navigation : null;
 
+    /// <summary>The name of a property read through a cast to <paramref name="type"/>, such as <c>Dog:Color</c>.</summary>
+    public static string QualifiedName(Type type, string propertyName) => type.Name + ":" + propertyName;
+
     /// <summary>Whether the entity maps a property named <paramref name="propertyName"/>.</summary>
     public bool HasProperty(string propertyName) => _propertiesByName.ContainsKey(propertyName);
 
     /// <exception cref="InvalidOperationException">The entity has no mapped property named <paramref name="propertyName"/>.</exception>
+    /// <exception cref="NotSupportedException">Several types of the hierarchy have a property of that name.</exception>
     public BoundProperty GetProperty(string propertyName)
-        => _propertiesByName.TryGetValue(propertyName, out var property)
-            ? property
-            : throw new InvalidOperationException(
+    {
+        if (!_propertiesByName.TryGetValue(propertyName, out var property))
+        {
+            throw new InvalidOperationException(
                 string.Format(CultureInfo.InvariantCulture, ExceptionMessages.PropertyNotMapped, ClrType, propertyName));
+        }
+
+        return _ambiguousNames.Contains(propertyName)
+            ? throw new NotSupportedException(
+                string.Format(CultureInfo.InvariantCulture, ExceptionMessages.PropertyAmbiguousInHierarchy, ClrType, propertyName))
+            : property;
+    }
 
     /// <summary>
     /// Maps each property name to the ordinal of its column in a statement that selects <see cref="Properties"/>
@@ -110,12 +158,26 @@ internal sealed class BoundEntity
         return _ordinals.GetOrAdd(propertyNames, static (names, entity) => entity.MapOrdinals(names), this);
     }
 
-    private int[] MapOrdinals(IReadOnlyList<string> propertyNames)
+    private int[] MapOrdinals(IReadOnlyList<string> propertyNames) => MapOrdinals(propertyNames, _propertiesByName);
+
+    /// <summary>
+    /// Maps the property names of the concrete type <paramref name="type"/>'s reader to the ordinals of their columns, as
+    /// <see cref="GetOrdinals(IReadOnlyList{string})"/> does for the entity's own reader.
+    /// </summary>
+    public int[] GetOrdinals(IReadOnlyList<string> propertyNames, BoundConcreteType type)
+    {
+        ArgumentNullException.ThrowIfNull(propertyNames);
+        ArgumentNullException.ThrowIfNull(type);
+
+        return _typeOrdinals.GetOrAdd((propertyNames, type), static (key, entity) => entity.MapOrdinals(key.Names, key.Type.Properties), this);
+    }
+
+    private int[] MapOrdinals(IReadOnlyList<string> propertyNames, IReadOnlyDictionary<string, BoundProperty> properties)
     {
         var ordinals = new int[propertyNames.Count];
         for (var i = 0; i < ordinals.Length; i++)
         {
-            ordinals[i] = _propertiesByName.TryGetValue(propertyNames[i], out var property) ? IndexOf(property) : -1;
+            ordinals[i] = properties.TryGetValue(propertyNames[i], out var property) ? IndexOf(property) : -1;
         }
 
         return ordinals;
@@ -132,6 +194,18 @@ internal sealed class BoundEntity
         }
 
         throw new UnreachableException(property.Name);
+    }
+
+    // Names lists are cached by instance, as the generated readers keep theirs.
+    private sealed class NamesAndTypeComparer : IEqualityComparer<(IReadOnlyList<string> Names, BoundConcreteType Type)>
+    {
+        public static NamesAndTypeComparer Instance { get; } = new();
+
+        public bool Equals((IReadOnlyList<string> Names, BoundConcreteType Type) x, (IReadOnlyList<string> Names, BoundConcreteType Type) y)
+            => ReferenceEquals(x.Names, y.Names) && ReferenceEquals(x.Type, y.Type);
+
+        public int GetHashCode((IReadOnlyList<string> Names, BoundConcreteType Type) obj)
+            => HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj.Names), System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj.Type));
     }
 
     /// <summary>Binds <paramref name="template"/> against this entity, once per template instance.</summary>
