@@ -105,8 +105,11 @@ accessible parameterless constructor. Private setters and constructors are fine.
 
 Table-per-hierarchy inheritance, EF Core's default, works as in EF Core: querying the base type returns each row as
 the type its discriminator names, querying a derived type adds the discriminator filter, and includes, tracking, query
-filters, `ExecuteDelete` and `ExecuteUpdate` work across the hierarchy. Type tests inside queries (`is`, `as`, casts,
-`OfType<T>()`) are not translated yet.
+filters, `ExecuteDelete` and `ExecuteUpdate` work across the hierarchy. Type tests read the discriminator: `a is Cat`,
+`a.GetType() == typeof(Dog)`, `OfType<Cat>()` on queries and collection navigations, and `EF.Property<string>(a,
+"Discriminator")`; a derived type's property is read through a cast, such as `((Cat)a).Lives`, in predicates and
+orderings and projections, and `Select(a => a as Cat)` is null for other types. Navigations through a cast and
+`ThenInclude` through `as` are not supported yet.
 
 Value converters work as in EF Core, under Native AOT too: `HasConversion`, `HaveConversion` in `ConfigureConventions`,
 built-in and custom converters. Values sent to SQL and columns read back go through the converter, and structs of your

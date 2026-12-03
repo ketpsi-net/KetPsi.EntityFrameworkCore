@@ -139,6 +139,23 @@ public static class SqlQuery
         return new IncludableSqlQueryable<T, TProperty>(query.Context, new IncludeNode(query.Tail, [.. include.Path, navigationName]));
     }
 
+    /// <summary>
+    /// Appends <c>OfType&lt;TResult&gt;()</c>, which keeps the rows of <typeparamref name="TResult"/> and the types
+    /// derived from it, as EF Core does: on a set it queries <typeparamref name="TResult"/>'s set; after other operators
+    /// it tests the discriminator.
+    /// </summary>
+    public static IQueryable<TResult> OfType<
+        [DynamicallyAccessedMembers(EntityMembers.Required)] TSource,
+        [DynamicallyAccessedMembers(EntityMembers.Required)] TResult>(IQueryable<TSource> source)
+        where TSource : class
+        where TResult : class
+    {
+        var query = ToSqlQueryable(source);
+        return query.Tail is RootNode { Sql: null, Unmapped: null }
+            ? new SqlQueryable<TResult>(query.Context, new RootNode(typeof(TResult)))
+            : new SqlQueryable<TResult>(query.Context, new WhereNode(query.Tail, new TypeTestTemplate("", typeof(TResult), exact: false), []));
+    }
+
     /// <summary>Appends <c>IgnoreQueryFilters()</c>, which disables every model query filter.</summary>
     public static IQueryable<T> IgnoreQueryFilters<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source)
         where T : class

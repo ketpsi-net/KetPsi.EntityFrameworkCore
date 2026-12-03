@@ -44,6 +44,9 @@ internal static class ExceptionMessages
     public const string PropertyColumnMissing =
         "The property '{0}.{1}' has no column in table '{2}'.";
 
+    public const string PropertyAmbiguousInHierarchy =
+        "The types derived from '{0}' have several properties named '{1}'. Read it through a cast, such as ((Derived)x).{1}, or query the derived type's set.";
+
     public const string PropertyNotMapped =
         "The entity type '{0}' has no mapped property '{1}'. The property may be ignored in the EF Core model.";
 

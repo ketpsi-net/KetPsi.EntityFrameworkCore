@@ -454,8 +454,16 @@ Same behavior as EF Core:
   the type its discriminator names, a set of a derived type (`db.Cats`) adds the discriminator filter, and so does a
   base whose discriminator mapping is not complete. Derived types the model names only through
   `HasValue<T>()` or `Entity<T>()` get readers too. Includes, tracking, query filters on the root, `ExecuteDelete` and
-  `ExecuteUpdate` work across the hierarchy. A row with a discriminator no type has throws, as in EF Core. Type tests
-  inside queries (`is`, `as`, casts, `OfType<T>()`) are not translated yet.
+  `ExecuteUpdate` work across the hierarchy. A row with a discriminator no type has throws, as in EF Core.
+- Type tests read the discriminator, as in EF Core: `a is Cat`, `!(a is Cat)`, `a.GetType() == typeof(Dog)` (that type
+  only), `OfType<Cat>()` on a query or on a collection navigation (`k.Animals.OfType<Cat>().Any(...)`), and
+  `EF.Property<string>(a, "Discriminator")`. A derived type's property is read through a cast in a predicate, an
+  ordering or a projection: `((Cat)a).Lives`, `(a as Dog)!.Breed`; `Select(a => a as Cat)` is null for other types. Expression trees have no patterns, so `is not`, `is Cat or Dog` and
+  `is Cat c` don't compile in a query; use `!(a is Cat)` and `||`.
+- When sibling types both have a property of the same name (`Cat.Color`, `Dog.Color`), a query of their base must
+  read it through a cast (`((Dog)a).Color`) or query the derived set (`db.Dogs`); the bare name throws
+  `NotSupportedException`. Not supported yet: navigations through a cast (KP2002) and `ThenInclude` through `as`
+  (KP1002).
 - Not supported yet: converters on class types other than `string` and `byte[]`, on a non-generic
   `Property("Name")`, and in `DefaultTypeMapping` for `SqlQuery` (KP3002); owned/complex types and JSON columns
   (KP3003), table-per-type and table-per-concrete-type inheritance, entities not mapped to a table (views count as

@@ -31,3 +31,6 @@ internal sealed record BoundNullOrEmpty(BoundValue Value, bool OrWhiteSpace) : B
 
 /// <summary>Whether the related rows exist; rendered as a subquery by the builder, which resolves the collection.</summary>
 internal sealed record BoundExists(CollectionTemplate Collection) : BoundPredicate;
+
+/// <summary>A type test: the discriminator is one of <paramref name="Values"/>, or every row matches, or none does.</summary>
+internal sealed record BoundDiscriminatorTest(BoundProperty? Discriminator, IReadOnlyList<object?> Values, bool MatchesAll) : BoundPredicate;

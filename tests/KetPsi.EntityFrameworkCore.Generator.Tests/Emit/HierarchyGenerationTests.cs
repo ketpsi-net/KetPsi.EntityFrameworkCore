@@ -120,6 +120,81 @@ public sealed class HierarchyGenerationTests
         Assert.Same(keeper, type.GetProperty("Keeper")!.GetValue(animal));
     }
 
+    [Theory]
+    [InlineData("db.Animals.Where(a => a is Cat)", "TypeTestTemplate(\"\", typeof(global::Zoo.Cat), false)")]
+    [InlineData("db.Animals.Where(a => !(a is Dog))", "NotTemplate(new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.TypeTestTemplate(\"\", typeof(global::Zoo.Dog), false))")]
+    [InlineData("db.Animals.Where(a => a is Cat || a is Puppy)", "OrTemplate(")]
+    [InlineData("db.Animals.Where(a => a.GetType() == typeof(Dog))", "TypeTestTemplate(\"\", typeof(global::Zoo.Dog), true)")]
+    [InlineData("db.Animals.Where(a => typeof(Dog) != a.GetType())", "NotTemplate(new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.TypeTestTemplate(\"\", typeof(global::Zoo.Dog), true))")]
+    [InlineData("db.Animals.Where(a => ((Cat)a).Lives > 3)", "ComparisonTemplate(\"Cat:Lives\"")]
+    [InlineData("db.Animals.Where(a => (a as Dog)!.Breed == \"Pug\")", "ComparisonTemplate(\"Dog:Breed\"")]
+    [InlineData("db.Animals.OrderBy(a => ((Puppy)a).AgeWeeks)", "Puppy:AgeWeeks")]
+    [InlineData("db.Keepers.Where(k => k.Animals.OfType<Cat>().Any(c => c.Lives > 1))", "TypeTestTemplate(\"\", typeof(global::Zoo.Cat), false)")]
+    [InlineData("db.Keepers.Where(k => k.Animals.Any(a => a is Dog))", "TypeTestTemplate(\"\", typeof(global::Zoo.Dog), false)")]
+    [InlineData("db.Animals.Where(a => EF.Property<string>(a, \"Kind\") == \"cat\")", "PropertyValueTemplate(\"Kind\")")]
+    [InlineData("db.Animals.OrderBy(a => EF.Property<string>(a, \"Kind\"))", "Kind")]
+    public void TypeTests_AreTranslated(string query, string expected)
+    {
+        var run = GeneratorHost.Run(Model + $$"""
+            public static class Queries
+            {
+                public static object Run(ZooDb db) => {{query}}.AsNoTracking().ToList();
+            }
+            """);
+
+        Assert.Empty(run.Diagnostics);
+        Assert.Empty(run.OutputProblems());
+        Assert.Contains(expected, run.Generated(InterceptorEmitter.HintName), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void OfType_IsIntercepted_AndTheResultTypeIsRead()
+    {
+        var run = GeneratorHost.Run(Model + """
+            public static class Queries
+            {
+                public static object Run(ZooDb db) => db.Animals.OfType<Puppy>().Where(p => p.AgeWeeks < 10).ToList();
+            }
+            """);
+
+        Assert.Empty(run.Diagnostics);
+        Assert.Empty(run.OutputProblems());
+        Assert.Contains("OfType<global::Zoo.Animal, global::Zoo.Puppy>(query)", run.Generated(InterceptorEmitter.HintName), StringComparison.Ordinal);
+        Assert.Contains("Zoo_Puppy_Reader", run.Generated(ReaderEmitter.HintName), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ProjectedAs_IsNullForOtherTypes_AndACastReadsTheCastTypesColumn()
+    {
+        var run = GeneratorHost.Run(Model + """
+            public static class Queries
+            {
+                public static object Cats(ZooDb db) => db.Animals.Select(a => a as Cat).ToList();
+
+                public static object Lives(ZooDb db) => db.Animals.Select(a => ((Cat)a).Lives).ToList();
+            }
+            """);
+
+        var generated = run.Generated(InterceptorEmitter.HintName);
+        Assert.Empty(run.Diagnostics);
+        Assert.Empty(run.OutputProblems());
+        Assert.Contains("as global::Zoo.Cat)", generated, StringComparison.Ordinal);
+        Assert.Contains("PropertyValueTemplate(\"Cat:Lives\")", generated, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void NavigationThroughACast_IsADiagnostic()
+    {
+        var run = GeneratorHost.Run(Model + """
+            public static class Queries
+            {
+                public static object Run(ZooDb db) => db.Animals.Where(a => ((Cat)a).Keeper!.Id == 1).ToList();
+            }
+            """);
+
+        Assert.Equal("KP2002", Assert.Single(run.Diagnostics).Id);
+    }
+
     [Fact]
     public void Derived_ListsTheEntityBasesOfEachDerivedEntity_NestedOnesIncluded()
     {

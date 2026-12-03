@@ -46,4 +46,5 @@ internal enum OperatorKind
     FromSqlRaw,
     SqlQuery,
     SqlQueryRaw,
+    OfType,
 }

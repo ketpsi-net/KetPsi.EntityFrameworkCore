@@ -265,6 +265,9 @@ internal static partial class CallSiteAnalyzer
                     : site.Overload(ReasonIndexedSelector);
             case "Distinct":
                 return parameters.Length == 1 ? site.Supported(OperatorKind.Distinct) : site.Overload(ReasonComparer);
+            case "OfType":
+                // A type of the hierarchy, tested on the discriminator; other types can't be entities of the query.
+                return method.TypeArguments[0] is INamedTypeSymbol { TypeKind: TypeKind.Class } ? site.Supported(OperatorKind.OfType) : site.Unsupported();
             case "GroupBy":
                 return parameters.Skip(1).All(static p => IsLambdaParameter(p.Type)) ? site.GroupBy() : site.Overload(ReasonComparer);
             case "Join":

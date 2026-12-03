@@ -125,6 +125,86 @@ public sealed class HierarchyTests : IDisposable
             StringComparison.Ordinal);
     }
 
+    // --- Type tests.
+
+    [Fact]
+    public void TypeTest_ComparesTheDiscriminatorWithTheValuesOfTheMatchingTypes()
+    {
+        Assert.EndsWith(" WHERE [t0].[Discriminator] = @p0", Sql(Where(_zoo.Animals, new TypeTestTemplate("", typeof(Cat), exact: false))), StringComparison.Ordinal);
+        Assert.EndsWith(
+            " WHERE ([t0].[Discriminator] = @p0 OR [t0].[Discriminator] = @p1)",
+            Sql(Where(_zoo.Animals, new TypeTestTemplate("", typeof(Dog), exact: false))),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ExactTypeTest_KeepsOnlyThatType_AndItsNegationTheOthers()
+    {
+        Assert.EndsWith(" WHERE [t0].[Discriminator] = @p0", Sql(Where(_zoo.Animals, new TypeTestTemplate("", typeof(Dog), exact: true))), StringComparison.Ordinal);
+        Assert.EndsWith(
+            " WHERE ([t0].[Discriminator] <> @p0 AND [t0].[Discriminator] <> @p1)",
+            Sql(Where(_zoo.Animals, new NotTemplate(new TypeTestTemplate("", typeof(Dog), exact: false)))),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TypeTestEveryTypePasses_IsTrue_AndOneNonePasses_IsFalse()
+    {
+        Assert.EndsWith(" WHERE 1 = 1", Sql(Where(_zoo.Animals, new TypeTestTemplate("", typeof(Animal), exact: false))), StringComparison.Ordinal);
+        Assert.EndsWith(" WHERE 0 = 1", Sql(Where(_zoo.Animals, new TypeTestTemplate("", typeof(Animal), exact: true))), StringComparison.Ordinal);
+        Assert.EndsWith(" WHERE 1 = 1", Sql(Where(_zoo.Keepers, new TypeTestTemplate("", typeof(Keeper), exact: true))), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PropertyThroughACast_ReadsTheCastTypesColumn()
+    {
+        Assert.EndsWith(
+            " WHERE [t0].[Dog_Color] = @p0",
+            Sql(Where(_zoo.Animals, new ComparisonTemplate("Dog:Color", ComparisonOperator.Equal, 0), "brown")),
+            StringComparison.Ordinal);
+        Assert.EndsWith(
+            " WHERE [t0].[Color] = @p0",
+            Sql(Where(_zoo.Animals, new ComparisonTemplate("Cat:Color", ComparisonOperator.Equal, 0), "black")),
+            StringComparison.Ordinal);
+        Assert.EndsWith(
+            " WHERE [t0].[Dog_Color] = @p0",
+            Sql(Where(_zoo.Animals, new ComparisonTemplate("Puppy:Color", ComparisonOperator.Equal, 0), "brown")),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PropertyOfTwoSiblings_ReadThroughTheirBase_Throws()
+    {
+        var exception = Assert.Throws<NotSupportedException>(
+            () => Sql(Where(_zoo.Animals, new ComparisonTemplate("Color", ComparisonOperator.Equal, 0), "black")));
+
+        Assert.Contains("((Derived)x).Color", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void OfTypeOnASet_QueriesTheTypesSet()
+        => Assert.Equal(
+            Sql(_zoo.Dogs),
+            Sql(SqlQuery.OfType<Animal, Dog>(SqlQuery.ToSqlQueryable(_zoo.Animals))));
+
+    [Fact]
+    public void OfTypeAfterAnotherOperator_TestsTheDiscriminator()
+    {
+        var named = SqlQuery.Where(SqlQuery.ToSqlQueryable(_zoo.Animals), new ComparisonTemplate("Name", ComparisonOperator.Equal, 0), ["Tom"]);
+
+        Assert.Equal(
+            $"SELECT {AnimalColumns} FROM [Animals] AS [t0] WHERE [t0].[Name] = @p0 AND [t0].[Discriminator] = @p1",
+            Sql(SqlQuery.OfType<Animal, Cat>(named)));
+    }
+
+    [Fact]
+    public void OfTypeOfACollection_TestsItsRows()
+        => Assert.Equal(
+            "SELECT [t0].[Id], [t0].[Name] FROM [Keepers] AS [t0] WHERE EXISTS (SELECT 1 FROM [Animals] AS [t1] WHERE [t0].[Id] = [t1].[KeeperId] AND [t1].[Discriminator] = @p0)",
+            ProjectedSql(SqlQuery.Select(
+                Where(_zoo.Keepers, new ExistsTemplate(new CollectionTemplate(nameof(Keeper.Animals), new TypeTestTemplate("", typeof(Cat), exact: false)))),
+                [nameof(Keeper.Id), nameof(Keeper.Name)], [], static (_, _, _) => 0)));
+
     // --- Reading.
 
     [Fact]
@@ -195,6 +275,10 @@ public sealed class HierarchyTests : IDisposable
     }
 
     private BoundEntity Bind<T>() => ModelBinder.GetEntity(_zoo.Model, typeof(T));
+
+    private static IQueryable<T> Where<T>(IQueryable<T> set, PredicateTemplate predicate, params object?[] values)
+        where T : class
+        => SqlQuery.Where(SqlQuery.ToSqlQueryable(set), predicate, values);
 
     private string Sql<T>(IQueryable<T> set)
         where T : class

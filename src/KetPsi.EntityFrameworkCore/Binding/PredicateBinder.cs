@@ -31,6 +31,8 @@ internal static class PredicateBinder
             Bind(like.Value, resolve, owner), Bind(like.Pattern, resolve, owner), like.Escape is null ? null : Bind(like.Escape, resolve, owner)),
         NullOrEmptyTemplate empty => new BoundNullOrEmpty(Bind(empty.Value, resolve, owner), empty.OrWhiteSpace),
         ExistsTemplate exists => new BoundExists(exists.Collection),
+        DiscriminatorTemplate test => new BoundDiscriminatorTest(
+            test.PropertyName is null ? null : resolve(test.PropertyName), test.Values, test.MatchesAll),
         _ => throw new UnreachableException(template.GetType().ToString()),
     };
 

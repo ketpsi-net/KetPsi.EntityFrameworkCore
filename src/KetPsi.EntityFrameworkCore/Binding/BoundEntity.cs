@@ -9,6 +9,7 @@ namespace KetPsi.EntityFrameworkCore.Binding;
 internal sealed class BoundEntity
 {
     private readonly Dictionary<string, BoundProperty> _propertiesByName;
+    private readonly HashSet<string> _ambiguousNames;
     private readonly Dictionary<string, BoundNavigation> _navigationsByName;
     private readonly Dictionary<string, BoundSkipNavigation> _skipNavigationsByName;
     private readonly ConcurrentDictionary<PredicateTemplate, BoundPredicate> _predicates = new();
@@ -44,6 +45,22 @@ internal sealed class BoundEntity
         foreach (var property in properties)
         {
             _propertiesByName.TryAdd(property.Name, property);
+        }
+
+        // Sibling types can each have a property of the same name, such as Cat.Color and Dog.Color: the name alone can't
+        // tell which one a query of their base means.
+        _ambiguousNames = [.. properties.GroupBy(static p => p.Name, StringComparer.Ordinal).Where(static g => g.Count() > 1).Select(static g => g.Key)];
+
+        // A property read through a cast, such as ((Dog)a).Color, is named with the type: two siblings can each have one.
+        foreach (var type in hierarchy?.Types ?? [])
+        {
+            for (var named = type.ClrType; named is not null && named != typeof(object); named = named.BaseType)
+            {
+                foreach (var (name, property) in type.Properties)
+                {
+                    _propertiesByName.TryAdd(QualifiedName(named, name), property);
+                }
+            }
         }
 
         _navigationsByName = Navigations.ToDictionary(static n => n.Name, StringComparer.Ordinal);
@@ -108,15 +125,27 @@ internal sealed class BoundEntity
     public BoundSkipNavigation? FindSkipNavigation(string navigationName)
         => _skipNavigationsByName.TryGetValue(navigationName, out var navigation) ? navigation : null;
 
+    /// <summary>The name of a property read through a cast to <paramref name="type"/>, such as <c>Dog:Color</c>.</summary>
+    public static string QualifiedName(Type type, string propertyName) => type.Name + ":" + propertyName;
+
     /// <summary>Whether the entity maps a property named <paramref name="propertyName"/>.</summary>
     public bool HasProperty(string propertyName) => _propertiesByName.ContainsKey(propertyName);
 
     /// <exception cref="InvalidOperationException">The entity has no mapped property named <paramref name="propertyName"/>.</exception>
+    /// <exception cref="NotSupportedException">Several types of the hierarchy have a property of that name.</exception>
     public BoundProperty GetProperty(string propertyName)
-        => _propertiesByName.TryGetValue(propertyName, out var property)
-            ? property
-            : throw new InvalidOperationException(
+    {
+        if (!_propertiesByName.TryGetValue(propertyName, out var property))
+        {
+            throw new InvalidOperationException(
                 string.Format(CultureInfo.InvariantCulture, ExceptionMessages.PropertyNotMapped, ClrType, propertyName));
+        }
+
+        return _ambiguousNames.Contains(propertyName)
+            ? throw new NotSupportedException(
+                string.Format(CultureInfo.InvariantCulture, ExceptionMessages.PropertyAmbiguousInHierarchy, ClrType, propertyName))
+            : property;
+    }
 
     /// <summary>
     /// Maps each property name to the ordinal of its column in a statement that selects <see cref="Properties"/>
