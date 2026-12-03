@@ -77,3 +77,45 @@ public static partial class Queries
             .SelectMany(x => x.posts.DefaultIfEmpty(), (x, p) => new { A = x.a.Id, B = (int?)x.b!.Id, P = (int?)p!.Id })
             .ToList();
 }
+
+// SelectMany over a collection navigation (INNER JOIN, or LEFT JOIN with DefaultIfEmpty()), of another set (CROSS
+// JOIN), and .NET 10's LeftJoin.
+public static partial class Queries
+{
+    public static List<int> SelectManyPostIds(DiffDb db) => db.Blogs.SelectMany(b => b.Posts).Select(p => p.Id).ToList();
+
+    public static List<Post> SelectManyPosts(DiffDb db) => db.Blogs.SelectMany(b => b.Posts).ToList();
+
+    public static object SelectManyWithResult(DiffDb db) => db.Blogs.SelectMany(b => b.Posts, (b, p) => new { b.Name, p.Title }).ToList();
+
+    public static object SelectManyLeft(DiffDb db)
+        => db.Blogs.SelectMany(b => b.Posts.DefaultIfEmpty(), (b, p) => new { b.Id, Post = (int?)p!.Id }).ToList();
+
+    public static object SelectManyFiltered(DiffDb db, string title)
+        => db.Blogs.SelectMany(b => b.Posts.Where(p => p.Title != title), (b, p) => new { b.Id, p.Title }).ToList();
+
+    public static object SelectManyFilteredLeft(DiffDb db, string title)
+        => db.Blogs.SelectMany(b => b.Posts.Where(p => p.Title != title).DefaultIfEmpty(), (b, p) => new { b.Id, Post = (int?)p!.Id }).ToList();
+
+    public static List<string> SelectManyThenOrder(DiffDb db)
+        => db.Blogs.SelectMany(b => b.Posts).Where(p => p.Id > 101).OrderBy(p => p.Title).Select(p => p.Title).ToList();
+
+    public static int SelectManyCount(DiffDb db) => db.Blogs.SelectMany(b => b.Posts).Count();
+
+    public static List<int> SelectManyTwoLevels(DiffDb db) => db.Authors.SelectMany(a => a.Blogs!).SelectMany(b => b.Posts).Select(p => p.Id).ToList();
+
+    public static object SelectManyTracked(DiffDb db) => db.Blogs.SelectMany(b => b.Posts, (b, p) => new { b, p }).ToList();
+
+    public static object CrossJoinTags(DiffDb db) => db.Blogs.SelectMany(b => db.Tags, (b, t) => new { b.Id, Tag = t.Id }).ToList();
+
+    public static List<int> CrossJoinMatchingNames(DiffDb db, string name)
+        => db.Blogs.SelectMany(b => db.Tags.Where(t => t.Name != name), (b, t) => new { b, t }).Where(x => x.b.Name == x.t.Name).Select(x => x.b.Id).ToList();
+
+#if NET10_0_OR_GREATER
+    public static object LeftJoinOperator(DiffDb db)
+        => db.Blogs.LeftJoin(db.Posts, b => b.Id, p => p.BlogId, (b, p) => new { b.Id, Post = (int?)p!.Id }).ToList();
+
+    public static List<int> LeftJoinOperatorMissing(DiffDb db)
+        => db.Blogs.LeftJoin(db.Posts, b => b.Id, p => p.BlogId, (b, p) => new { b, p }).Where(x => x.p == null).Select(x => x.b.Id).ToList();
+#endif
+}

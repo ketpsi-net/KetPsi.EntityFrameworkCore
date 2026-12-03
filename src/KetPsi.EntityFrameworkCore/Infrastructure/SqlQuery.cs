@@ -522,6 +522,110 @@ public static class SqlQuery
         return new ProjectedQueryable<TResult>(groupJoin.Context, new ProjectionNode(joined, propertyNames, entityPaths), reader);
     }
 
+    /// <summary>
+    /// Appends <c>SelectMany</c> over a collection navigation, which joins its entities on the navigation's keys, as EF
+    /// Core does: an inner join, or a left join for <c>DefaultIfEmpty()</c>. A <c>Where</c> on the collection filters the
+    /// joined rows.
+    /// </summary>
+    /// <param name="source">The entity query.</param>
+    /// <param name="navigationPath">The collection navigation, such as <c>"Posts"</c>, or one of a joined entity, such as <c>"$0.Posts"</c>.</param>
+    /// <param name="kind">How the rows combine.</param>
+    /// <param name="predicate">The condition of the <c>Where</c> calls on the collection, or <see langword="null"/>.</param>
+    /// <param name="values">The predicate's value slots.</param>
+    /// <param name="propertyNames">The property paths the reader reads; those of the joined entity start with its join path.</param>
+    /// <param name="entityPaths">The paths of the entities the reader uses.</param>
+    /// <param name="reader">Builds each result.</param>
+    /// <exception cref="InvalidOperationException">The path is not a collection navigation.</exception>
+    /// <exception cref="NotSupportedException">The navigation is many-to-many.</exception>
+    public static IQueryable<TResult> SelectMany<[DynamicallyAccessedMembers(EntityMembers.Required)] TSource, TResult>(
+        IQueryable<TSource> source,
+        string navigationPath,
+        JoinKind kind,
+        PredicateTemplate? predicate,
+        object?[] values,
+        IReadOnlyList<string> propertyNames,
+        IReadOnlyList<string> entityPaths,
+        ProjectionReader<TResult> reader)
+        where TSource : class
+    {
+        var query = ToSqlQueryable(source);
+        return Navigated(query.Context, query.Tail, navigationPath, kind, predicate, values, propertyNames, entityPaths, reader);
+    }
+
+    internal static ProjectedQueryable<TResult> Navigated<TResult>(
+        DbContext context,
+        QueryNode tail,
+        string navigationPath,
+        JoinKind kind,
+        PredicateTemplate? predicate,
+        object?[] values,
+        IReadOnlyList<string> propertyNames,
+        IReadOnlyList<string> entityPaths,
+        ProjectionReader<TResult> reader)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(navigationPath);
+        ArgumentNullException.ThrowIfNull(values);
+        ArgumentNullException.ThrowIfNull(propertyNames);
+        ArgumentNullException.ThrowIfNull(entityPaths);
+        ArgumentNullException.ThrowIfNull(reader);
+        if (propertyNames.Count == 0 && entityPaths.Count == 0)
+        {
+            throw new ArgumentException(ExceptionMessages.ProjectionRequiresColumns, nameof(propertyNames));
+        }
+
+        // The entity that has the navigation: the queried one, a joined one ("$0"), or one through reference navigations.
+        var bind = QueryRunner.Binder(context);
+        var nodes = new List<QueryNode>();
+        for (var node = tail; node is not null; node = node.Parent)
+        {
+            nodes.Insert(0, node);
+        }
+
+        var joins = nodes.OfType<JoinNode>().ToList();
+        var names = navigationPath.Split('.');
+        var owner = bind(((RootNode)nodes[0]).EntityType);
+        for (var i = 0; i < names.Length - 1; i++)
+        {
+            owner = i == 0 && JoinNode.IsJoinPath(names[0])
+                ? bind(((RootNode)Chain(joins[int.Parse(names[0][1..], CultureInfo.InvariantCulture)].Inner)[0]).EntityType)
+                : bind(owner.GetNavigation(names[i]).TargetClrType);
+        }
+
+        var name = names[^1];
+        if (owner.FindSkipNavigation(name) is not null)
+        {
+            throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.ManyToManyNotSupported, owner.ClrType, name));
+        }
+
+        var navigation = owner.GetNavigation(name);
+        if (!navigation.IsCollection)
+        {
+            throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.NavigationNotCollection, owner.ClrType, name));
+        }
+
+        var prefix = string.Join(".", names[..^1]);
+        var outerKeys = navigation.SourceKey.Select(key => prefix.Length == 0 ? key.Name : prefix + "." + key.Name).ToList();
+        QueryNode inner = new RootNode(navigation.TargetClrType);
+        if (predicate is not null)
+        {
+            inner = new WhereNode(inner, predicate, values);
+        }
+
+        var joined = new JoinNode(tail, inner, outerKeys, navigation.TargetKey, kind);
+        return new ProjectedQueryable<TResult>(context, new ProjectionNode(joined, propertyNames, entityPaths), reader);
+    }
+
+    private static List<QueryNode> Chain(QueryNode tail)
+    {
+        var nodes = new List<QueryNode>();
+        for (var node = tail; node is not null; node = node.Parent)
+        {
+            nodes.Insert(0, node);
+        }
+
+        return nodes;
+    }
+
     internal static ProjectedQueryable<TResult> Joined<[DynamicallyAccessedMembers(EntityMembers.Required)] TInner, TResult>(
         DbContext context,
         QueryNode tail,

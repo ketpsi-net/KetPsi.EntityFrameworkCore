@@ -270,10 +270,12 @@ internal static partial class CallSiteAnalyzer
                 return method.TypeArguments[0] is INamedTypeSymbol { TypeKind: TypeKind.Class } ? site.Supported(OperatorKind.OfType) : site.Unsupported();
             case "GroupBy":
                 return parameters.Skip(1).All(static p => IsLambdaParameter(p.Type)) ? site.GroupBy() : site.Overload(ReasonComparer);
-            case "Join":
+            case "Join" or "LeftJoin":
                 return parameters.Length == 5 ? site.JoinOnEntity() : site.Overload(ReasonComparer);
             case "GroupJoin":
                 return parameters.Length == 5 ? site.GroupJoinOnEntity() : site.Overload(ReasonComparer);
+            case "SelectMany" when IsRowSelectMany(method):
+                return site.SelectManyOnEntity();
             case "Sum" or "Average" or "Min" or "Max" when parameters.Length == 2 && IsSelector(parameters[1].Type):
                 return site.Supported(AggregateKind(method.Name), lambdaOrdinal: 1);
             case "First" or "FirstOrDefault" or "Last" or "LastOrDefault" or "Single" or "SingleOrDefault" or "Any" or "Count"
@@ -371,6 +373,7 @@ internal static partial class CallSiteAnalyzer
             {
                 OperatorKind.Join => site.JoinOn(aliases, source.JoinCount),
                 OperatorKind.GroupJoin => site.GroupJoinOn(aliases, source.JoinCount),
+                OperatorKind.SelectMany => site.SelectManyOnRow(aliases, source.JoinCount),
                 _ => site.OnAliases(aliasKind, aliases),
             };
         }
@@ -504,20 +507,50 @@ internal static partial class CallSiteAnalyzer
                         return new ProjectionSource(EntityDiscovery.TypeName(element), projection, isPaged, aliases);
                     }
 
-                    if (family == Family.Queryable && name == "SelectMany" && invocation.TargetMethod.Parameters.Length == 3)
+                    if (family == Family.Queryable && name == "SelectMany" && IsRowSelectMany(invocation.TargetMethod))
                     {
+                        var selectManySource = GetSource(invocation);
+                        var upstream = ProjectedFrom(selectManySource, semanticModel, queryableInterface, location, cancellationToken);
+
                         // SelectMany over the groups of a GroupJoin, which joins its inner query.
-                        if (ProjectedFrom(GetSource(invocation), semanticModel, queryableInterface, location, cancellationToken) is not
-                            { IsGroupJoin: true, Aliases: { } groupAliases } groupJoin)
+                        if (upstream is { IsGroupJoin: true } groupJoin)
+                        {
+                            if (groupJoin.Aliases is not { } groupAliases || invocation.TargetMethod.Parameters.Length != 3)
+                            {
+                                return null;
+                            }
+
+                            var (selectMany, _) = TranslateSelectMany(invocation, groupAliases, groupJoin.JoinCount - 1, semanticModel, location, cancellationToken);
+                            return new ProjectionSource(groupJoin.EntityType, selectMany?.Projection, isPaged, selectMany?.Aliases, groupJoin.JoinCount);
+                        }
+
+                        // SelectMany over the row: a collection navigation or another set.
+                        IReadOnlyList<Alias> rowAliases;
+                        int rowIndex;
+                        string rowEntity;
+                        if (upstream is { } projectedRow)
+                        {
+                            if (projectedRow.Aliases is not { Count: > 0 } projectedAliases || projectedRow.IsPaged)
+                            {
+                                return new ProjectionSource(projectedRow.EntityType, null, isPaged);
+                            }
+
+                            (rowAliases, rowIndex, rowEntity) = (projectedAliases, projectedRow.JoinCount, projectedRow.EntityType);
+                        }
+                        else if (selectManySource?.Type is { } rowType && GetElementType(rowType, queryableInterface) is { } rowElement)
+                        {
+                            (rowAliases, rowIndex, rowEntity) = (Alias.At("", rowElement), 0, EntityDiscovery.TypeName(rowElement));
+                        }
+                        else
                         {
                             return null;
                         }
 
-                        var (selectMany, _) = TranslateSelectMany(invocation, groupAliases, groupJoin.JoinCount - 1, semanticModel, location, cancellationToken);
-                        return new ProjectionSource(groupJoin.EntityType, selectMany?.Projection, isPaged, selectMany?.Aliases, groupJoin.JoinCount);
+                        var (row, _, _) = TranslateRowSelectMany(invocation, rowAliases, rowIndex, semanticModel, location, cancellationToken);
+                        return new ProjectionSource(rowEntity, row?.Projection, isPaged, row?.Aliases, rowIndex + 1);
                     }
 
-                    if (family == Family.Queryable && name is "Join" or "GroupJoin" && invocation.TargetMethod.Parameters.Length == 5)
+                    if (family == Family.Queryable && name is "Join" or "LeftJoin" or "GroupJoin" && invocation.TargetMethod.Parameters.Length == 5)
                     {
                         // A join of the entity query, or of a projection whose members the outer key and result read through.
                         var outerSource = GetSource(invocation);

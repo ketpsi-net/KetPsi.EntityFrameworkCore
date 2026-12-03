@@ -7,4 +7,17 @@ namespace KetPsi.EntityFrameworkCore.Generator.Model;
 /// <param name="Kind">
 /// The runtime's <c>JoinKind</c> member: <c>Inner</c>, or <c>Left</c> for a <c>SelectMany</c> of <c>DefaultIfEmpty()</c>.
 /// </param>
-internal sealed record JoinModel(EquatableArray<string> OuterKeys, EquatableArray<string> InnerKeys, string InnerType, string Kind = "Inner");
+/// <param name="NavigationPath">
+/// For <c>SelectMany</c> over a collection navigation, its path, such as <c>"Posts"</c> or <c>"$0.Posts"</c>; the runtime
+/// joins on its keys.
+/// </param>
+/// <param name="InnerSet">
+/// For <c>SelectMany</c> of another set, a cross join, C# that computes the set from the collection selector's captures.
+/// </param>
+internal sealed record JoinModel(
+    EquatableArray<string> OuterKeys,
+    EquatableArray<string> InnerKeys,
+    string InnerType,
+    string Kind = "Inner",
+    string? NavigationPath = null,
+    string? InnerSet = null);

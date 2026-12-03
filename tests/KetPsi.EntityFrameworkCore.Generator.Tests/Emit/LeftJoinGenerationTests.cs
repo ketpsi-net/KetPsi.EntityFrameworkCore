@@ -24,6 +24,34 @@ public sealed class LeftJoinGenerationTests
         Assert.Contains(expected, run.Generated(InterceptorEmitter.HintName), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("db.Blogs.SelectMany(b => b.Posts).Select(p => p.Id)", "SelectMany(\n                query,\n                \"Posts\",\n                global::KetPsi.EntityFrameworkCore.Infrastructure.JoinKind.Inner")]
+    [InlineData("db.Blogs.SelectMany(b => b.Posts.Where(p => p.Id > Limits.Max).DefaultIfEmpty(), (b, p) => new { b.Id, Post = (int?)p!.Id })", "JoinKind.Left")]
+    [InlineData("db.Blogs.SelectMany(b => b.Posts.Where(p => p.Id > Limits.Max), (b, p) => new { b.Id, P = p.Id })", "WriteRowSelectManyValues(collectionSelector)")]
+    [InlineData("db.Blogs.SelectMany(b => db.Posts, (b, p) => new { B = b.Id, P = p.Id })", "JoinKind.Cross")]
+    [InlineData("db.Blogs.SelectMany(b => b.Posts).SelectMany(p => p.Blog.Posts).Select(p => p.Id)", "\"$0.Blog.Posts\"")]
+    [InlineData("db.Blogs.LeftJoin(db.Posts, b => b.Id, p => p.BlogId, (b, p) => new { b.Id, Post = (int?)p!.Id })", "JoinKind.Left")]
+    public void SelectManyAndLeftJoin_AreJoins(string query, string expected)
+    {
+        var run = GeneratorHost.Run(TestSources.WithBody($"var r = {query}.ToList();"));
+
+        Assert.Empty(run.Diagnostics);
+        Assert.Empty(run.OutputProblems());
+        Assert.Contains(expected, run.Generated(InterceptorEmitter.HintName).ReplaceLineEndings("\n"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("db.Blogs.SelectMany(b => db.Posts.Where(p => p.BlogId == b.Id), (b, p) => p.Id)", "db.Posts.Where(p => p.BlogId == b.Id)")]
+    [InlineData("db.Blogs.SelectMany(b => db.Posts.DefaultIfEmpty(), (b, p) => b.Id)", "db.Posts.DefaultIfEmpty()")]
+    [InlineData("db.Blogs.SelectMany(b => new[] { b.Id }, (b, i) => i)", "new[] { b.Id }")]
+    public void UnsupportedSelectMany_IsKP2012(string query, string text)
+    {
+        var run = GeneratorHost.Run(TestSources.WithBody($"var r = {query}.ToList();"));
+
+        var diagnostic = run.Diagnostics.First(static d => d.Id == "KP2012");
+        Assert.Equal(text, run.TextAt(diagnostic));
+    }
+
     [Fact]
     public void SecondGroupJoin_ReadsTheFirstJoinsEntity()
     {

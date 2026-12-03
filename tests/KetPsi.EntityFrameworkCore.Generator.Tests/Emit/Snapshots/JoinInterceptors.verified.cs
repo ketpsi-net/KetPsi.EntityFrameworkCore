@@ -31,6 +31,7 @@ namespace KetPsi.EntityFrameworkCore.Generated
             return (global::System.Linq.IQueryable<TResult>)(object)global::KetPsi.EntityFrameworkCore.Infrastructure.SqlQuery.Join(
                 query,
                 (global::System.Collections.Generic.IEnumerable<global::Shop.Blog>)(object)inner,
+                global::KetPsi.EntityFrameworkCore.Infrastructure.JoinKind.Inner,
                 new string[] { "BlogId" },
                 new string[] { "Id" },
                 new string[] { "Title", "$0.Name" },
@@ -61,6 +62,7 @@ namespace KetPsi.EntityFrameworkCore.Generated
             return (global::System.Linq.IQueryable<TResult>)(object)global::KetPsi.EntityFrameworkCore.Infrastructure.SqlQuery.Join(
                 query,
                 (global::System.Collections.Generic.IEnumerable<global::Shop.Blog>)(object)inner,
+                global::KetPsi.EntityFrameworkCore.Infrastructure.JoinKind.Inner,
                 new string[] { "BlogId" },
                 new string[] { "Id" },
                 global::System.Array.Empty<string>(),
@@ -142,6 +144,7 @@ namespace KetPsi.EntityFrameworkCore.Generated
             return (global::System.Linq.IQueryable<TResult>)(object)global::KetPsi.EntityFrameworkCore.Infrastructure.SqlQuery.Join(
                 query,
                 (global::System.Collections.Generic.IEnumerable<global::Shop.Blog>)(object)inner,
+                global::KetPsi.EntityFrameworkCore.Infrastructure.JoinKind.Inner,
                 new string[] { "BlogId" },
                 new string[] { "Id" },
                 global::System.Array.Empty<string>(),
@@ -186,6 +189,7 @@ namespace KetPsi.EntityFrameworkCore.Generated
             return (global::System.Linq.IQueryable<TResult>)(object)global::KetPsi.EntityFrameworkCore.Infrastructure.SqlQuery.Join(
                 query,
                 (global::System.Collections.Generic.IEnumerable<global::Shop.Blog>)(object)inner,
+                global::KetPsi.EntityFrameworkCore.Infrastructure.JoinKind.Inner,
                 new string[] { "BlogId" },
                 new string[] { "Id" },
                 global::System.Array.Empty<string>(),
@@ -205,6 +209,7 @@ namespace KetPsi.EntityFrameworkCore.Generated
             return (global::System.Linq.IQueryable<TResult>)(object)global::KetPsi.EntityFrameworkCore.Infrastructure.SqlProjection.Join(
                 query,
                 (global::System.Collections.Generic.IEnumerable<global::Shop.Post>)(object)inner,
+                global::KetPsi.EntityFrameworkCore.Infrastructure.JoinKind.Inner,
                 new string[] { "$0.Id" },
                 new string[] { "BlogId" },
                 new string[] { "Title", "$1.Title" },
@@ -235,6 +240,7 @@ namespace KetPsi.EntityFrameworkCore.Generated
             return (global::System.Linq.IQueryable<TResult>)(object)global::KetPsi.EntityFrameworkCore.Infrastructure.SqlQuery.Join(
                 query,
                 (global::System.Collections.Generic.IEnumerable<global::Shop.Blog>)(object)inner,
+                global::KetPsi.EntityFrameworkCore.Infrastructure.JoinKind.Inner,
                 new string[] { "BlogId" },
                 new string[] { "Id" },
                 global::System.Array.Empty<string>(),
@@ -309,6 +315,7 @@ namespace KetPsi.EntityFrameworkCore.Generated
             return (global::System.Linq.IQueryable<TResult>)(object)global::KetPsi.EntityFrameworkCore.Infrastructure.SqlQuery.Join(
                 query,
                 (global::System.Collections.Generic.IEnumerable<global::Shop.Blog>)(object)inner,
+                global::KetPsi.EntityFrameworkCore.Infrastructure.JoinKind.Inner,
                 new string[] { "BlogId" },
                 new string[] { "Id" },
                 new string[] { "Id" },
@@ -351,6 +358,7 @@ namespace KetPsi.EntityFrameworkCore.Generated
             return (global::System.Linq.IQueryable<TResult>)(object)global::KetPsi.EntityFrameworkCore.Infrastructure.SqlQuery.Join(
                 query,
                 (global::System.Collections.Generic.IEnumerable<global::Shop.Blog>)(object)inner,
+                global::KetPsi.EntityFrameworkCore.Infrastructure.JoinKind.Inner,
                 new string[] { "BlogId" },
                 new string[] { "Id" },
                 new string[] { "$0.Name" },

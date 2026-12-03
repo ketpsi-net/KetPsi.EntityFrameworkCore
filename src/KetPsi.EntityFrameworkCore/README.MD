@@ -183,6 +183,10 @@ var rows = db.Blogs
     .ToList();
 ```
 
+`SelectMany` over a collection navigation joins on its keys (`LEFT JOIN` with `DefaultIfEmpty()`), with `Where` on the
+collection filtering the joined rows; `SelectMany` of another set is a `CROSS JOIN`; and .NET 10's `LeftJoin` is a left
+join on EF Core 10 and later.
+
 ### Aggregates
 
 `Sum`, `Average`, `Min` and `Max` produce the SQL EF Core produces (`COALESCE(SUM(...), 0)`, `AVG(CAST(... AS float))`

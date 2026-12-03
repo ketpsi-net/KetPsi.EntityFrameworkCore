@@ -344,6 +344,23 @@ public static class SqlProjection
         return Infrastructure.SqlQuery.GroupJoined<TInner, TResult>(query.Context, query.Tail, inner, outerKeys, innerKeys);
     }
 
+    /// <summary>Appends <c>SelectMany</c> over a collection navigation after a projection the generator reads through.</summary>
+    /// <exception cref="InvalidOperationException">The path is not a collection navigation.</exception>
+    /// <exception cref="NotSupportedException">The navigation is many-to-many.</exception>
+    public static IQueryable<TResult> SelectMany<TSource, TResult>(
+        IQueryable<TSource> source,
+        string navigationPath,
+        JoinKind kind,
+        PredicateTemplate? predicate,
+        object?[] values,
+        IReadOnlyList<string> propertyNames,
+        IReadOnlyList<string> entityPaths,
+        ProjectionReader<TResult> reader)
+    {
+        var query = ToProjected(source);
+        return Infrastructure.SqlQuery.Navigated(query.Context, query.Tail, navigationPath, kind, predicate, values, propertyNames, entityPaths, reader);
+    }
+
     /// <summary>Appends a join of <paramref name="kind"/> after a projection the generator reads through.</summary>
     /// <exception cref="InvalidOperationException">The inner query belongs to another context.</exception>
     public static IQueryable<TResult> Join<TOuter, [DynamicallyAccessedMembers(EntityMembers.Required)] TInner, TResult>(
