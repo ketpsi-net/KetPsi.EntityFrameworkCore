@@ -569,14 +569,20 @@ internal sealed class SqlBuilder
     }
 
     /// <summary>
-    /// Joins the inner query of <paramref name="join"/> at the next join path: its table with its query filters in
-    /// <c>ON</c>, and its predicates, which read the joined entity, added to the level's own.
+    /// Joins the inner query of <paramref name="join"/> at the next join path. An inner or cross join filters the joined
+    /// rows with the level's own predicates; a left join filters them in <c>ON</c>, which is the same as joining the
+    /// filtered table, as EF Core does, and keeps an outer row without a match.
     /// </summary>
     private void ApplyJoin(JoinNode join)
     {
         var innerNodes = Chain(join.Inner);
         var inner = Bind(((RootNode)innerNodes[0]).EntityType);
         var path = JoinNode.PathPrefix + _joined.Count.ToString(CultureInfo.InvariantCulture);
+        var isLeft = join.Kind == JoinKind.Left;
+        if (isLeft && inner.PrimaryKey is null)
+        {
+            throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.LeftJoinKeyless, inner.ClrType));
+        }
 
         // The outer keys can read through navigations, which join before this table.
         var outerKeys = join.OuterKeys.Select(key => ResolvePath(key).Column.Sql).ToList();
@@ -587,25 +593,39 @@ internal sealed class SqlBuilder
             conditions.Add(outerKeys[i] + " = " + Column(inner.GetProperty(join.InnerKeys[i]), alias));
         }
 
-        foreach (var filter in _filtersFor(inner))
+        var filters = _filtersFor(inner)
+            .Select(filter => RenderPredicate(inner.BindPredicate(filter.Predicate), filter.Values, negated: false, alias))
+            .ToList();
+        if (join.Kind == JoinKind.Cross)
         {
-            conditions.Add(RenderPredicate(inner.BindPredicate(filter.Predicate), filter.Values, negated: false, alias));
+            State.Predicates.AddRange(filters);
+        }
+        else
+        {
+            conditions.AddRange(filters);
         }
 
         var innerSource = ((RootNode)innerNodes[0]).Sql is { } innerSql
             ? Composed(RenderRawSql(innerSql))
             : _dialect.QualifyTable(inner.Table, inner.Schema);
-        State.Joins.Add("INNER JOIN " + innerSource + " AS " + alias + " ON " + string.Join(" AND ", conditions));
+        var joinIndex = State.Joins.Count;
+        State.Joins.Add(join.Kind switch
+        {
+            JoinKind.Cross => "CROSS JOIN " + innerSource + " AS " + alias,
+            JoinKind.Left => "LEFT JOIN " + innerSource + " AS " + alias + " ON " + string.Join(" AND ", conditions),
+            _ => "INNER JOIN " + innerSource + " AS " + alias + " ON " + string.Join(" AND ", conditions),
+        });
+        // The inner predicates read rows that exist; after a left join, the joined entity can be missing.
         State.Targets.Add(path, new JoinTarget(alias, inner, AlwaysExists: true));
         _joined.Add(path, inner);
 
-        // An inner join keeps the rows that match in both, so the inner predicates can filter after the join.
+        var innerPredicates = new List<string>();
         foreach (var node in innerNodes.Skip(1))
         {
             switch (node)
             {
                 case WhereNode where:
-                    State.Predicates.Add(RenderEntityPredicate(Prefixed(where.Predicate, path), where.Values));
+                    innerPredicates.Add(RenderEntityPredicate(Prefixed(where.Predicate, path), where.Values));
                     break;
                 case TrackingNode or IgnoreQueryFiltersNode:
                     break;
@@ -613,6 +633,26 @@ internal sealed class SqlBuilder
                     throw new UnreachableException("The inner query of a Join only filters its entity: " + node.GetType());
             }
         }
+
+        if (!isLeft)
+        {
+            // An inner or cross join keeps the rows that match in both, so the inner predicates can filter after the join.
+            State.Predicates.AddRange(innerPredicates);
+            return;
+        }
+
+        // A left join's condition can only read the tables before it, so a predicate that joined another one can't go in ON.
+        if (State.Joins.Count != joinIndex + 1)
+        {
+            throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.LeftJoinInnerNavigation, inner.ClrType));
+        }
+
+        if (innerPredicates.Count > 0)
+        {
+            State.Joins[joinIndex] += " AND " + string.Join(" AND ", innerPredicates);
+        }
+
+        State.Targets[path] = new JoinTarget(alias, inner, AlwaysExists: false);
     }
 
     /// <summary>
@@ -1258,6 +1298,13 @@ internal sealed class SqlBuilder
         {
             case TypeTestTemplate test:
                 return ResolveTypeTest(test);
+            case NullCheckTemplate nullCheck when JoinNode.IsJoinPath(nullCheck.PropertyName):
+                // A left join's missing entity has null key columns, as EF Core tests it.
+                var joined = _joined[nullCheck.PropertyName];
+                return (joined.PrimaryKey ?? throw new NotSupportedException(
+                        string.Format(CultureInfo.InvariantCulture, ExceptionMessages.LeftJoinKeyless, joined.ClrType)))
+                    .Select(key => (PredicateTemplate)new NullCheckTemplate(nullCheck.PropertyName + "." + key.Name, nullCheck.IsNull))
+                    .Aggregate((left, right) => nullCheck.IsNull ? new OrTemplate(left, right) : new AndTemplate(left, right));
             case NullCheckTemplate nullCheck when NavigationAt(nullCheck.PropertyName) is var (_, navigation):
                 return navigation.TargetKey
                     .Select(key => nullCheck.PropertyName + "." + key)

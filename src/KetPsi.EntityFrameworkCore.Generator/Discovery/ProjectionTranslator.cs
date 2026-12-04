@@ -184,6 +184,14 @@ internal sealed partial class ProjectionTranslator
             value = conversion.Operand;
         }
 
+        // (int?)p.Id still stands for its column, null where a left join's entity is missing, as it reads.
+        if (value is IConversionOperation { IsImplicit: false } nullable && IsNullableOf(nullable.Type, nullable.Operand.Type)
+            && nullable.Operand is IPropertyReferenceOperation && MemberPath(nullable.Operand) is { } nullablePath
+            && IsReadable(nullablePath, nullable.Operand.Syntax))
+        {
+            return [.. AliasesOf(nullable.Operand, memberPath).Where(static a => !a.IsEntity)];
+        }
+
         if (value is IParameterReferenceOperation { Parameter: var parameter } && _parameters.TryGetValue(parameter, out var aliases))
         {
             return [.. aliases.Select(a => a with { MemberPath = Alias.Combine(memberPath, [a.MemberPath]) })];
@@ -815,12 +823,42 @@ internal sealed partial class ProjectionTranslator
         return Hoist(ReadColumn(shape, ordinal, throughNavigation: true, asNullable));
     }
 
-    // Whether a column path goes through a navigation, which can be missing; a joined entity always exists.
-    private static bool ThroughNavigation(string path)
+    // Whether a column path goes through a navigation or a joined entity, either of which can be missing: a left join's
+    // entity is missing for an outer row without a match.
+    private static bool ThroughNavigation(string path) => path.IndexOf('.') >= 0;
+
+    /// <summary>
+    /// The name a column path ends with to read an entity's key: the runtime reads its first key column, whose null
+    /// tells a left join's missing entity, as EF Core tests it.
+    /// </summary>
+    internal const string KeyName = "<key>";
+
+    // p == null or p != null of a joined entity, as the key column's null; null for any other comparison.
+    private string? JoinedEntityNullTest(IBinaryOperation test)
     {
-        var segments = path.Split('.');
-        var start = segments[0].Length > 0 && segments[0][0] == '$' ? 1 : 0;
-        return segments.Length - start > 1;
+        static IOperation Unwrapped(IOperation operation)
+        {
+            while (operation is IConversionOperation conversion)
+            {
+                operation = conversion.Operand;
+            }
+
+            return operation;
+        }
+
+        var (left, right) = (Unwrapped(test.LeftOperand), Unwrapped(test.RightOperand));
+        var entity = right.ConstantValue is { HasValue: true, Value: null } ? left : left.ConstantValue is { HasValue: true, Value: null } ? right : null;
+        if (entity is not (IParameterReferenceOperation or IPropertyReferenceOperation)
+            || MemberPath(entity) is not { IsColumn: false, Rest.Count: 0, IsThroughJoin: true } path)
+        {
+            return null;
+        }
+
+        var ordinal = Ordinal(_propertyPaths.Count);
+        _propertyPaths.Add(path.Prefix + "." + KeyName);
+        NoteRead(test.Syntax);
+        var isNull = $"{Reader}.IsDBNull({ordinal})";
+        return Hoist(test.OperatorKind == BinaryOperatorKind.Equals ? $"({isNull})" : $"(!{isNull})");
     }
 
     private PropertyShape PropertyShape(INamedTypeSymbol entity, IPropertySymbol property, SyntaxNode syntax)
@@ -1049,6 +1087,13 @@ internal sealed partial class ProjectionTranslator
             if (operation is not null && translator.ComputedInSql(operation) is { } computed)
             {
                 return computed;
+            }
+
+            // A joined entity tested for null, as a left join's missing one is: its key is read, not the entity.
+            if (operation is IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals } test
+                && translator.JoinedEntityNullTest(test) is { } nullTest)
+            {
+                return nullTest;
             }
 
             // A column or entity of the lambda's parameter, read like any projected member.

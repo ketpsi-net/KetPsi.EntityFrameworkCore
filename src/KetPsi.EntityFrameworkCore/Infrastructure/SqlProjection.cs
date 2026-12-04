@@ -334,6 +334,50 @@ public static class SqlProjection
         return Infrastructure.SqlQuery.Joined(query.Context, query.Tail, inner, outerKeys, innerKeys, propertyNames, entityPaths, reader);
     }
 
+    /// <summary>Appends <c>GroupJoin</c> after a projection the generator reads through, such as the pair of an earlier join.</summary>
+    /// <exception cref="InvalidOperationException">The inner query belongs to another context.</exception>
+    public static IQueryable<TResult> GroupJoin<TOuter, [DynamicallyAccessedMembers(EntityMembers.Required)] TInner, TResult>(
+        IQueryable<TOuter> outer, IEnumerable<TInner> inner, IReadOnlyList<string> outerKeys, IReadOnlyList<string> innerKeys)
+        where TInner : class
+    {
+        var query = ToProjected(outer);
+        return Infrastructure.SqlQuery.GroupJoined<TInner, TResult>(query.Context, query.Tail, inner, outerKeys, innerKeys);
+    }
+
+    /// <summary>Appends <c>SelectMany</c> over a collection navigation after a projection the generator reads through.</summary>
+    /// <exception cref="InvalidOperationException">The path is not a collection navigation.</exception>
+    /// <exception cref="NotSupportedException">The navigation is many-to-many.</exception>
+    public static IQueryable<TResult> SelectMany<TSource, TResult>(
+        IQueryable<TSource> source,
+        string navigationPath,
+        JoinKind kind,
+        PredicateTemplate? predicate,
+        object?[] values,
+        IReadOnlyList<string> propertyNames,
+        IReadOnlyList<string> entityPaths,
+        ProjectionReader<TResult> reader)
+    {
+        var query = ToProjected(source);
+        return Infrastructure.SqlQuery.Navigated(query.Context, query.Tail, navigationPath, kind, predicate, values, propertyNames, entityPaths, reader);
+    }
+
+    /// <summary>Appends a join of <paramref name="kind"/> after a projection the generator reads through.</summary>
+    /// <exception cref="InvalidOperationException">The inner query belongs to another context.</exception>
+    public static IQueryable<TResult> Join<TOuter, [DynamicallyAccessedMembers(EntityMembers.Required)] TInner, TResult>(
+        IQueryable<TOuter> outer,
+        IEnumerable<TInner> inner,
+        JoinKind kind,
+        IReadOnlyList<string> outerKeys,
+        IReadOnlyList<string> innerKeys,
+        IReadOnlyList<string> propertyNames,
+        IReadOnlyList<string> entityPaths,
+        ProjectionReader<TResult> reader)
+        where TInner : class
+    {
+        var query = ToProjected(outer);
+        return Infrastructure.SqlQuery.Joined(query.Context, query.Tail, inner, outerKeys, innerKeys, propertyNames, entityPaths, reader, kind);
+    }
+
     private static ProjectedQueryable<T> AppendOrder<T>(IQueryable<T> source, string propertyPath, bool descending, bool isThenBy)
     {
         ArgumentException.ThrowIfNullOrEmpty(propertyPath);

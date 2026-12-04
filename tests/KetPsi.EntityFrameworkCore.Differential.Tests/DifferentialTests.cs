@@ -752,6 +752,29 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             { "CountDogs", [] },
             { "DeletePuppies", [] },
             { "DeleteDogs", [] },
+            { "LeftJoinBlogPosts", [] },
+            { "InnerGroupJoinBlogPosts", [] },
+            { "LeftJoinEntities", [] },
+            { "LeftJoinEntitiesTracked", [] },
+            { "LeftJoinBlogsWithoutPosts", [] },
+            { "LeftJoinFilteredInner", ["p101"] },
+            { "LeftJoinNonNullableOfMissing", [] },
+            { "LeftJoinPaged", [] },
+            { "LeftJoinCount", [] },
+            { "LeftJoinAuthorBlogs", [] },
+            { "LeftJoinTwice", [] },
+            { "SelectManyPostIds", [] },
+            { "SelectManyPosts", [] },
+            { "SelectManyWithResult", [] },
+            { "SelectManyLeft", [] },
+            { "SelectManyFiltered", ["p101"] },
+            { "SelectManyFilteredLeft", ["p201"] },
+            { "SelectManyThenOrder", [] },
+            { "SelectManyCount", [] },
+            { "SelectManyTwoLevels", [] },
+            { "SelectManyTracked", [] },
+            { "CrossJoinTags", [] },
+            { "CrossJoinMatchingNames", ["zeta"] },
         };
 
 #if NET10_0_OR_GREATER
@@ -767,6 +790,12 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         // EF Core 10 and later take the setters as a delegate, which can set properties conditionally.
         cases.Add("UpdateGadgetsConditionally", [true]);
         cases.Add("UpdateGadgetsConditionally", [false]);
+#endif
+
+#if NET10_0_OR_GREATER
+        // .NET 10 added LeftJoin.
+        cases.Add("LeftJoinOperator", []);
+        cases.Add("LeftJoinOperatorMissing", []);
 #endif
 
 #if NET11_0_OR_GREATER
@@ -809,7 +838,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "FromSqlTracked()", "FromSqlAsWrittenTracked()",
         "TicketsTracked()", "FindTicket(2)", "FindTicketTwice(3)", "TicketsWithNotesTracked()", "LoadModifySaveTicket(3)",
         "BlogsWithPostsTracked()", "BlogsAndPostsTracked()", "UpdateTrackedGadget()",
-        "PetsTracked()", "PetsAsCatsTracked()", "SheltersWithPetsTracked()",
+        "PetsTracked()", "PetsAsCatsTracked()", "SheltersWithPetsTracked()", "LeftJoinEntitiesTracked()", "SelectManyPosts()", "SelectManyTracked()",
     };
 
     // Queries whose results have a defined order; other results are compared sorted by Id.
@@ -829,7 +858,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "GadgetsOrderedByLowerName", "GadgetsOrderedByDiscount", "GadgetsOrderedByCategoryAndName", "GadgetsOrderedByVariable",
         "GadgetsPagedByTotal", "AuthorsOrderedByBlogCount", "BlogsOrderedByPostCount", "BlogsPagedByPostCount",
         "CategoriesOrderedByAverageRating", "BlogCountsPaged", "BlogPostsPaged", "GadgetMonthsPaged", "GadgetsOrderedByMonthAndDay", "GadgetsOrderedByDistanceFromTen",
-        "CatsOrderedByLives", "PetsOrderedByLives",
+        "CatsOrderedByLives", "PetsOrderedByLives", "LeftJoinPaged", "SelectManyThenOrder",
     };
 
     private static string Key(string query, object?[] arguments)

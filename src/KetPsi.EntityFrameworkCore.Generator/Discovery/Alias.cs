@@ -14,9 +14,14 @@ namespace KetPsi.EntityFrameworkCore.Generator.Discovery;
 /// <param name="Entity">The entity, or the entity that has the column.</param>
 /// <param name="Property">The column's property, or <see langword="null"/> for an entity or a scalar result's column.</param>
 /// <param name="ScalarType">For the column of a scalar result of <c>Database.SqlQuery</c>, its type.</param>
-internal sealed record Alias(string MemberPath, string Path, INamedTypeSymbol Entity, IPropertySymbol? Property = null, ITypeSymbol? ScalarType = null)
+/// <param name="IsGroup">
+/// Whether it is the group of a <c>GroupJoin</c>, the inner entities at its join path, which only the <c>SelectMany</c>
+/// after it reads.
+/// </param>
+internal sealed record Alias(
+    string MemberPath, string Path, INamedTypeSymbol Entity, IPropertySymbol? Property = null, ITypeSymbol? ScalarType = null, bool IsGroup = false)
 {
-    public bool IsEntity => Property is null && ScalarType is null;
+    public bool IsEntity => Property is null && ScalarType is null && !IsGroup;
 
     /// <summary>A parameter that is the entity at <paramref name="path"/>.</summary>
     public static IReadOnlyList<Alias> At(string path, INamedTypeSymbol entity) => [new Alias("", path, entity)];
@@ -47,6 +52,12 @@ internal sealed record Alias(string MemberPath, string Path, INamedTypeSymbol En
             if (aliases.FirstOrDefault(a => a.MemberPath == member) is not { } alias)
             {
                 continue;
+            }
+
+            // A group stands for no row: only SelectMany reads it.
+            if (alias.IsGroup)
+            {
+                return null;
             }
 
             if (alias.IsEntity)

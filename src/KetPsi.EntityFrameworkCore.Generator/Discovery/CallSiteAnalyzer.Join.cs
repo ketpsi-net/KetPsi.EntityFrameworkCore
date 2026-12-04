@@ -18,6 +18,17 @@ internal static partial class CallSiteAnalyzer
         "a key must be a property of the entity, or one through reference navigations on the outer side, or an anonymous type of them";
     private const string ReasonInnerKey = "an inner key must be a property of the inner entity itself, or an anonymous type of them";
     private const string ReasonAliasAfterPaging = "filter, order, project and join before Skip, Take and Distinct";
+    private const string ReasonGroupJoinResult =
+        "the result selector of a GroupJoin must make an anonymous type of the outer row and its group, such as (b, posts) => new { b, posts }";
+    private const string ReasonGroupJoinFollowedBy =
+        "a GroupJoin must be followed by SelectMany over its group, such as SelectMany(x => x.posts.DefaultIfEmpty(), (x, p) => ...)";
+    private const string ReasonSelectManyRow =
+        "the collection selector must be a collection navigation, such as b => b.Posts, or another set of the context, optionally with Where and DefaultIfEmpty()";
+    private const string ReasonSelectManyCorrelated =
+        "a Where on the collection must read its own entity only; join on keys with GroupJoin or a navigation instead";
+    private const string ReasonCrossJoinDefault = "DefaultIfEmpty() of another set is not supported; use GroupJoin for a left join";
+    private const string ReasonSelectManyCollection =
+        "the collection selector after a GroupJoin must read its group, optionally through DefaultIfEmpty(), such as x => x.posts.DefaultIfEmpty()";
 
     /// <summary>
     /// What the calls after <c>Database.SqlQuery</c> are projected from instead of an entity type: their sites are kept
@@ -76,7 +87,9 @@ internal static partial class CallSiteAnalyzer
             "Where" when IsPredicate(parameters[1].Type) => OperatorKind.Where,
             "OrderBy" or "OrderByDescending" or "ThenBy" or "ThenByDescending" when parameters.Length == 2 => OrderKind(method.Name),
             "Select" when IsSelector(parameters[1].Type) => OperatorKind.Select,
-            "Join" when parameters.Length == 5 => OperatorKind.Join,
+            "Join" or "LeftJoin" when parameters.Length == 5 => OperatorKind.Join,
+            "GroupJoin" when parameters.Length == 5 => OperatorKind.GroupJoin,
+            "SelectMany" when IsRowSelectMany(method) => OperatorKind.SelectMany,
             _ => null,
         };
     }
@@ -88,6 +101,8 @@ internal static partial class CallSiteAnalyzer
     private static (JoinTranslation? Join, DiagnosticInfo? Diagnostic) TranslateJoin(
         IInvocationOperation join, IReadOnlyList<Alias> outer, int index, SemanticModel model, LocationInfo location, CancellationToken cancellationToken)
     {
+        // .NET 10's LeftJoin keeps the outer rows without a match, with the inner entity missing.
+        var kind = join.TargetMethod.Name == "LeftJoin" ? "Left" : "Inner";
         var innerArgument = join.Arguments.First(static a => a.Parameter?.Ordinal == 1).Value;
         if (join.TargetMethod.TypeArguments[1] is not INamedTypeSymbol { TypeKind: TypeKind.Class } inner)
         {
@@ -122,9 +137,341 @@ internal static partial class CallSiteAnalyzer
             return (null, diagnostic);
         }
 
-        var keys = new JoinModel(outerKeys.ToEquatableArray(), innerKeys.ToEquatableArray(), EntityDiscovery.TypeName(inner));
+        var keys = new JoinModel(outerKeys.ToEquatableArray(), innerKeys.ToEquatableArray(), EntityDiscovery.TypeName(inner), kind);
         return (new JoinTranslation(keys, projection, aliases ?? []), null);
     }
+
+    /// <summary>
+    /// The keys of a <c>GroupJoin</c> and what its result's members stand for: the outer row's, and the group, which is
+    /// the inner entity at the join path <c>"$"</c> followed by <paramref name="index"/>.
+    /// </summary>
+    private static (GroupJoinTranslation? GroupJoin, DiagnosticInfo? Diagnostic) TranslateGroupJoin(
+        IInvocationOperation groupJoin, IReadOnlyList<Alias> outer, int index, SemanticModel model, CancellationToken cancellationToken)
+    {
+        var innerArgument = groupJoin.Arguments.First(static a => a.Parameter?.Ordinal == 1).Value;
+        if (groupJoin.TargetMethod.TypeArguments[1] is not INamedTypeSymbol { TypeKind: TypeKind.Class } inner)
+        {
+            return (null, JoinDiagnostic(innerArgument.Syntax, ReasonInnerEntity));
+        }
+
+        if (!IsFilteredSet(innerArgument, model, cancellationToken))
+        {
+            return (null, JoinDiagnostic(innerArgument.Syntax, ReasonInner));
+        }
+
+        if (LambdaAt(groupJoin, 2) is not { } outerKey || LambdaAt(groupJoin, 3) is not { } innerKey || LambdaAt(groupJoin, 4) is not { } result)
+        {
+            return (null, null);
+        }
+
+        if (KeyPaths(outerKey, outer, innerSide: false, model, cancellationToken) is not { } outerKeys)
+        {
+            return (null, JoinDiagnostic(outerKey.Body, ReasonKey));
+        }
+
+        if (KeyPaths(innerKey, Alias.At("", inner), innerSide: true, model, cancellationToken) is not { } innerKeys)
+        {
+            return (null, JoinDiagnostic(innerKey.Body, ReasonInnerKey));
+        }
+
+        var path = JoinPathPrefix + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (GroupJoinAliases(result, outer, path, inner, model, cancellationToken) is not { } aliases)
+        {
+            return (null, JoinDiagnostic(result, ReasonGroupJoinResult));
+        }
+
+        return (new GroupJoinTranslation(new JoinModel(outerKeys.ToEquatableArray(), innerKeys.ToEquatableArray(), EntityDiscovery.TypeName(inner)), aliases), null);
+    }
+
+    // The members of a GroupJoin's result: the outer row, members of it, and the group; null for anything else.
+    private static List<Alias>? GroupJoinAliases(
+        LambdaExpressionSyntax result, IReadOnlyList<Alias> outer, string path, INamedTypeSymbol inner, SemanticModel model, CancellationToken cancellationToken)
+    {
+        if (result is not ParenthesizedLambdaExpressionSyntax { ParameterList.Parameters.Count: 2 } lambda
+            || model.GetDeclaredSymbol(lambda.ParameterList.Parameters[0], cancellationToken) is not { } outerParameter
+            || model.GetDeclaredSymbol(lambda.ParameterList.Parameters[1], cancellationToken) is not { } groupParameter
+            || lambda.Body is not ExpressionSyntax body
+            || model.GetOperation(body, cancellationToken) is not IAnonymousObjectCreationOperation anonymous)
+        {
+            return null;
+        }
+
+        var parameters = new Dictionary<IParameterSymbol, IReadOnlyList<Alias>>(SymbolEqualityComparer.Default) { [outerParameter] = outer };
+        var aliases = new List<Alias>();
+        foreach (var initializer in anonymous.Initializers)
+        {
+            if (initializer is not ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property.Name: var member }, Value: var value })
+            {
+                return null;
+            }
+
+            while (value is IConversionOperation { IsImplicit: true } conversion)
+            {
+                value = conversion.Operand;
+            }
+
+            switch (value)
+            {
+                case IParameterReferenceOperation { Parameter: var parameter } when SymbolEqualityComparer.Default.Equals(parameter, groupParameter):
+                    aliases.Add(new Alias(member, path, inner, IsGroup: true));
+                    break;
+                case IParameterReferenceOperation { Parameter: var parameter } when SymbolEqualityComparer.Default.Equals(parameter, outerParameter):
+                    aliases.AddRange(outer.Select(a => a with { MemberPath = Alias.Combine(member, [a.MemberPath]) }));
+                    break;
+                default:
+                    if (Alias.Resolve(value, parameters) is not { } resolved)
+                    {
+                        return null;
+                    }
+
+                    if (!resolved.IsColumn && resolved.Rest.Count == 0)
+                    {
+                        aliases.Add(new Alias(member, resolved.Prefix, resolved.Owner));
+                    }
+                    else if (resolved.IsColumn)
+                    {
+                        aliases.Add(new Alias(member, resolved.Prefix, resolved.Owner, resolved.Column, resolved.ScalarType));
+                    }
+                    else if (ColumnOf(resolved) is var (column, _))
+                    {
+                        aliases.Add(new Alias(member, column, resolved.Owner, resolved.Rest[resolved.Rest.Count - 1]));
+                    }
+                    else
+                    {
+                        return null;
+                    }
+
+                    break;
+            }
+        }
+
+        return aliases.Any(static a => a.IsGroup) ? aliases : null;
+    }
+
+    /// <summary>
+    /// <c>SelectMany</c> over the groups of a <c>GroupJoin</c>: an inner join of its group, or a left join when the group is
+    /// read through <c>DefaultIfEmpty()</c>, whose result selector is a projection of the row and the joined entity.
+    /// </summary>
+    private static (JoinTranslation? Join, DiagnosticInfo? Diagnostic) TranslateSelectMany(
+        IInvocationOperation selectMany, IReadOnlyList<Alias> aliases, int index, SemanticModel model, LocationInfo location, CancellationToken cancellationToken)
+    {
+        if (LambdaAt(selectMany, 1) is not { } collection || LambdaAt(selectMany, 2) is not { } result)
+        {
+            return (null, null);
+        }
+
+        var path = JoinPathPrefix + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (ParameterOf(collection, model, cancellationToken) is not { } parameter
+            || collection.Body is not ExpressionSyntax body
+            || model.GetOperation(body, cancellationToken) is not { } read)
+        {
+            return (null, JoinDiagnostic(collection, ReasonSelectManyCollection));
+        }
+
+        while (read is IConversionOperation conversion)
+        {
+            read = conversion.Operand;
+        }
+
+        var kind = "Inner";
+        if (read is IInvocationOperation { TargetMethod: { Name: "DefaultIfEmpty", Parameters.Length: 1 } method } defaultIfEmpty
+            && method.ContainingType.ToDisplayString() == KnownTypes.Enumerable)
+        {
+            kind = "Left";
+            read = defaultIfEmpty.Arguments[0].Value;
+            while (read is IConversionOperation conversion)
+            {
+                read = conversion.Operand;
+            }
+        }
+
+        // The group itself: a member of the parameter that is the group's alias.
+        var chain = new List<string>();
+        while (read is IPropertyReferenceOperation { Instance: { } instance, Property.Name: var name })
+        {
+            chain.Insert(0, name);
+            read = instance;
+        }
+
+        var member = string.Join(".", chain);
+        if (read is not IParameterReferenceOperation { Parameter: var reference } || !SymbolEqualityComparer.Default.Equals(reference, parameter)
+            || aliases.FirstOrDefault(a => a.IsGroup && a.MemberPath == member) is not { } group || group.Path != path)
+        {
+            return (null, JoinDiagnostic(collection.Body, ReasonSelectManyCollection));
+        }
+
+        var row = aliases.Where(static a => !a.IsGroup).ToList();
+        var (projection, resultAliases, diagnostic) = ProjectionTranslator.Translate(
+            result, [row, Alias.At(path, group.Entity)], model, location, cancellationToken);
+        if (projection is null)
+        {
+            return (null, diagnostic);
+        }
+
+        return (new JoinTranslation(new JoinModel([], [], EntityDiscovery.TypeName(group.Entity), kind), projection, resultAliases ?? []), null);
+    }
+
+    /// <summary>Whether a <c>SelectMany</c> is the overload over the row, not the indexed one, with or without a result selector.</summary>
+    private static bool IsRowSelectMany(IMethodSymbol method)
+        => method.Parameters.Length is 2 or 3
+            && method.Parameters[1].Type is INamedTypeSymbol { TypeArguments.Length: 1 } expression
+            && expression.TypeArguments[0] is INamedTypeSymbol { TypeArguments.Length: 2 };
+
+    /// <summary>
+    /// <c>SelectMany</c> over the row: a collection navigation, joined on its keys, or another set of the context, a cross
+    /// join; with <c>Where</c> calls on it, and <c>DefaultIfEmpty()</c> for a left join. The joined entity is at the join
+    /// path <c>"$"</c> followed by <paramref name="index"/>.
+    /// </summary>
+    private static (JoinTranslation? Join, PredicateModel? Predicate, DiagnosticInfo? Diagnostic) TranslateRowSelectMany(
+        IInvocationOperation selectMany, IReadOnlyList<Alias> aliases, int index, SemanticModel model, LocationInfo location, CancellationToken cancellationToken)
+    {
+        if (LambdaAt(selectMany, 1) is not { } collection
+            || ParameterOf(collection, model, cancellationToken) is not { } parameter
+            || collection.Body is not ExpressionSyntax body
+            || model.GetOperation(PredicateTranslator.StripParentheses(body), cancellationToken) is not { } read)
+        {
+            return (null, null, null);
+        }
+
+        static IOperation Unwrapped(IOperation operation)
+        {
+            while (operation is IConversionOperation conversion)
+            {
+                operation = conversion.Operand;
+            }
+
+            return operation;
+        }
+
+        read = Unwrapped(read);
+        var kind = "Inner";
+        if (read is IInvocationOperation { TargetMethod: { Name: "DefaultIfEmpty", Parameters.Length: 1 } method } defaultIfEmpty
+            && method.ContainingType.ToDisplayString() is KnownTypes.Enumerable or KnownTypes.Queryable)
+        {
+            kind = "Left";
+            read = Unwrapped(defaultIfEmpty.Arguments[0].Value);
+        }
+
+        // The Where calls on the collection, innermost first.
+        var conditions = new List<LambdaExpressionSyntax>();
+        while (read is IInvocationOperation { TargetMethod: { Name: "Where", Parameters.Length: 2 } where } call
+            && where.ContainingType.ToDisplayString() is KnownTypes.Enumerable or KnownTypes.Queryable
+            && where.Parameters[1].Type is INamedTypeSymbol whereType
+            && (whereType.Name == "Expression" ? whereType.TypeArguments[0] : whereType) is INamedTypeSymbol { TypeArguments.Length: 2 }
+            && StripLambda(call.Arguments[1].Value.Syntax) is { } condition)
+        {
+            conditions.Insert(0, condition);
+            read = Unwrapped(call.Arguments[0].Value);
+        }
+
+        var parameters = new Dictionary<IParameterSymbol, IReadOnlyList<Alias>>(SymbolEqualityComparer.Default) { [parameter] = aliases };
+        var path = JoinPathPrefix + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        INamedTypeSymbol inner;
+        string? navigationPath = null;
+        string? innerSet = null;
+        if (Alias.Resolve(read, parameters) is { IsColumn: false, Rest.Count: > 0 } navigation
+            && EntityShapeBuilder.IsCollectionNavigation(navigation.Rest[navigation.Rest.Count - 1].Type)
+            && navigation.Rest.Take(navigation.Rest.Count - 1).All(static p => !EntityShapeBuilder.IsCollectionNavigation(p.Type) && EntityShapeBuilder.NavigationTarget(p.Type) is not null)
+            && EntityShapeBuilder.NavigationTarget(navigation.Rest[navigation.Rest.Count - 1].Type) is { } element)
+        {
+            (inner, navigationPath) = (element, navigation.Path);
+        }
+        else if (read.Type is INamedTypeSymbol { TypeArguments.Length: 1 } setType && IsDbSet(setType)
+            && setType.TypeArguments[0] is INamedTypeSymbol { TypeKind: TypeKind.Class } entity
+            && !ReadsParameter(read.Syntax, parameter, model, cancellationToken))
+        {
+            if (kind == "Left")
+            {
+                return (null, null, JoinDiagnostic(collection.Body, ReasonCrossJoinDefault));
+            }
+
+            var writer = new CapturedValueWriter(model, parameter, cancellationToken);
+            try
+            {
+                (inner, innerSet) = (entity, writer.ResolveCaptures(writer.Write((ExpressionSyntax)read.Syntax), body));
+            }
+            catch (TranslationException exception)
+            {
+                return (null, null, exception.Diagnostic);
+            }
+        }
+        else
+        {
+            return (null, null, JoinDiagnostic(collection.Body, ReasonSelectManyRow));
+        }
+
+        // The conditions read the joined entity only; a correlated one would read the row.
+        PredicateModel? predicate = null;
+        if (conditions.Count > 0)
+        {
+            if (conditions.Any(c => ReadsParameter(c, parameter, model, cancellationToken)))
+            {
+                return (null, null, JoinDiagnostic(collection.Body, ReasonSelectManyCorrelated));
+            }
+
+            var slots = new List<string>();
+            string? template = null;
+            try
+            {
+                foreach (var condition in conditions)
+                {
+                    var translated = PredicateTranslator.TranslateElementPredicate(condition, model, slots, cancellationToken);
+                    template = template is null ? translated : $"new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.AndTemplate({template}, {translated})";
+                }
+            }
+            catch (TranslationException exception)
+            {
+                return (null, null, exception.Diagnostic);
+            }
+
+            var resolver = new CapturedValueWriter(model, parameter, cancellationToken);
+            predicate = new PredicateModel(
+                template!, slots.Select(s => resolver.ResolveCaptures(s, body)).ToEquatableArray(), ReadsBody: false, ReadsCaptures: slots.Count > 0);
+        }
+
+        ProjectionModel projection;
+        IReadOnlyList<Alias> resultAliases;
+        if (LambdaAt(selectMany, 2) is { } result)
+        {
+            var (translated, translatedAliases, diagnostic) = ProjectionTranslator.Translate(
+                result, [aliases, Alias.At(path, inner)], model, location, cancellationToken);
+            if (translated is null)
+            {
+                return (null, null, diagnostic);
+            }
+
+            (projection, resultAliases) = (translated, translatedAliases ?? []);
+        }
+        else
+        {
+            // Without a result selector, each result is the joined entity.
+            var shape = EntityShapeBuilder.Build(inner, model.Compilation, location);
+            projection = new ProjectionModel(
+                EquatableArray<string>.Empty,
+                new[] { path }.ToEquatableArray(),
+                $"static (reader, ordinals, entities) => (({EntityDiscovery.TypeName(inner)})entities[0]!)",
+                new[] { shape }.ToEquatableArray());
+            resultAliases = Alias.At(path, inner);
+        }
+
+        var join = new JoinModel([], [], EntityDiscovery.TypeName(inner), kind, navigationPath, innerSet);
+        return (new JoinTranslation(join, projection, resultAliases), predicate, null);
+    }
+
+    private static LambdaExpressionSyntax? StripLambda(SyntaxNode syntax)
+    {
+        while (syntax is ParenthesizedExpressionSyntax parenthesized)
+        {
+            syntax = parenthesized.Expression;
+        }
+
+        return syntax as LambdaExpressionSyntax;
+    }
+
+    // Whether a node reads the lambda parameter.
+    private static bool ReadsParameter(SyntaxNode node, IParameterSymbol parameter, SemanticModel model, CancellationToken cancellationToken)
+        => node.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
+            .Any(identifier => SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(identifier, cancellationToken).Symbol, parameter));
 
     private const string JoinPathPrefix = "$";
 
@@ -279,6 +626,116 @@ internal static partial class CallSiteAnalyzer
         /// <summary>A <c>Join</c> of the entity query, whose own parameter is the queried entity.</summary>
         public CallSite JoinOnEntity() => JoinOn(Alias.At("", elementSymbol), index: 0);
 
+        /// <summary>A <c>SelectMany</c> over the entity query's rows.</summary>
+        public CallSite SelectManyOnEntity() => SelectManyOnRow(Alias.At("", elementSymbol), index: 0);
+
+        /// <summary>A <c>GroupJoin</c> of the entity query.</summary>
+        public CallSite GroupJoinOnEntity() => GroupJoinOn(Alias.At("", elementSymbol), index: 0);
+
+        public LocationInfo Location => location;
+
+        /// <summary>A <c>GroupJoin</c> whose outer parameter stands for <paramref name="outer"/>, as the chain's join number <paramref name="index"/>.</summary>
+        public CallSite GroupJoinOn(IReadOnlyList<Alias> outer, int index)
+        {
+            foreach (var ordinal in new[] { 2, 3, 4 })
+            {
+                if (RequireLambda(ordinal) is (null, { } lambdaDiagnostic))
+                {
+                    return Failed(lambdaDiagnostic);
+                }
+            }
+
+            var (translation, diagnostic) = TranslateGroupJoin(operation, outer, index, semanticModel, cancellationToken);
+            if (translation is not { } groupJoin)
+            {
+                return diagnostic is null ? Unsupported() : Failed(diagnostic);
+            }
+
+            return new CallSite(
+                _elementType,
+                location,
+                OperatorKind.GroupJoin,
+                IsAsync: false,
+                HasPredicate: false,
+                Diagnostic: null,
+                Entity: projectedFrom is null && elementSymbol.TypeKind == TypeKind.Class
+                    ? EntityShapeBuilder.Build(elementSymbol, semanticModel.Compilation, location)
+                    : null,
+                Interception: semanticModel.GetInterceptableLocation(invocation, cancellationToken)?.GetInterceptsLocationAttributeSyntax(),
+                Signature: GetGenericSignature(operation.TargetMethod),
+                ProjectedFrom: projectedFrom,
+                Join: groupJoin.Join);
+        }
+
+        /// <summary>
+        /// <c>SelectMany</c> over the row, whose parameter stands for <paramref name="aliases"/>: a collection navigation
+        /// or another set, as the chain's join number <paramref name="index"/>.
+        /// </summary>
+        public CallSite SelectManyOnRow(IReadOnlyList<Alias> aliases, int index)
+        {
+            foreach (var ordinal in operation.TargetMethod.Parameters.Length == 3 ? new[] { 1, 2 } : [1])
+            {
+                if (RequireLambda(ordinal) is (null, { } lambdaDiagnostic))
+                {
+                    return Failed(lambdaDiagnostic);
+                }
+            }
+
+            var (translation, predicate, diagnostic) = TranslateRowSelectMany(operation, aliases, index, semanticModel, location, cancellationToken);
+            if (translation is not { } join)
+            {
+                return diagnostic is null ? Unsupported() : Failed(diagnostic);
+            }
+
+            return new CallSite(
+                _elementType,
+                location,
+                OperatorKind.SelectMany,
+                IsAsync: false,
+                HasPredicate: false,
+                Diagnostic: null,
+                Entity: projectedFrom is null && elementSymbol.TypeKind == TypeKind.Class
+                    ? EntityShapeBuilder.Build(elementSymbol, semanticModel.Compilation, location)
+                    : null,
+                Interception: semanticModel.GetInterceptableLocation(invocation, cancellationToken)?.GetInterceptsLocationAttributeSyntax(),
+                Predicate: predicate,
+                Signature: GetGenericSignature(operation.TargetMethod),
+                Projection: join.Projection,
+                ProjectedFrom: projectedFrom,
+                Join: join.Join);
+        }
+
+        /// <summary>The <c>SelectMany</c> over the groups of a <c>GroupJoin</c>, whose members are <paramref name="aliases"/>.</summary>
+        public CallSite SelectManyOn(IReadOnlyList<Alias> aliases, int index)
+        {
+            foreach (var ordinal in new[] { 1, 2 })
+            {
+                if (RequireLambda(ordinal) is (null, { } lambdaDiagnostic))
+                {
+                    return Failed(lambdaDiagnostic);
+                }
+            }
+
+            var (translation, diagnostic) = TranslateSelectMany(operation, aliases, index, semanticModel, location, cancellationToken);
+            if (translation is not { } join)
+            {
+                return diagnostic is null ? Unsupported() : Failed(diagnostic);
+            }
+
+            return new CallSite(
+                _elementType,
+                location,
+                OperatorKind.SelectMany,
+                IsAsync: false,
+                HasPredicate: false,
+                Diagnostic: null,
+                Interception: semanticModel.GetInterceptableLocation(invocation, cancellationToken)?.GetInterceptsLocationAttributeSyntax(),
+                Signature: GetGenericSignature(operation.TargetMethod),
+                Projection: join.Projection,
+                ProjectedFrom: projectedFrom,
+                Join: join.Join);
+        }
+
         /// <summary>A <c>Join</c> whose outer parameter stands for <paramref name="outer"/>, as the chain's join number <paramref name="index"/>.</summary>
         public CallSite JoinOn(IReadOnlyList<Alias> outer, int index)
         {
@@ -338,12 +795,15 @@ internal static partial class CallSiteAnalyzer
             switch (kind)
             {
                 case var _ when hasPredicate || kind == OperatorKind.Where:
+                    // A column, or a joined entity itself, which a left join's null check reads through its key.
                     PredicateOperand? Operand(ExpressionSyntax node)
-                        => semanticModel.GetOperation(node, cancellationToken) is { } read
-                            && Alias.Resolve(read, parameters) is { } path
-                            && ColumnOf(path) is var (column, type)
+                        => semanticModel.GetOperation(node, cancellationToken) is not { } read || Alias.Resolve(read, parameters) is not { } path
+                            ? null
+                            : ColumnOf(path) is var (column, type)
                                 ? new PredicateOperand(column, type)
-                                : null;
+                                : path is { IsColumn: false, Rest.Count: 0, IsThroughJoin: true }
+                                    ? new PredicateOperand(path.Prefix, path.Owner)
+                                    : null;
 
                     var (translated, predicateDiagnostic) = PredicateTranslator.Translate(lambda, semanticModel, cancellationToken, operands: Operand);
                     if (translated is null)
@@ -399,6 +859,9 @@ internal static partial class CallSiteAnalyzer
         }
     }
 }
+
+/// <summary>A translated <c>GroupJoin</c>: its keys, and what its result's members stand for, its group included.</summary>
+internal readonly record struct GroupJoinTranslation(JoinModel Join, IReadOnlyList<Alias> Aliases);
 
 /// <summary>A translated <c>Join</c>: its keys, its result selector, and what the result's members stand for.</summary>
 internal readonly record struct JoinTranslation(JoinModel Join, ProjectionModel Projection, IReadOnlyList<Alias> Aliases);

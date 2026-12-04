@@ -270,8 +270,12 @@ internal static partial class CallSiteAnalyzer
                 return method.TypeArguments[0] is INamedTypeSymbol { TypeKind: TypeKind.Class } ? site.Supported(OperatorKind.OfType) : site.Unsupported();
             case "GroupBy":
                 return parameters.Skip(1).All(static p => IsLambdaParameter(p.Type)) ? site.GroupBy() : site.Overload(ReasonComparer);
-            case "Join":
+            case "Join" or "LeftJoin":
                 return parameters.Length == 5 ? site.JoinOnEntity() : site.Overload(ReasonComparer);
+            case "GroupJoin":
+                return parameters.Length == 5 ? site.GroupJoinOnEntity() : site.Overload(ReasonComparer);
+            case "SelectMany" when IsRowSelectMany(method):
+                return site.SelectManyOnEntity();
             case "Sum" or "Average" or "Min" or "Max" when parameters.Length == 2 && IsSelector(parameters[1].Type):
                 return site.Supported(AggregateKind(method.Name), lambdaOrdinal: 1);
             case "First" or "FirstOrDefault" or "Last" or "LastOrDefault" or "Single" or "SingleOrDefault" or "Any" or "Count"
@@ -343,6 +347,20 @@ internal static partial class CallSiteAnalyzer
                 : site.AfterGroupSelect(method.Name == "Where" ? OperatorKind.Where : OrderKind(method.Name), grouped);
         }
 
+        // A GroupJoin is a join only through the SelectMany over its groups.
+        if (source.IsGroupJoin)
+        {
+            if (source.Aliases is not { Count: > 0 } groupAliases)
+            {
+                return null;
+            }
+
+            return family == Family.Queryable && method.Name == "SelectMany" && parameters.Length == 3
+                ? site.SelectManyOn(groupAliases, source.JoinCount - 1)
+                : site.Failed(DiagnosticInfo.Create(
+                    DiagnosticDescriptors.JoinNotSupported, site.Location, method.Name + "(...)", ReasonGroupJoinFollowedBy));
+        }
+
         // Operators that read through the projection's members, such as the pair of a query-syntax join.
         if (family == Family.Queryable && source.Aliases is { Count: > 0 } aliases && AliasOperator(method) is { } aliasKind)
         {
@@ -351,7 +369,13 @@ internal static partial class CallSiteAnalyzer
                 return site.Reject(DiagnosticDescriptors.OperatorAfterSelectNotSupported, method.Name, ReasonAliasAfterPaging);
             }
 
-            return aliasKind == OperatorKind.Join ? site.JoinOn(aliases, source.JoinCount) : site.OnAliases(aliasKind, aliases);
+            return aliasKind switch
+            {
+                OperatorKind.Join => site.JoinOn(aliases, source.JoinCount),
+                OperatorKind.GroupJoin => site.GroupJoinOn(aliases, source.JoinCount),
+                OperatorKind.SelectMany => site.SelectManyOnRow(aliases, source.JoinCount),
+                _ => site.OnAliases(aliasKind, aliases),
+            };
         }
 
         // A terminal's predicate reads through the projection's members as Where does.
@@ -483,7 +507,50 @@ internal static partial class CallSiteAnalyzer
                         return new ProjectionSource(EntityDiscovery.TypeName(element), projection, isPaged, aliases);
                     }
 
-                    if (family == Family.Queryable && name == "Join" && invocation.TargetMethod.Parameters.Length == 5)
+                    if (family == Family.Queryable && name == "SelectMany" && IsRowSelectMany(invocation.TargetMethod))
+                    {
+                        var selectManySource = GetSource(invocation);
+                        var upstream = ProjectedFrom(selectManySource, semanticModel, queryableInterface, location, cancellationToken);
+
+                        // SelectMany over the groups of a GroupJoin, which joins its inner query.
+                        if (upstream is { IsGroupJoin: true } groupJoin)
+                        {
+                            if (groupJoin.Aliases is not { } groupAliases || invocation.TargetMethod.Parameters.Length != 3)
+                            {
+                                return null;
+                            }
+
+                            var (selectMany, _) = TranslateSelectMany(invocation, groupAliases, groupJoin.JoinCount - 1, semanticModel, location, cancellationToken);
+                            return new ProjectionSource(groupJoin.EntityType, selectMany?.Projection, isPaged, selectMany?.Aliases, groupJoin.JoinCount);
+                        }
+
+                        // SelectMany over the row: a collection navigation or another set.
+                        IReadOnlyList<Alias> rowAliases;
+                        int rowIndex;
+                        string rowEntity;
+                        if (upstream is { } projectedRow)
+                        {
+                            if (projectedRow.Aliases is not { Count: > 0 } projectedAliases || projectedRow.IsPaged)
+                            {
+                                return new ProjectionSource(projectedRow.EntityType, null, isPaged);
+                            }
+
+                            (rowAliases, rowIndex, rowEntity) = (projectedAliases, projectedRow.JoinCount, projectedRow.EntityType);
+                        }
+                        else if (selectManySource?.Type is { } rowType && GetElementType(rowType, queryableInterface) is { } rowElement)
+                        {
+                            (rowAliases, rowIndex, rowEntity) = (Alias.At("", rowElement), 0, EntityDiscovery.TypeName(rowElement));
+                        }
+                        else
+                        {
+                            return null;
+                        }
+
+                        var (row, _, _) = TranslateRowSelectMany(invocation, rowAliases, rowIndex, semanticModel, location, cancellationToken);
+                        return new ProjectionSource(rowEntity, row?.Projection, isPaged, row?.Aliases, rowIndex + 1);
+                    }
+
+                    if (family == Family.Queryable && name is "Join" or "LeftJoin" or "GroupJoin" && invocation.TargetMethod.Parameters.Length == 5)
                     {
                         // A join of the entity query, or of a projection whose members the outer key and result read through.
                         var outerSource = GetSource(invocation);
@@ -506,6 +573,12 @@ internal static partial class CallSiteAnalyzer
                         else
                         {
                             return null;
+                        }
+
+                        if (name == "GroupJoin")
+                        {
+                            var (groupJoin, _) = TranslateGroupJoin(invocation, outer, index, semanticModel, cancellationToken);
+                            return new ProjectionSource(entityType, null, isPaged, groupJoin?.Aliases, index + 1, IsGroupJoin: true);
                         }
 
                         var (join, _) = TranslateJoin(invocation, outer, index, semanticModel, location, cancellationToken);
@@ -1204,7 +1277,7 @@ internal static partial class CallSiteAnalyzer
         /// <summary>An operator whose query is reported elsewhere, such as an operator on the groups of a reported GroupBy.</summary>
         public CallSite Silent() => new(_elementType, location, Operator: null, IsAsync: false, HasPredicate: false, Diagnostic: null, ProjectedFrom: projectedFrom);
 
-        private CallSite Failed(DiagnosticInfo diagnostic)
+        public CallSite Failed(DiagnosticInfo diagnostic)
             => new(_elementType, location, Operator: null, IsAsync: false, HasPredicate: false, diagnostic, ProjectedFrom: projectedFrom);
 
         public CallSite Unsupported() => Reject(DiagnosticDescriptors.UnsupportedOperator, methodName);
@@ -1265,8 +1338,14 @@ internal static partial class CallSiteAnalyzer
 /// <param name="IsPaged">Whether <c>Skip</c>, <c>Take</c> or <c>Distinct</c> came after it.</param>
 /// <param name="Aliases">What the projection's members stand for, which the operators after it read through.</param>
 /// <param name="JoinCount">How many joins the chain has made, which numbers the next one's join path.</param>
+/// <param name="IsGroupJoin">Whether it is a <c>GroupJoin</c>, which only a <c>SelectMany</c> over its groups can follow.</param>
 internal readonly record struct ProjectionSource(
-    string EntityType, ProjectionModel? Projection, bool IsPaged = false, IReadOnlyList<Alias>? Aliases = null, int JoinCount = 0);
+    string EntityType,
+    ProjectionModel? Projection,
+    bool IsPaged = false,
+    IReadOnlyList<Alias>? Aliases = null,
+    int JoinCount = 0,
+    bool IsGroupJoin = false);
 
 /// <summary>
 /// The entity query a grouped query was grouped from, the translated <c>GroupBy</c> when it translates, and whether a

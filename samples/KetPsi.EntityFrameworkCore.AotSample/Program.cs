@@ -571,6 +571,37 @@ await CheckAsync(
     },
     "Cat,Dog,Puppy,Cat|2:brown,3:black|1|2,3|8|2|Puppy");
 
+// Review 11 has one star since the tracked edit above.
+await CheckAsync(
+    "Left joins: GroupJoin with SelectMany, SelectMany over a navigation and of another set",
+    db =>
+    {
+        var left = string.Join(",", db.Products
+            .GroupJoin(db.Reviews, p => p.Id, r => r.ProductId, (p, reviews) => new { p, reviews })
+            .SelectMany(x => x.reviews.DefaultIfEmpty(), (x, r) => new { x.p.Id, Review = (int?)r!.Id })
+            .OrderBy(x => x.Id).ThenBy(x => x.Review)
+            .ToList()
+            .Select(x => Invariant($"{x.Id}:{x.Review?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "-"}")));
+        var unreviewed = string.Join(",", db.Products
+            .GroupJoin(db.Reviews, p => p.Id, r => r.ProductId, (p, reviews) => new { p, reviews })
+            .SelectMany(x => x.reviews.DefaultIfEmpty(), (x, r) => new { x.p, r })
+            .Where(x => x.r == null)
+            .Select(x => x.p.Id)
+            .ToList()
+            .Order());
+        var liked = string.Join(",", db.Products.SelectMany(p => p.Reviews.Where(r => r.Stars >= 3)).Select(r => r.Id).ToList().Order());
+        var pairs = db.Products.Where(p => p.Id <= 2).SelectMany(p => db.Coupons.Where(c => c.Discount == Discount.Percent), (p, c) => new { p.Id, c.Code }).Count();
+        return Task.FromResult($"{left}|{unreviewed}|{liked}|{pairs}");
+    },
+    "1:11,1:12,2:21,3:-,4:-,5:-,6:61,7:-,8:-|3,4,5,7,8|12,21,61|4");
+
+#if NET10_0_OR_GREATER
+await CheckAsync(
+    ".NET 10's LeftJoin",
+    db => Task.FromResult(db.Products.LeftJoin(db.Reviews, p => p.Id, r => r.ProductId, (p, r) => new { p.Id, Review = (int?)r!.Id }).Count(x => x.Review == null)),
+    5);
+#endif
+
 var title = "dune";
 var cheapest = 10m;
 await CheckAsync(

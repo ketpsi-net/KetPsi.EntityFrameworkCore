@@ -172,6 +172,21 @@ var rows = db.Posts
     .ToList();
 ```
 
+A left join is `GroupJoin` followed by `SelectMany` of `DefaultIfEmpty()`, as in EF Core: `LEFT JOIN` with the inner
+filters in `ON`, and a missing row read as null (`p == null`, `(int?)p!.Id`). Without `DefaultIfEmpty()` it is an
+`INNER JOIN`:
+
+```csharp
+var rows = db.Blogs
+    .GroupJoin(db.Posts, b => b.Id, p => p.BlogId, (b, posts) => new { b, posts })
+    .SelectMany(x => x.posts.DefaultIfEmpty(), (x, p) => new { x.b.Name, Post = (int?)p!.Id })
+    .ToList();
+```
+
+`SelectMany` over a collection navigation joins on its keys (`LEFT JOIN` with `DefaultIfEmpty()`), with `Where` on the
+collection filtering the joined rows; `SelectMany` of another set is a `CROSS JOIN`; and .NET 10's `LeftJoin` is a left
+join on EF Core 10 and later.
+
 ### Aggregates
 
 `Sum`, `Average`, `Min` and `Max` produce the SQL EF Core produces (`COALESCE(SUM(...), 0)`, `AVG(CAST(... AS float))`

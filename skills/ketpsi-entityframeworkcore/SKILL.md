@@ -85,7 +85,7 @@ var page = await db.Blogs
   The SQL and the empty-set behavior are EF Core's: `Sum` of no rows is 0, a nullable or reference result is null, and
   `Min`, `Max` or `Average` of no rows into a non-nullable value type throws.
 
-**Not supported yet** (build error): `GroupJoin`, `SelectMany`, `TagWith`, `AsAsyncEnumerable`.
+**Not supported yet** (build error): `RightJoin`, `TagWith`, `AsAsyncEnumerable`.
 
 Other `System.Linq.Enumerable` methods (`AsEnumerable`, `ToDictionary`, `ToHashSet`, ...) are rejected directly
 on a `DbSet`, but after any KetPsi operator they run the query and finish in memory:
@@ -379,7 +379,47 @@ var rows = await db.Posts
   the join, so it counts the joined rows.
 - Write joins in method syntax: query syntax (`from p in db.Posts join b in db.Blogs ...`) is KP1009.
 - Not supported (KP2012): an inner sequence that is not a filtered `DbSet` (a list, or one with `OrderBy` or `Take`),
-  inner keys through navigations, and computed keys. `GroupJoin` and `SelectMany` (left joins) are KP1001.
+  inner keys through navigations, and computed keys.
+
+### Left joins
+
+```csharp
+var rows = await db.Blogs
+    .GroupJoin(db.Posts, b => b.Id, p => p.BlogId, (b, posts) => new { b, posts })
+    .SelectMany(x => x.posts.DefaultIfEmpty(), (x, p) => new { x.b.Name, Post = (int?)p!.Id, Title = p == null ? "none" : p.Title })
+    .ToListAsync(ct);
+```
+
+- `GroupJoin` followed by `SelectMany` over its group is a join, as in EF Core: `LEFT JOIN` when the group is read
+  through `DefaultIfEmpty()`, `INNER JOIN` without it. Keys and the inner sequence follow `Join`'s rules; the inner
+  query filters and `Where` go in `ON`, so outer rows without a match stay.
+- `GroupJoin`'s result selector pairs the outer row with its group (`(b, posts) => new { b, posts }`); `SelectMany`'s
+  result selector is a projection of the row and the joined entity, which is null for an outer row without a match.
+- A missing row reads as EF Core reads it: `(int?)p!.Id` and `p!.Title` are null, `p == null` tests its key, and a
+  non-nullable member (`p!.Views`) throws "Nullable object must have a value".
+- After it: `Where` (`x.p == null` finds the outer rows without a match), orderings (`ThenBy(x => x.Post)` of a
+  `(int?)` member too), further joins, paging, aggregates and terminals.
+- .NET 10's `LeftJoin(inner, outerKey, innerKey, (b, p) => ...)` is the same left join, on EF Core 10 and later.
+- Not supported: a `GroupJoin` whose groups are used directly (`Select(x => x.posts.Count())`), `SelectMany` reading
+  anything but the group (`x.posts.Where(...)`), `RightJoin`, and an inner `Where` through a navigation (KP2012 at
+  build time, or `NotSupportedException`).
+
+### SelectMany
+
+```csharp
+var titles = await db.Blogs.SelectMany(b => b.Posts.Where(p => p.IsPublic)).Select(p => p.Title).ToListAsync(ct);
+var pairs = await db.Blogs.SelectMany(b => b.Posts.DefaultIfEmpty(), (b, p) => new { b.Name, Post = (int?)p!.Id }).ToListAsync(ct);
+var grid = await db.Blogs.SelectMany(b => db.Tags, (b, t) => new { b.Id, Tag = t.Id }).ToListAsync(ct);
+```
+
+- Over a collection navigation it joins on the navigation's keys, as EF Core: `INNER JOIN`, or `LEFT JOIN` with
+  `DefaultIfEmpty()`. `Where` calls on the collection filter the joined rows (in `ON` for a left join); the target's
+  query filters apply. Without a result selector each result is the joined entity, and the operators after it work on it
+  (`SelectMany(a => a.Blogs).SelectMany(b => b.Posts)` chains the joins).
+- Of another set of the context (`b => db.Tags`, optionally with `Where`) it is a `CROSS JOIN`.
+- Not supported (KP2012): a `Where` on the collection that reads the outer row (`db.Posts.Where(p => p.BlogId ==
+  b.Id)`; use the navigation or `GroupJoin`), `DefaultIfEmpty()` of another set, a collection that is not a navigation
+  or a set (`new[] { ... }`), the indexed overload, and many-to-many navigations (`NotSupportedException`).
 
 ## GroupBy
 

@@ -412,6 +412,220 @@ public static class SqlQuery
         return Joined(query.Context, query.Tail, inner, outerKeys, innerKeys, propertyNames, entityPaths, reader);
     }
 
+    /// <summary>
+    /// Appends a join of <paramref name="kind"/> with its result selector, which is a projection of both entities:
+    /// <c>GroupJoin</c> followed by <c>SelectMany</c>, <c>LeftJoin</c>, or a cross join. A left join's missing inner
+    /// entity is <see langword="null"/>, and its non-nullable columns read as EF Core reads them.
+    /// </summary>
+    /// <param name="outer">The entity query.</param>
+    /// <param name="inner">The joined entity query: a set with filters, of the same context.</param>
+    /// <param name="kind">How the rows combine.</param>
+    /// <param name="outerKeys">The paths of the outer key parts; none for a cross join.</param>
+    /// <param name="innerKeys">The inner entity's key properties, one for each outer key part.</param>
+    /// <param name="propertyNames">The property paths the reader reads; those of the inner entity start with its join path.</param>
+    /// <param name="entityPaths">The paths of the entities the reader uses.</param>
+    /// <param name="reader">Builds each result.</param>
+    /// <exception cref="InvalidOperationException">The inner query belongs to another context.</exception>
+    public static IQueryable<TResult> Join<[DynamicallyAccessedMembers(EntityMembers.Required)] TOuter, [DynamicallyAccessedMembers(EntityMembers.Required)] TInner, TResult>(
+        IQueryable<TOuter> outer,
+        IEnumerable<TInner> inner,
+        JoinKind kind,
+        IReadOnlyList<string> outerKeys,
+        IReadOnlyList<string> innerKeys,
+        IReadOnlyList<string> propertyNames,
+        IReadOnlyList<string> entityPaths,
+        ProjectionReader<TResult> reader)
+        where TOuter : class
+        where TInner : class
+    {
+        var query = ToSqlQueryable(outer);
+        return Joined(query.Context, query.Tail, inner, outerKeys, innerKeys, propertyNames, entityPaths, reader, kind);
+    }
+
+    /// <summary>
+    /// Appends <c>GroupJoin</c>, which the <c>SelectMany</c> over its groups makes a join: an inner join, or a left join
+    /// when the groups are read through <c>DefaultIfEmpty()</c>, as EF Core translates the pair.
+    /// </summary>
+    /// <param name="outer">The entity query.</param>
+    /// <param name="inner">The joined entity query: a set with filters, of the same context.</param>
+    /// <param name="outerKeys">The paths of the outer key parts.</param>
+    /// <param name="innerKeys">The inner entity's key properties, one for each outer key part.</param>
+    /// <exception cref="InvalidOperationException">The inner query belongs to another context.</exception>
+    public static IQueryable<TResult> GroupJoin<[DynamicallyAccessedMembers(EntityMembers.Required)] TOuter, [DynamicallyAccessedMembers(EntityMembers.Required)] TInner, TResult>(
+        IQueryable<TOuter> outer, IEnumerable<TInner> inner, IReadOnlyList<string> outerKeys, IReadOnlyList<string> innerKeys)
+        where TOuter : class
+        where TInner : class
+    {
+        var query = ToSqlQueryable(outer);
+        return GroupJoined<TInner, TResult>(query.Context, query.Tail, inner, outerKeys, innerKeys);
+    }
+
+    internal static GroupJoinQueryable<TResult> GroupJoined<[DynamicallyAccessedMembers(EntityMembers.Required)] TInner, TResult>(
+        DbContext context, QueryNode tail, IEnumerable<TInner> inner, IReadOnlyList<string> outerKeys, IReadOnlyList<string> innerKeys)
+        where TInner : class
+    {
+        ArgumentNullException.ThrowIfNull(inner);
+        ArgumentNullException.ThrowIfNull(outerKeys);
+        ArgumentNullException.ThrowIfNull(innerKeys);
+        if (outerKeys.Count == 0 || outerKeys.Count != innerKeys.Count)
+        {
+            throw new ArgumentException(
+                string.Format(CultureInfo.InvariantCulture, ExceptionMessages.JoinKeysMismatch, outerKeys.Count, innerKeys.Count), nameof(innerKeys));
+        }
+
+        var innerQuery = inner is IQueryable<TInner> queryable
+            ? ToSqlQueryable(queryable)
+            : throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.NotAnEntityQuery, inner.GetType()));
+        if (!ReferenceEquals(innerQuery.Context, context))
+        {
+            throw new InvalidOperationException(ExceptionMessages.MultipleContexts);
+        }
+
+        return new GroupJoinQueryable<TResult>(context, tail, innerQuery.Tail, outerKeys, innerKeys);
+    }
+
+    /// <summary>Whether <paramref name="source"/> is the result of an intercepted <c>GroupJoin</c>.</summary>
+    public static bool IsGroupJoin<T>(IQueryable<T> source) => source is GroupJoinQueryable<T>;
+
+    /// <summary>
+    /// Appends <c>SelectMany</c> over the groups of a <c>GroupJoin</c>, which joins its inner query: an inner join, or a
+    /// left join for <c>DefaultIfEmpty()</c>. The result selector is a projection of both entities.
+    /// </summary>
+    /// <param name="source">The result of an intercepted <c>GroupJoin</c>.</param>
+    /// <param name="kind">How the rows combine.</param>
+    /// <param name="propertyNames">The property paths the reader reads; those of the inner entity start with its join path.</param>
+    /// <param name="entityPaths">The paths of the entities the reader uses.</param>
+    /// <param name="reader">Builds each result.</param>
+    /// <exception cref="InvalidOperationException"><paramref name="source"/> is not a <c>GroupJoin</c>.</exception>
+    public static IQueryable<TResult> SelectMany<TSource, TResult>(
+        IQueryable<TSource> source,
+        JoinKind kind,
+        IReadOnlyList<string> propertyNames,
+        IReadOnlyList<string> entityPaths,
+        ProjectionReader<TResult> reader)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(propertyNames);
+        ArgumentNullException.ThrowIfNull(entityPaths);
+        ArgumentNullException.ThrowIfNull(reader);
+        if (source is not GroupJoinQueryable<TSource> groupJoin)
+        {
+            throw new InvalidOperationException(ExceptionMessages.GroupJoinWithoutSelectMany);
+        }
+
+        if (propertyNames.Count == 0 && entityPaths.Count == 0)
+        {
+            throw new ArgumentException(ExceptionMessages.ProjectionRequiresColumns, nameof(propertyNames));
+        }
+
+        var joined = new JoinNode(groupJoin.OuterTail, groupJoin.InnerTail, groupJoin.OuterKeys, groupJoin.InnerKeys, kind);
+        return new ProjectedQueryable<TResult>(groupJoin.Context, new ProjectionNode(joined, propertyNames, entityPaths), reader);
+    }
+
+    /// <summary>
+    /// Appends <c>SelectMany</c> over a collection navigation, which joins its entities on the navigation's keys, as EF
+    /// Core does: an inner join, or a left join for <c>DefaultIfEmpty()</c>. A <c>Where</c> on the collection filters the
+    /// joined rows.
+    /// </summary>
+    /// <param name="source">The entity query.</param>
+    /// <param name="navigationPath">The collection navigation, such as <c>"Posts"</c>, or one of a joined entity, such as <c>"$0.Posts"</c>.</param>
+    /// <param name="kind">How the rows combine.</param>
+    /// <param name="predicate">The condition of the <c>Where</c> calls on the collection, or <see langword="null"/>.</param>
+    /// <param name="values">The predicate's value slots.</param>
+    /// <param name="propertyNames">The property paths the reader reads; those of the joined entity start with its join path.</param>
+    /// <param name="entityPaths">The paths of the entities the reader uses.</param>
+    /// <param name="reader">Builds each result.</param>
+    /// <exception cref="InvalidOperationException">The path is not a collection navigation.</exception>
+    /// <exception cref="NotSupportedException">The navigation is many-to-many.</exception>
+    public static IQueryable<TResult> SelectMany<[DynamicallyAccessedMembers(EntityMembers.Required)] TSource, TResult>(
+        IQueryable<TSource> source,
+        string navigationPath,
+        JoinKind kind,
+        PredicateTemplate? predicate,
+        object?[] values,
+        IReadOnlyList<string> propertyNames,
+        IReadOnlyList<string> entityPaths,
+        ProjectionReader<TResult> reader)
+        where TSource : class
+    {
+        var query = ToSqlQueryable(source);
+        return Navigated(query.Context, query.Tail, navigationPath, kind, predicate, values, propertyNames, entityPaths, reader);
+    }
+
+    internal static ProjectedQueryable<TResult> Navigated<TResult>(
+        DbContext context,
+        QueryNode tail,
+        string navigationPath,
+        JoinKind kind,
+        PredicateTemplate? predicate,
+        object?[] values,
+        IReadOnlyList<string> propertyNames,
+        IReadOnlyList<string> entityPaths,
+        ProjectionReader<TResult> reader)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(navigationPath);
+        ArgumentNullException.ThrowIfNull(values);
+        ArgumentNullException.ThrowIfNull(propertyNames);
+        ArgumentNullException.ThrowIfNull(entityPaths);
+        ArgumentNullException.ThrowIfNull(reader);
+        if (propertyNames.Count == 0 && entityPaths.Count == 0)
+        {
+            throw new ArgumentException(ExceptionMessages.ProjectionRequiresColumns, nameof(propertyNames));
+        }
+
+        // The entity that has the navigation: the queried one, a joined one ("$0"), or one through reference navigations.
+        var bind = QueryRunner.Binder(context);
+        var nodes = new List<QueryNode>();
+        for (var node = tail; node is not null; node = node.Parent)
+        {
+            nodes.Insert(0, node);
+        }
+
+        var joins = nodes.OfType<JoinNode>().ToList();
+        var names = navigationPath.Split('.');
+        var owner = bind(((RootNode)nodes[0]).EntityType);
+        for (var i = 0; i < names.Length - 1; i++)
+        {
+            owner = i == 0 && JoinNode.IsJoinPath(names[0])
+                ? bind(((RootNode)Chain(joins[int.Parse(names[0][1..], CultureInfo.InvariantCulture)].Inner)[0]).EntityType)
+                : bind(owner.GetNavigation(names[i]).TargetClrType);
+        }
+
+        var name = names[^1];
+        if (owner.FindSkipNavigation(name) is not null)
+        {
+            throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.ManyToManyNotSupported, owner.ClrType, name));
+        }
+
+        var navigation = owner.GetNavigation(name);
+        if (!navigation.IsCollection)
+        {
+            throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.NavigationNotCollection, owner.ClrType, name));
+        }
+
+        var prefix = string.Join(".", names[..^1]);
+        var outerKeys = navigation.SourceKey.Select(key => prefix.Length == 0 ? key.Name : prefix + "." + key.Name).ToList();
+        QueryNode inner = new RootNode(navigation.TargetClrType);
+        if (predicate is not null)
+        {
+            inner = new WhereNode(inner, predicate, values);
+        }
+
+        var joined = new JoinNode(tail, inner, outerKeys, navigation.TargetKey, kind);
+        return new ProjectedQueryable<TResult>(context, new ProjectionNode(joined, propertyNames, entityPaths), reader);
+    }
+
+    private static List<QueryNode> Chain(QueryNode tail)
+    {
+        var nodes = new List<QueryNode>();
+        for (var node = tail; node is not null; node = node.Parent)
+        {
+            nodes.Insert(0, node);
+        }
+
+        return nodes;
+    }
+
     internal static ProjectedQueryable<TResult> Joined<[DynamicallyAccessedMembers(EntityMembers.Required)] TInner, TResult>(
         DbContext context,
         QueryNode tail,
@@ -420,7 +634,8 @@ public static class SqlQuery
         IReadOnlyList<string> innerKeys,
         IReadOnlyList<string> propertyNames,
         IReadOnlyList<string> entityPaths,
-        ProjectionReader<TResult> reader)
+        ProjectionReader<TResult> reader,
+        JoinKind kind = JoinKind.Inner)
         where TInner : class
     {
         ArgumentNullException.ThrowIfNull(inner);
@@ -429,10 +644,15 @@ public static class SqlQuery
         ArgumentNullException.ThrowIfNull(propertyNames);
         ArgumentNullException.ThrowIfNull(entityPaths);
         ArgumentNullException.ThrowIfNull(reader);
-        if (outerKeys.Count == 0 || outerKeys.Count != innerKeys.Count)
+        if (kind == JoinKind.Cross ? outerKeys.Count + innerKeys.Count != 0 : outerKeys.Count == 0 || outerKeys.Count != innerKeys.Count)
         {
             throw new ArgumentException(
-                string.Format(CultureInfo.InvariantCulture, ExceptionMessages.JoinKeysMismatch, outerKeys.Count, innerKeys.Count), nameof(innerKeys));
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    kind == JoinKind.Cross ? ExceptionMessages.CrossJoinWithKeys : ExceptionMessages.JoinKeysMismatch,
+                    outerKeys.Count,
+                    innerKeys.Count),
+                nameof(innerKeys));
         }
 
         if (propertyNames.Count == 0 && entityPaths.Count == 0)
@@ -448,7 +668,7 @@ public static class SqlQuery
             throw new InvalidOperationException(ExceptionMessages.MultipleContexts);
         }
 
-        var joined = new JoinNode(tail, innerQuery.Tail, outerKeys, innerKeys);
+        var joined = new JoinNode(tail, innerQuery.Tail, outerKeys, innerKeys, kind);
         return new ProjectedQueryable<TResult>(context, new ProjectionNode(joined, propertyNames, entityPaths), reader);
     }
 

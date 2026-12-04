@@ -206,6 +206,17 @@ internal static class ExceptionMessages
 
     public const string JoinKeysMismatch = "A Join needs the same number of outer and inner key parts, at least one; there are {0} and {1}.";
 
+    public const string GroupJoinWithoutSelectMany =
+        "A GroupJoin runs as a join only when SelectMany over its groups follows it, optionally with DefaultIfEmpty() for a left join.";
+
+    public const string CrossJoinWithKeys = "A cross join has no keys; there are {0} outer and {1} inner key parts.";
+
+    public const string LeftJoinInnerNavigation =
+        "The inner query of a left join filters through a navigation of '{0}', which KetPsi.EntityFrameworkCore does not support yet. Filter on the inner entity's own properties.";
+
+    public const string LeftJoinKeyless =
+        "The entity type '{0}' has no key, so a left join can't tell whether it is missing.";
+
     // EF Core's messages for raw SQL.
     public const string NonComposableSql =
         "'FromSql' or 'SqlQuery' was called with non-composable SQL and with a query composing over it. Consider calling 'AsEnumerable' after the method to perform the composition on the client side.";

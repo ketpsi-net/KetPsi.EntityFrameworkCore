@@ -46,6 +46,8 @@ internal static class InterceptorEmitter
             && (kind is not (OperatorKind.Include or OperatorKind.ThenInclude) || site.Include is not null)
             && (kind != OperatorKind.Select || site.Projection is not null)
             && (kind != OperatorKind.Join || site.Join is not null && site.Projection is not null)
+            && (kind != OperatorKind.GroupJoin || site.Join is not null)
+            && (kind != OperatorKind.SelectMany || site.Join is not null && site.Projection is not null)
             && (kind is not (OperatorKind.SqlQuery or OperatorKind.SqlQueryRaw) || site.SqlQuery is not null && site.Projection is not null)
             && (!IsAggregate(kind) || site.Aggregate is not null)
             && (kind != OperatorKind.ExecuteUpdate || site.Update is not null)
@@ -76,7 +78,7 @@ internal static class InterceptorEmitter
             WriteInterceptor(writer, sites[i], i);
         }
 
-        if (sites.Any(static s => s.Operator is OperatorKind.Select or OperatorKind.Join or OperatorKind.SqlQuery or OperatorKind.SqlQueryRaw || s.Group is not null))
+        if (sites.Any(static s => s.Operator is OperatorKind.Select or OperatorKind.Join or OperatorKind.SelectMany or OperatorKind.SqlQuery or OperatorKind.SqlQueryRaw || s.Group is not null))
         {
             // Converts a reader lambda to its delegate type, inferring the projected type, which can be anonymous.
             writer
@@ -173,6 +175,24 @@ internal static class InterceptorEmitter
         if (site.Operator == OperatorKind.Join)
         {
             WriteJoin(writer, site, source, fallback);
+            return;
+        }
+
+        if (site.Operator == OperatorKind.GroupJoin)
+        {
+            WriteGroupJoin(writer, site, source, fallback);
+            return;
+        }
+
+        if (site.Operator == OperatorKind.SelectMany && site.Join is { NavigationPath: null, InnerSet: null })
+        {
+            WriteSelectMany(writer, site, source, fallback);
+            return;
+        }
+
+        if (site.Operator == OperatorKind.SelectMany)
+        {
+            WriteRowSelectMany(writer, site, source, fallback, template);
             return;
         }
 
@@ -425,6 +445,7 @@ internal static class InterceptorEmitter
             .Line($"return ({Queryable}<{result}>)(object){type}.Join(")
             .Line($"    query,")
             .Line($"    (global::System.Collections.Generic.IEnumerable<{join.InnerType}>)(object){parameters[1].Name},")
+            .Line($"    global::KetPsi.EntityFrameworkCore.Infrastructure.JoinKind.{join.Kind},")
             .Line($"    {Strings(join.OuterKeys)},")
             .Line($"    {Strings(join.InnerKeys)},")
             .Line($"    {Strings(projection.PropertyPaths)},")
@@ -432,6 +453,146 @@ internal static class InterceptorEmitter
             .Line($"    {ReaderHelper}({projection.ReaderCode}));")
             .Close();
     }
+
+    // GroupJoin of the entity query or of a projection: it only records the inner query and the keys, which the
+    // SelectMany over its groups joins.
+    private static void WriteGroupJoin(CodeWriter writer, CallSite site, string source, string fallback)
+    {
+        var signature = site.Signature!;
+        var parameters = signature.Parameters;
+        var join = site.Join!;
+        var result = signature.TypeParameters[signature.TypeParameters.Count - 1];
+        string call;
+        if (site.ProjectedFrom is null)
+        {
+            call = $"{SqlQuery}.GroupJoin<{site.ElementType}, {join.InnerType}, {result}>";
+            writer
+                .Line($"var query = ({Queryable}<{site.ElementType}>)(object){source};")
+                .Open($"if (!{SqlQuery}.IsInterceptable(query))");
+        }
+        else
+        {
+            call = $"{SqlProjection}.GroupJoin<{signature.TypeParameters[0]}, {join.InnerType}, {result}>";
+            writer
+                .Line($"var query = {source};")
+                .Open($"if (!{SqlProjection}.IsInterceptable(query))");
+        }
+
+        writer
+            .Line($"return {fallback};")
+            .Close()
+            .Line()
+            .Line($"return {call}(")
+            .Line($"    query,")
+            .Line($"    (global::System.Collections.Generic.IEnumerable<{join.InnerType}>)(object){parameters[1].Name},")
+            .Line($"    {Strings(join.OuterKeys)},")
+            .Line($"    {Strings(join.InnerKeys)});")
+            .Close();
+    }
+
+    // SelectMany over the groups of a GroupJoin: the join itself, of the kind its collection selector reads the group
+    // with, and its result selector, whose captured values are read like a Select's.
+    private static void WriteSelectMany(CodeWriter writer, CallSite site, string source, string fallback)
+    {
+        var parameters = site.Signature!.Parameters;
+        var projection = site.Projection!;
+        var result = site.Signature.TypeParameters[site.Signature.TypeParameters.Count - 1];
+        writer
+            .Open($"if (!{SqlQuery}.IsGroupJoin({source}))")
+            .Line($"return {fallback};")
+            .Close()
+            .Line();
+        WriteCaptures(writer, projection.CaptureCount, parameters[2].Name);
+        writer
+            .Line($"return ({Queryable}<{result}>)(object){SqlQuery}.SelectMany(")
+            .Line($"    {source},")
+            .Line($"    global::KetPsi.EntityFrameworkCore.Infrastructure.JoinKind.{site.Join!.Kind},")
+            .Line($"    {Strings(projection.PropertyPaths)},")
+            .Line($"    {Strings(projection.EntityPaths)},")
+            .Line($"    {ReaderHelper}({projection.ReaderCode}));")
+            .Close();
+    }
+
+    // SelectMany over the row: a collection navigation joined on its keys, or another set cross joined. The Where calls
+    // on the collection are the site's predicate; its values, and the other set, are computed from the collection
+    // selector's captures, apart from the result selector's.
+    private static void WriteRowSelectMany(CodeWriter writer, CallSite site, string source, string fallback, string template)
+    {
+        var signature = site.Signature!;
+        var parameters = signature.Parameters;
+        var join = site.Join!;
+        var projection = site.Projection!;
+        var result = signature.TypeParameters[signature.TypeParameters.Count - 1];
+        var type = site.ProjectedFrom is null ? SqlQuery : SqlProjection;
+        writer.Line(site.ProjectedFrom is null ? $"var query = ({Queryable}<{site.ElementType}>)(object){source};" : $"var query = {source};");
+        writer
+            .Open($"if (!{type}.IsInterceptable(query))")
+            .Line($"return {fallback};")
+            .Close()
+            .Line();
+
+        var collection = parameters[1].Name;
+        var values = site.Predicate is { } predicate ? $"{nameof(WriteRowSelectMany)}Values({collection})" : NoValues;
+        var resultSelector = parameters.Count > 2 ? parameters[2].Name : null;
+        WriteCaptures(writer, projection.CaptureCount, resultSelector);
+        var predicateArgument = site.Predicate is null ? "null" : template;
+        if (join.NavigationPath is { } navigationPath)
+        {
+            writer
+                .Line($"return ({Queryable}<{result}>)(object){type}.SelectMany(")
+                .Line("    query,")
+                .Line($"    \"{navigationPath}\",")
+                .Line($"    global::KetPsi.EntityFrameworkCore.Infrastructure.JoinKind.{join.Kind},")
+                .Line($"    {predicateArgument},")
+                .Line($"    {values},");
+        }
+        else
+        {
+            var inner = $"{nameof(WriteRowSelectMany)}Set({collection})";
+            if (site.Predicate is not null)
+            {
+                inner = $"{SqlQuery}.Where({inner}, {template}, {values})";
+            }
+
+            writer
+                .Line($"return ({Queryable}<{result}>)(object){type}.Join(")
+                .Line("    query,")
+                .Line($"    {inner},")
+                .Line("    global::KetPsi.EntityFrameworkCore.Infrastructure.JoinKind.Cross,")
+                .Line($"    {NoKeys},")
+                .Line($"    {NoKeys},");
+        }
+
+        writer
+            .Line($"    {Strings(projection.PropertyPaths)},")
+            .Line($"    {Strings(projection.EntityPaths)},")
+            .Line($"    {ReaderHelper}({projection.ReaderCode}));");
+
+        // Computed from the collection selector's own captures, which shadow none of the method's locals.
+        if (site.Predicate is { } slots)
+        {
+            writer
+                .Line()
+                .Open($"static object?[] {nameof(WriteRowSelectMany)}Values(global::System.Linq.Expressions.LambdaExpression lambda)")
+                .Line($"var {CapturedValueWriter.Captures} = {CapturedValues}.ReadAll(lambda);")
+                .Line($"return {Values(slots)};")
+                .Close();
+        }
+
+        if (join.InnerSet is { } set)
+        {
+            writer
+                .Line()
+                .Open($"static {Queryable}<{join.InnerType}> {nameof(WriteRowSelectMany)}Set(global::System.Linq.Expressions.LambdaExpression lambda)")
+                .Line($"var {CapturedValueWriter.Captures} = {CapturedValues}.ReadAll(lambda);")
+                .Line($"return ({Queryable}<{join.InnerType}>)(object){set};")
+                .Close();
+        }
+
+        writer.Close();
+    }
+
+    private const string NoKeys = "global::System.Array.Empty<string>()";
 
     private static void WriteProjected(CodeWriter writer, CallSite site, string source, string fallback, string template)
     {
