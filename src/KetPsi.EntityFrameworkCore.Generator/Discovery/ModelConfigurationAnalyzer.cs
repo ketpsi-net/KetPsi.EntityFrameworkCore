@@ -17,16 +17,11 @@ internal static class ModelConfigurationAnalyzer
 
     private static readonly HashSet<string> ConverterMethods = new(StringComparer.Ordinal) { "HasConversion", "HaveConversion" };
 
-    // Complex types and owned types are read; JSON columns not yet.
-    private static readonly HashSet<string> OwnedOrComplexMethods = new(StringComparer.Ordinal)
-    {
-        "ComplexCollection", "ToJson",
-    };
 
     public static bool IsCandidate(SyntaxNode node, CancellationToken cancellationToken) => node switch
     {
         InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } => access.Name.Identifier.ValueText is var name
-            && (name == HasQueryFilter || ConverterMethods.Contains(name) || OwnedOrComplexMethods.Contains(name)),
+            && (name == HasQueryFilter || ConverterMethods.Contains(name)),
         _ => false,
     };
 
@@ -64,11 +59,6 @@ internal static class ModelConfigurationAnalyzer
             return ConverterProblem(method) is { } reason
                 ? new ModelConfiguration(null, DiagnosticInfo.Create(DiagnosticDescriptors.ValueConverterNotSupported, name, method.Name, reason))
                 : null;
-        }
-
-        if (OwnedOrComplexMethods.Contains(method.Name))
-        {
-            return new ModelConfiguration(null, DiagnosticInfo.Create(DiagnosticDescriptors.OwnedOrComplexNotSupported, name, method.Name));
         }
 
         return method.Name == HasQueryFilter ? AnalyzeQueryFilter(invocation, method, model, cancellationToken) : null;

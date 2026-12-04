@@ -73,17 +73,30 @@ internal static class ModelBinder
 
         // Complex types and owned types in the entity's table are columns of its row, named with their path.
         var nested = new List<BoundNested>();
-        foreach (var complex in entityType.GetComplexProperties())
+        foreach (var complex in entityType.GetComplexProperties().Where(static c => !c.IsCollection && !IsMappedToJson(c.ComplexType)))
         {
             nested.Add(BindComplex(complex, prefix: "", storeObject, clrType, table));
         }
 
-        foreach (var owned in entityType.GetNavigations().Where(static n => n.TargetEntityType.IsOwned() && !IsOwnedCollection(n)))
+        foreach (var owned in entityType.GetNavigations()
+            .Where(static n => n.TargetEntityType.IsOwned() && !IsOwnedCollection(n) && !IsMappedToJson(n.TargetEntityType)))
         {
             nested.Add(BindOwned(owned, prefix: "", storeObject, clrType, table, schema));
         }
 
-        var properties = bound.Values.Concat(nested.SelectMany(static n => n.AllProperties)).ToArray();
+        // Owned types and complex types stored as JSON in a column of the row.
+        var json = new List<BoundJson>();
+        foreach (var owned in entityType.GetNavigations().Where(static n => n.TargetEntityType.IsOwned() && IsMappedToJson(n.TargetEntityType)))
+        {
+            json.Add(BindJsonOwned(owned, prefix: "", jsonPath: "$", container: null));
+        }
+
+        foreach (var complex in entityType.GetComplexProperties().Where(static c => c.IsCollection || IsMappedToJson(c.ComplexType)))
+        {
+            json.Add(BindJsonComplex(complex, prefix: "", jsonPath: "$", container: null));
+        }
+
+        var properties = bound.Values.Concat(nested.SelectMany(static n => n.AllProperties)).Concat(json.Select(static j => j.Container)).ToArray();
         var hierarchy = isHierarchy ? BindHierarchy(entityType, bound, nested) : null;
 
         return new BoundEntity(
@@ -101,8 +114,82 @@ internal static class ModelBinder
                 .Select(fk => BindForeignKey(fk, bound))],
             hierarchy,
             nested,
-            isOwned: entityType.IsOwned());
+            isOwned: entityType.IsOwned(),
+            json: json);
     }
+
+    /// <summary>
+    /// An owned type stored as JSON and the owned types nested in it: an object's properties are read from its owner's
+    /// row with <c>JSON_VALUE</c>, a collection's from its elements with <c>OPENJSON</c>.
+    /// </summary>
+    private static BoundJson BindJsonOwned(INavigation navigation, string prefix, string jsonPath, BoundProperty? container)
+    {
+        var owned = navigation.TargetEntityType;
+        var path = prefix + navigation.Name;
+        container ??= new BoundProperty(path + "." + BoundJson.JsonName, owned.GetContainerColumnName()!, "nvarchar(max)", IsNullable: true, typeof(string), IsShadow: false);
+        var location = prefix.Length == 0 ? "$" : jsonPath + "." + JsonName(owned, navigation.Name);
+        var key = owned.FindPrimaryKey()!.Properties;
+        var foreignKey = navigation.ForeignKey;
+        var members = owned.GetProperties()
+            .Where(static p => !p.IsPrimaryKey())
+            .Select(p => JsonMember(p, navigation.IsCollection ? p.Name : path + "." + p.Name, (navigation.IsCollection ? "$" : location) + "." + JsonName(p, p.Name), container))
+            .ToArray();
+
+        // A collection's elements are read on their own; what is nested in an element is not queried yet.
+        var children = navigation.IsCollection
+            ? []
+            : owned.GetNavigations().Where(static n => n.TargetEntityType.IsOwned()).Select(n => BindJsonOwned(n, path + ".", location, container)).ToArray();
+        return new BoundJson(
+            path,
+            owned.ClrType,
+            navigation.IsCollection,
+            IsOwned: true,
+            owned.Name,
+            container,
+            location,
+            members,
+            children,
+            [.. foreignKey.Properties.Select((p, i) => (p.Name, foreignKey.PrincipalKey.Properties[i].Name))],
+            navigation.IsCollection ? key.Single(k => !foreignKey.Properties.Contains(k)).Name : null);
+    }
+
+    /// <summary>A complex type or complex collection stored as JSON, and the complex types nested in it.</summary>
+    private static BoundJson BindJsonComplex(IComplexProperty complex, string prefix, string jsonPath, BoundProperty? container)
+    {
+        var type = complex.ComplexType;
+        var path = prefix + complex.Name;
+        container ??= new BoundProperty(
+            path + "." + BoundJson.JsonName,
+            (string)type.FindAnnotation(RelationalAnnotationNames.ContainerColumnName)!.Value!,
+            "nvarchar(max)",
+            IsNullable: true,
+            typeof(string),
+            IsShadow: false);
+        var location = prefix.Length == 0 ? "$" : jsonPath + "." + JsonName(type, complex.Name);
+        var members = type.GetProperties()
+            .Select(p => JsonMember(p, complex.IsCollection ? p.Name : path + "." + p.Name, (complex.IsCollection ? "$" : location) + "." + JsonName(p, p.Name), container))
+            .ToArray();
+        var children = complex.IsCollection
+            ? []
+            : type.GetComplexProperties().Select(c => BindJsonComplex(c, path + ".", location, container)).ToArray();
+        return new BoundJson(path, type.ClrType, complex.IsCollection, IsOwned: false, null, container, location, members, children, [], null);
+    }
+
+    // A property of an object stored as JSON: its column is the JSON document, read at its path.
+    private static BoundProperty JsonMember(IProperty property, string name, string jsonPath, BoundProperty container)
+        => new(
+            name,
+            container.ColumnName,
+            property.GetRelationalTypeMapping().StoreType,
+            IsNullable: true,
+            property.ClrType,
+            IsShadow: false,
+            Converter(property),
+            jsonPath);
+
+    // The name a property or a nested object has in the JSON document.
+    private static string JsonName(Microsoft.EntityFrameworkCore.Infrastructure.IReadOnlyAnnotatable annotatable, string name)
+        => annotatable.FindAnnotation(RelationalAnnotationNames.JsonPropertyName)?.Value as string ?? name;
 
     /// <summary>An owned collection in a table of its own (<c>OwnsMany</c> without <c>ToJson</c>), which loads with its owner.</summary>
     private static bool IsOwnedCollection(INavigation navigation)

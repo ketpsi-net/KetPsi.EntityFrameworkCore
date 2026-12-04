@@ -94,6 +94,38 @@ public static partial class Queries
 
     public static List<Shipment> ShipmentCustomerPhones(DiffDb db) => db.Shipments.Include(s => s.Customer).OrderBy(s => s.Id).ToList();
 
+    public static List<int> CustomersWithTheme(DiffDb db, string theme) => db.Customers.Where(c => c.Prefs!.Theme == theme).Select(c => c.Id).ToList();
+
+    public static List<int> CustomersWithSizeAbove(DiffDb db, int size) => db.Customers.Where(c => c.Prefs!.Size > size).Select(c => c.Id).ToList();
+
+    public static List<int> CustomersWithoutPrefs(DiffDb db) => db.Customers.Where(c => c.Prefs == null).Select(c => c.Id).ToList();
+
+    public static List<int> CustomersWithAlertOn(DiffDb db) => db.Customers.Where(c => c.Prefs!.Alerts.Any(a => a.On)).Select(c => c.Id).ToList();
+
+    public static List<int> CustomersWithLongVisit(DiffDb db, int pages) => db.Customers.Where(c => c.Visits.Any(v => v.Pages > pages)).Select(c => c.Id).ToList();
+
+    public static object CustomerVisitCounts(DiffDb db) => db.Customers.Select(c => new { c.Id, Count = c.Visits.Count }).ToList();
+
+    public static object CustomerThemes(DiffDb db) => db.Customers.Select(c => new { c.Id, Theme = c.Prefs!.Theme, Size = (int?)c.Prefs.Size }).ToList();
+
+    public static List<int> CustomersOrderedBySize(DiffDb db) => db.Customers.OrderBy(c => c.Prefs!.Size).ThenBy(c => c.Id).Select(c => c.Id).ToList();
+
+    public static List<Prefs?> CustomerPrefs(DiffDb db) => db.Customers.AsNoTracking().OrderBy(c => c.Id).Select(c => c.Prefs).ToList();
+
+    public static List<Customer> CustomersWithPrefsTracked(DiffDb db) => db.Customers.Where(c => c.Prefs != null).ToList();
+
+#if NET10_0_OR_GREATER
+    public static List<Prefs?> CustomerPrefsTracked(DiffDb db) => db.Customers.OrderBy(c => c.Id).Select(c => c.Prefs).ToList();
+
+    public static List<int> CustomersNorthOf(DiffDb db, double lat) => db.Customers.Where(c => c.Geo.Lat > lat).Select(c => c.Id).ToList();
+
+    public static List<int> CustomersWithGoodNote(DiffDb db, int stars) => db.Customers.Where(c => c.Notes.Any(n => n.Stars > stars)).Select(c => c.Id).ToList();
+
+    public static object CustomerNoteCounts(DiffDb db) => db.Customers.Select(c => new { c.Id, Count = c.Notes.Count }).ToList();
+
+    public static object CustomerGeos(DiffDb db) => db.Customers.AsNoTracking().Select(c => new { c.Id, c.Geo }).ToList();
+#endif
+
     private static object UpdatedCustomers(DiffDb db, Func<int> update)
     {
         using var transaction = db.Database.BeginTransaction();

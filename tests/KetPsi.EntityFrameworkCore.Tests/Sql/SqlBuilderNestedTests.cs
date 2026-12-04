@@ -14,12 +14,38 @@ public sealed class SqlBuilderNestedTests : IDisposable
 {
     private readonly OwnedContext _owned = new();
     private readonly ComplexContext _complex = new();
+    private readonly JsonContext _json = new();
 
     public void Dispose()
     {
         _owned.Dispose();
         _complex.Dispose();
+        _json.Dispose();
     }
+
+    [Fact]
+    public void JsonObject_IsReadFromItsDocument_AndItsMembersWithJsonValue()
+    {
+        Assert.Equal("SELECT [t0].[Id], [t0].[Home], [t0].[Places] FROM [Profile] AS [t0]", Sql(_json, _json.Set<Profile>()));
+        Assert.EndsWith(
+            " WHERE JSON_VALUE([t0].[Home], '$.City') = @p0",
+            Sql(_json, SqlQuery.Where(SqlQuery.ToSqlQueryable(_json.Set<Profile>()), new ComparisonTemplate("Home.City", ComparisonOperator.Equal, 0), ["Paris"])),
+            StringComparison.Ordinal);
+        Assert.EndsWith(
+            " WHERE [t0].[Home] IS NULL",
+            Sql(_json, SqlQuery.Where(SqlQuery.ToSqlQueryable(_json.Set<Profile>()), new NullCheckTemplate("Home", isNull: true), [])),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void JsonCollection_IsQueriedWithOpenJson()
+        => Assert.EndsWith(
+            " WHERE EXISTS (SELECT 1 FROM OPENJSON([t0].[Places], '$') WITH ([City] nvarchar(max) '$.City') AS [t1] WHERE [t1].[City] = @p0)",
+            Sql(_json, SqlQuery.Where(
+                SqlQuery.ToSqlQueryable(_json.Set<Profile>()),
+                new ExistsTemplate(new CollectionTemplate("Places", new ComparisonTemplate("City", ComparisonOperator.Equal, 0))),
+                ["Paris"])),
+            StringComparison.Ordinal);
 
     [Fact]
     public void Entity_SelectsTheNestedColumns()

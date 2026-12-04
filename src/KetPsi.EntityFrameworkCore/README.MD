@@ -121,9 +121,11 @@ Complex types (`ComplexProperty`, classes and structs, nested too) and owned typ
 are columns of the owner's row, named with their path: filter, order, group, project and `ExecuteUpdate` through
 them, as in EF Core. Tracking queries track owned objects as entries of their own. Owned collections in a table of
 their own (`OwnsMany`) load with their owner without an `Include`, as in EF Core, and work in conditions, projections
-and `SelectMany` like collection navigations.
+and `SelectMany` like collection navigations. JSON columns (`ToJson()` on owned types, and on complex types and
+complex collections on EF Core 10 and later) are parsed by generated code, members are queried with `JSON_VALUE` and
+collections with `OPENJSON`, as in EF Core.
 
-Not supported yet: converters on class types other than `string` and `byte[]` (KP3002), JSON columns, table-per-type and table-per-concrete-type inheritance,
+Not supported yet: converters on class types other than `string` and `byte[]` (KP3002), table-per-type and table-per-concrete-type inheritance,
 and navigations inside query filters. Many-to-many navigations are included, projected and joined through their join
 table, with or without a join entity class; tracking queries track the join rows, as EF Core does.
 

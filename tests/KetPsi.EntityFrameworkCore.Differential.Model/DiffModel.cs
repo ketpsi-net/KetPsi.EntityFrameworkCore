@@ -312,6 +312,49 @@ public sealed class Phone
     public string Kind { get; set; } = "";
 }
 
+/// <summary>An owned type stored as JSON, with an owned collection nested in it.</summary>
+public sealed class Prefs
+{
+    public string Theme { get; set; } = "";
+
+    public int Size { get; set; }
+
+    public List<Alert> Alerts { get; set; } = [];
+}
+
+public sealed class Alert
+{
+    public string Name { get; set; } = "";
+
+    public bool On { get; set; }
+}
+
+/// <summary>An owned collection stored as JSON.</summary>
+public sealed class Visit
+{
+    public DateTime At { get; set; }
+
+    public int Pages { get; set; }
+}
+
+#if NET10_0_OR_GREATER
+/// <summary>A complex type stored as JSON (EF Core 10 and later).</summary>
+public sealed class Geo
+{
+    public double Lat { get; set; }
+
+    public double Lng { get; set; }
+}
+
+/// <summary>A complex collection stored as JSON (EF Core 10 and later).</summary>
+public sealed class Note
+{
+    public string Text { get; set; } = "";
+
+    public int Stars { get; set; }
+}
+#endif
+
 public sealed class Customer
 {
     public int Id { get; set; }
@@ -325,6 +368,16 @@ public sealed class Customer
     public Location? Work { get; set; }
 
     public List<Phone> Phones { get; set; } = [];
+
+    public Prefs? Prefs { get; set; }
+
+    public List<Visit> Visits { get; set; } = [];
+#if NET10_0_OR_GREATER
+
+    public Geo Geo { get; set; } = new();
+
+    public List<Note> Notes { get; set; } = [];
+#endif
 }
 
 /// <summary>A complex property of an entity that has a navigation to another entity with one.</summary>
@@ -595,6 +648,16 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
                 p.Property(x => x.Number).HasMaxLength(10);
                 p.Property(x => x.Kind).HasMaxLength(10);
             });
+            c.OwnsOne(x => x.Prefs, p =>
+            {
+                p.ToJson();
+                p.OwnsMany(x => x.Alerts);
+            });
+            c.OwnsMany(x => x.Visits, v => v.ToJson());
+#if NET10_0_OR_GREATER
+            c.ComplexProperty(x => x.Geo, g => g.ToJson());
+            c.ComplexCollection(x => x.Notes, n => n.ToJson());
+#endif
         });
         modelBuilder.Entity<Shipment>(s =>
         {

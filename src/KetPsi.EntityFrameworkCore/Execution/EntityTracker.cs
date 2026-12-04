@@ -65,6 +65,71 @@ internal static class EntityTracker
         {
             AttachOwned(owner, nested);
         }
+
+        foreach (var json in entity.Json)
+        {
+            AttachOwned(owner, json);
+        }
+    }
+
+    /// <summary>
+    /// Tracks an owned object or collection stored as JSON, as EF Core does: entries keyed by the owner's key, and a
+    /// collection's elements numbered from 1. Complex types stored as JSON are part of their owner's entry.
+    /// </summary>
+    private static void AttachOwned(Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry owner, BoundJson json)
+    {
+        if (!json.IsOwned)
+        {
+            return;
+        }
+
+        // EF Core marks an owned JSON object loaded when there is one, and never a collection.
+        if (!json.IsCollection)
+        {
+            var reference = owner.Reference(json.Name);
+            if (reference.CurrentValue is not null)
+            {
+                reference.IsLoaded = true;
+            }
+
+            if (reference is { CurrentValue: not null, TargetEntry: { State: EntityState.Detached } entry })
+            {
+                Attach(owner, entry, json, ordinal: null);
+                foreach (var child in json.Children)
+                {
+                    AttachOwned(entry, child);
+                }
+            }
+
+            return;
+        }
+
+        var collection = owner.Collection(json.Name);
+        var ordinal = 0;
+        foreach (var item in collection.CurrentValue ?? Array.Empty<object>())
+        {
+            ordinal++;
+            if (owner.Context.Entry(item) is { State: EntityState.Detached } element)
+            {
+                Attach(owner, element, json, ordinal);
+            }
+        }
+    }
+
+    private static void Attach(
+        Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry owner, Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry entry, BoundJson json, int? ordinal)
+    {
+        foreach (var (dependent, principal) in json.OwnerKey)
+        {
+            entry.Property(dependent).CurrentValue = owner.Property(principal).CurrentValue;
+        }
+
+        if (ordinal is { } number)
+        {
+            entry.Property(json.OrdinalKey!).CurrentValue = number;
+        }
+
+        entry.State = EntityState.Unchanged;
     }
 
     /// <summary>

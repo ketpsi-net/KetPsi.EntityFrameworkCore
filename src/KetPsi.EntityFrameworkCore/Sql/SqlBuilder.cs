@@ -1475,6 +1475,9 @@ internal sealed class SqlBuilder
                         string.Format(CultureInfo.InvariantCulture, ExceptionMessages.LeftJoinKeyless, joined.ClrType)))
                     .Select(key => (PredicateTemplate)new NullCheckTemplate(nullCheck.PropertyName + "." + key.Name, nullCheck.IsNull))
                     .Aggregate((left, right) => nullCheck.IsNull ? new OrTemplate(left, right) : new AndTemplate(left, right));
+            case NullCheckTemplate nullCheck when JsonAt(nullCheck.PropertyName) is var (jsonOwner, json) && !json.IsCollection && json.Path.IndexOf('.') < 0:
+                // An object stored as JSON is missing when its document is null.
+                return new NullCheckTemplate((jsonOwner.Length == 0 ? "" : jsonOwner + ".") + json.Container.Name, nullCheck.IsNull);
             case NullCheckTemplate nullCheck when NestedAt(nullCheck.PropertyName) is var (owner, nested):
                 // An optional object is missing when one of its required columns is null, as EF Core tests it.
                 var prefix = owner.Length == 0 ? "" : owner + ".";
@@ -1632,7 +1635,9 @@ internal sealed class SqlBuilder
         var parentPath = dot < 0 ? RootPath : path[..dot];
         var parent = EntityAt(parentPath);
         var name = path[(dot + 1)..];
-        return parent.HasProperty(name) || parent.FindNested(name) is not null ? null : (parentPath, parent.GetNavigation(name));
+        return parent.HasProperty(name) || parent.FindNested(name) is not null || parent.FindJson(name) is not null
+            ? null
+            : (parentPath, parent.GetNavigation(name));
     }
 
     /// <summary>The entity a navigation path reaches, without joining it; the path can start at a joined entity.</summary>
@@ -1729,6 +1734,14 @@ internal sealed class SqlBuilder
         var dot = path.LastIndexOf('.');
         var parent = GetTarget(dot < 0 ? RootPath : path[..dot], entity: null);
         var name = path[(dot + 1)..];
+
+        // An object stored as JSON is read from its document, as an entity of its own.
+        if (parent.Entity.FindJson(name) is { IsCollection: false } json && json.Path.IndexOf('.') < 0)
+        {
+            var document = new JoinTarget(parent.Alias, parent.Entity.JsonView(json), AlwaysExists: false);
+            State.Targets.Add(path, document);
+            return document;
+        }
 
         // A complex or owned object is in its owner's row: the owner's table, read as an entity of its own.
         if (parent.Entity.FindNested(name) is { } nested)
@@ -2447,6 +2460,11 @@ internal sealed class SqlBuilder
         }
 
         var path = collection.NavigationPath;
+        if (JsonAt(path) is var (ownerPath, json) && json.IsCollection)
+        {
+            return RenderJsonSubquery(GetTarget(ownerPath, entity: null), json, collection, values, projection);
+        }
+
         var dot = path.LastIndexOf('.');
         var parent = GetTarget(dot < 0 ? RootPath : path[..dot], entity: null);
         var name = path[(dot + 1)..];
@@ -2505,6 +2523,63 @@ internal sealed class SqlBuilder
 
         var select = projection(inner);
         return "SELECT " + select + " FROM " + RenderFrom(state);
+    }
+
+    /// <summary>
+    /// The subquery on the elements of a collection stored as JSON, as EF Core writes it: <c>OPENJSON</c> of the document
+    /// with a column for each property of the element, filtered by the collection's condition.
+    /// </summary>
+    private string RenderJsonSubquery(JoinTarget owner, BoundJson json, CollectionTemplate collection, IReadOnlyList<object?> values, Func<SqlBuilder, string> projection)
+    {
+        var element = owner.Entity.JsonView(json);
+        var source = _dialect.JsonRows(
+            Column(json.Container, owner.Alias), json.JsonPath, [.. json.Members.Select(static m => (m.Name, m.StoreType, m.JsonPath!))]);
+        var inner = new SqlBuilder(this, element);
+        var state = inner._state = new SelectState(source, NextAlias());
+        if (collection.Predicate is { } predicate)
+        {
+            state.Predicates.Add(inner.RenderEntityPredicate(predicate, values));
+        }
+
+        var select = projection(inner);
+        return "SELECT " + select + " FROM " + RenderFrom(state);
+    }
+
+    /// <summary>
+    /// The object or collection stored as JSON a path ends with, and the navigation path of the entity whose row stores
+    /// it, such as <c>("", Visits)</c> for <c>Visits</c>; null for anything else.
+    /// </summary>
+    private (string OwnerPath, BoundJson Json)? JsonAt(string path)
+    {
+        if (IsOuterName(path) || JoinNode.IsJoinPath(path))
+        {
+            return null;
+        }
+
+        var names = path.Split('.');
+        var entity = _entity;
+        for (var i = 0; i < names.Length; i++)
+        {
+            if (i == 0 && _joined.TryGetValue(names[0], out var joined))
+            {
+                entity = joined;
+                continue;
+            }
+
+            if (entity.FindJson(string.Join(".", names[i..])) is { } json)
+            {
+                return (string.Join(".", names[..i]), json);
+            }
+
+            if (entity.FindJson(names[i]) is not null || entity.FindNested(names[i]) is not null || entity.HasProperty(names[i]))
+            {
+                return null;
+            }
+
+            entity = Bind(entity.GetNavigation(names[i]).TargetClrType);
+        }
+
+        return null;
     }
 
     /// <summary>Whether a name reads the row a collection navigation starts from, such as <c>^MinRating</c>.</summary>
@@ -2854,7 +2929,11 @@ internal sealed class SqlBuilder
     private SqlColumn RootColumn(BoundProperty property, string alias)
         => new(Column(property, alias), property.ColumnName, Converted: property.Converter is null ? null : property);
 
-    private string Column(BoundProperty property, string alias) => alias + "." + _dialect.QuoteIdentifier(property.ColumnName);
+    // A property of an object stored as JSON is read from its document, as EF Core reads it.
+    private string Column(BoundProperty property, string alias)
+        => property.JsonPath is { } path
+            ? _dialect.JsonValue(alias + "." + _dialect.QuoteIdentifier(property.ColumnName), path, property.StoreType)
+            : alias + "." + _dialect.QuoteIdentifier(property.ColumnName);
 
     private Func<BoundProperty, string> ColumnsAt(string alias) => property => Column(property, alias);
 

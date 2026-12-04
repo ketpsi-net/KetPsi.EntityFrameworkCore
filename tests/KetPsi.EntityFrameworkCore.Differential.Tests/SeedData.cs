@@ -203,6 +203,29 @@ internal static class SeedData
                 3 => [new Phone { Number = "444", Kind = "home" }, new Phone { Number = "555", Kind = "work" }, new Phone { Number = "666", Kind = "mobile" }],
                 _ => [],
             },
+            Prefs = id switch
+            {
+                1 => new Prefs { Theme = "dark", Size = 12, Alerts = [new Alert { Name = "mail", On = true }, new Alert { Name = "sms", On = false }] },
+                2 => new Prefs { Theme = "light", Size = 10 },
+                4 => new Prefs { Theme = "dark", Size = 9, Alerts = [new Alert { Name = "push", On = false }] },
+                _ => null,
+            },
+            Visits = id switch
+            {
+                1 => [new Visit { At = new DateTime(2025, 1, 1, 8, 30, 0), Pages = 5 }, new Visit { At = new DateTime(2025, 1, 2), Pages = 2 }],
+                2 => [new Visit { At = new DateTime(2025, 2, 1), Pages = 1 }],
+                4 => [new Visit { At = new DateTime(2025, 3, 1), Pages = 7 }],
+                _ => [],
+            },
+#if NET10_0_OR_GREATER
+            Geo = new Geo { Lat = 40 + (id * 3.5), Lng = id * 1.25 },
+            Notes = id switch
+            {
+                1 => [new Note { Text = "good", Stars = 5 }, new Note { Text = "late", Stars = 2 }],
+                3 => [new Note { Text = "ok", Stars = 3 }],
+                _ => [],
+            },
+#endif
         };
 
     private static Address Address(string street, string city, string code, string country)

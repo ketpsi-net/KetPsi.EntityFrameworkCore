@@ -881,6 +881,24 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("CustomersPaged", [1, 2]);
         cases.Add("CustomerSingleTracked", [3]);
         cases.Add("ShipmentCustomerPhones", []);
+        cases.Add("CustomersWithTheme", ["dark"]);
+        cases.Add("CustomersWithSizeAbove", [9]);
+        cases.Add("CustomersWithoutPrefs", []);
+        cases.Add("CustomersWithAlertOn", []);
+        cases.Add("CustomersWithLongVisit", [3]);
+        cases.Add("CustomerVisitCounts", []);
+        cases.Add("CustomerThemes", []);
+        cases.Add("CustomersOrderedBySize", []);
+        cases.Add("CustomerPrefs", []);
+        cases.Add("CustomersWithPrefsTracked", []);
+#if NET10_0_OR_GREATER
+        // Complex types stored as JSON are EF Core 10's; EF Core 9 words the tracked JSON projection's error its own way.
+        cases.Add("CustomerPrefsTracked", []);
+        cases.Add("CustomersNorthOf", [50.0]);
+        cases.Add("CustomersWithGoodNote", [3]);
+        cases.Add("CustomerNoteCounts", []);
+        cases.Add("CustomerGeos", []);
+#endif
         cases.Add("CorrelatedPosts", []);
         cases.Add("CorrelatedPostsDefault", []);
         cases.Add("CorrelatedBelowRating", []);
@@ -961,13 +979,13 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "IncludeLabelPosts()", "SelectPostTagEntities()", "IncludeFilteredPosts(p101)", "IncludeSecondPost()", "IncludeFilteredTags(news)",
         "IncludeFilterAfterTracking()", "IncludeCatToy()", "IncludeDogCollars()", "IncludeShelterPetsThenToy()", "CollarsIncludeDogThenShelter()",
         "CatsOfTypeIncludeToy()", "PetToys()", "CorrelatedEntities()", "NavigationFirstPosts()", "RightJoinEntities()", "CustomersTracked()", "ShipmentsWithCustomer()", "CustomerFirstTracked()", "CustomersPaged(1, 2)", "CustomerSingleTracked(3)",
-        "ShipmentCustomerPhones()",
+        "ShipmentCustomerPhones()", "CustomersWithPrefsTracked()",
     };
 
     // Queries whose results have a defined order; other results are compared sorted by Id.
     private static readonly HashSet<string> OrderedQueries = new(StringComparer.Ordinal)
     {
-        "Composed", "PetsOrderedByToy", "CustomersOrderedByCity", "CustomersOrderedByFloor", "CustomerHomes", "CustomerWorks", "OrderByName", "OrderByRatingDescending", "OrderByNullableViews", "OrderByStatusThenNameDescending",
+        "Composed", "PetsOrderedByToy", "CustomersOrderedByCity", "CustomersOrderedByFloor", "CustomerHomes", "CustomerWorks", "CustomersOrderedBySize", "CustomerPrefs", "OrderByName", "OrderByRatingDescending", "OrderByNullableViews", "OrderByStatusThenNameDescending",
         "SecondOrderByReplaces", "Page", "SkipOnly", "TakeOnly", "TakeThenWhere", "TakeThenTake", "SkipThenSkip",
         "TakeThenOrderBy", "TakeThenSkip", "AllAsArray", "ToListAsync", "ToArrayAsync", "IgnoringFilters",
         "DeletedIgnoringFilters", "IgnoringTenantFilter", "IncludePostsPaged", "IncludePostsUnordered",
@@ -1198,10 +1216,13 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         Collar c => string.Create(CultureInfo.InvariantCulture, $"{c.Id}|{c.DogId}|{c.Color}"),
         Customer c => string.Create(
             CultureInfo.InvariantCulture,
-            $"{c.Id}|{c.Name}|{AddressValues(c.Home)}|{c.Balance.Amount:0.00} {c.Balance.Currency}|{(c.Work is { } w ? LocationValues(w) : "no work")}|phones {(c.Phones is null ? "null" : c.Phones.GetType().Name + "[" + string.Join(",", c.Phones.Select(PhoneValues)) + "]")}"),
+            $"{c.Id}|{c.Name}|{AddressValues(c.Home)}|{c.Balance.Amount:0.00} {c.Balance.Currency}|{(c.Work is { } w ? LocationValues(w) : "no work")}|phones {(c.Phones is null ? "null" : c.Phones.GetType().Name + "[" + string.Join(",", c.Phones.Select(PhoneValues)) + "]")}|{PrefsValues(c.Prefs)}|visits {(c.Visits is null ? "null" : c.Visits.GetType().Name + "[" + string.Join(",", c.Visits.Select(VisitValues)) + "]")}{ComplexJsonValues(c)}"),
         Shipment s => string.Create(CultureInfo.InvariantCulture, $"{s.Id}|{s.CustomerId}|{AddressValues(s.ShipTo)}"),
         Location l => LocationValues(l),
         Phone p => PhoneValues(p),
+        Prefs p => PrefsValues(p),
+        Alert a => AlertValues(a),
+        Visit v => VisitValues(v),
         _ => throw new ArgumentException(entity.GetType().Name, nameof(entity)),
     };
 
@@ -1210,6 +1231,24 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
     private static string LocationValues(Location l) => string.Create(CultureInfo.InvariantCulture, $"{l.City} floor {l.Floor}");
 
     private static string PhoneValues(Phone p) => p.Number + " " + p.Kind;
+
+    private static string PrefsValues(Prefs? p)
+        => p is null
+            ? "no prefs"
+            : string.Create(CultureInfo.InvariantCulture, $"prefs {p.Theme} {p.Size} alerts {(p.Alerts is null ? "null" : p.Alerts.GetType().Name + "[" + string.Join(",", p.Alerts.Select(AlertValues)) + "]")}");
+
+    private static string AlertValues(Alert a) => a.Name + " " + a.On;
+
+    private static string VisitValues(Visit v) => string.Create(CultureInfo.InvariantCulture, $"{v.At:O} {v.Pages}");
+
+#if NET10_0_OR_GREATER
+    private static string ComplexJsonValues(Customer c)
+        => string.Create(
+            CultureInfo.InvariantCulture,
+            $"|geo {(c.Geo is null ? "null" : $"{c.Geo.Lat:R} {c.Geo.Lng:R}")}|notes {(c.Notes is null ? "null" : string.Join(",", c.Notes.Select(static n => n.Text + " " + n.Stars)))}");
+#else
+    private static string ComplexJsonValues(Customer c) => "";
+#endif
 
     /// <summary>Describes the entities reachable from the results, each once, numbered in the order they are reached.</summary>
     private sealed class Graph

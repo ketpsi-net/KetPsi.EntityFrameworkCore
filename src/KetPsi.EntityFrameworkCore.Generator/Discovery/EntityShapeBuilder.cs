@@ -33,6 +33,7 @@ internal static class EntityShapeBuilder
         var navigations = new List<NavigationShape>();
         var nested = new List<NestedShape>();
         var ownedCollections = new List<EntityShape>();
+        var nestedCollections = new List<NestedCollectionShape>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var type = entity; type is not null && type.SpecialType != SpecialType.System_Object; type = type.BaseType)
         {
@@ -57,6 +58,10 @@ internal static class EntityShapeBuilder
                         && !SymbolEqualityComparer.Default.Equals(element, entity))
                     {
                         ownedCollections.Add(Build(element, compilation, fallbackLocation, withOwnedCollections: false));
+                        if (BuildNestedCollection(property, compilation, [entity], depth: 0) is { } nestedCollection)
+                        {
+                            nestedCollections.Add(nestedCollection);
+                        }
                     }
                 }
 
@@ -78,7 +83,31 @@ internal static class EntityShapeBuilder
             navigations.ToEquatableArray(),
             entity.IsAbstract,
             nested.ToEquatableArray(),
-            ownedCollections.ToEquatableArray());
+            ownedCollections.ToEquatableArray(),
+            nestedCollections.ToEquatableArray());
+    }
+
+    /// <summary>
+    /// A collection of objects that can be stored as a JSON array, and how to read its elements; <see langword="null"/>
+    /// when its element can't be built.
+    /// </summary>
+    private static NestedCollectionShape? BuildNestedCollection(IPropertySymbol property, Compilation compilation, HashSet<ITypeSymbol> visited, int depth)
+    {
+        if (depth >= MaxNestedDepth || property.IsStatic || property.IsIndexer || property.GetMethod is null
+            || property.Type is not INamedTypeSymbol type || CollectionElement(type) is not { } element || visited.Contains(element)
+            || BuildObject(element, element.Name, compilation, visited, depth + 1) is not { } shape)
+        {
+            return null;
+        }
+
+        var setter = property.SetMethod is { IsInitOnly: false } setMethod ? GetSetter(setMethod, compilation) : Setter.None;
+        return new NestedCollectionShape(
+            property.Name,
+            EntityDiscovery.TypeName((property.SetMethod ?? property.GetMethod).ContainingType),
+            EntityDiscovery.TypeName(type),
+            CollectionToCreate(type, element, compilation),
+            setter is Setter.Direct or Setter.Accessor ? setter : Setter.None,
+            shape);
     }
 
     // Nesting deeper than this is not followed; it is also where a cycle of references ends.
@@ -116,7 +145,22 @@ internal static class EntityShapeBuilder
             return null;
         }
 
+        return BuildObject(type, property.Name, compilation, visited, depth) is { } shape
+            ? shape with { DeclaringTypeName = EntityDiscovery.TypeName(setMethod.ContainingType), Setter = setter }
+            : null;
+    }
+
+    /// <summary>How to build an object of <paramref name="type"/> from its scalar properties, nested objects and collections.</summary>
+    private static NestedShape? BuildObject(INamedTypeSymbol type, string name, Compilation compilation, HashSet<ITypeSymbol> visited, int depth)
+    {
+        var isStruct = type.TypeKind == TypeKind.Struct;
+        if (!isStruct && (type.IsAbstract || !type.InstanceConstructors.Any(c => c.Parameters.Length == 0 && compilation.IsSymbolAccessibleWithin(c, compilation.Assembly))))
+        {
+            return null;
+        }
+
         var inner = new HashSet<ITypeSymbol>(visited, SymbolEqualityComparer.Default) { type };
+        var collections = new List<NestedCollectionShape>();
         var properties = new List<PropertyShape>();
         var children = new List<NestedShape>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -126,9 +170,19 @@ internal static class EntityShapeBuilder
             {
                 if (member is not IPropertySymbol nestedProperty || !seen.Add(nestedProperty.Name)
                     || nestedProperty.IsStatic || nestedProperty.IsIndexer
-                    || nestedProperty.SetMethod is not { IsInitOnly: false } nestedSetter
                     || nestedProperty.GetAttributes().Any(static a => a.AttributeClass?.ToDisplayString() == NotMappedAttribute))
                 {
+                    continue;
+                }
+
+                // A collection can be read through its getter; anything else needs a setter.
+                if (nestedProperty.SetMethod is not { IsInitOnly: false } nestedSetter)
+                {
+                    if (!isStruct && IsCollectionNavigation(nestedProperty.Type) && BuildNestedCollection(nestedProperty, compilation, inner, depth + 1) is { } readOnly)
+                    {
+                        collections.Add(readOnly);
+                    }
+
                     continue;
                 }
 
@@ -153,19 +207,24 @@ internal static class EntityShapeBuilder
                 {
                     children.Add(child);
                 }
+                else if (!isStruct && IsCollectionNavigation(nestedProperty.Type) && BuildNestedCollection(nestedProperty, compilation, inner, depth + 1) is { } collection)
+                {
+                    collections.Add(collection);
+                }
             }
         }
 
-        return properties.Count == 0 && children.Count == 0
+        return properties.Count == 0 && children.Count == 0 && collections.Count == 0
             ? null
             : new NestedShape(
-                property.Name,
+                name,
                 EntityDiscovery.TypeName(type),
-                EntityDiscovery.TypeName(setMethod.ContainingType),
+                EntityDiscovery.TypeName(type),
                 isStruct,
-                setter,
+                Setter.Direct,
                 properties.ToEquatableArray(),
-                children.ToEquatableArray());
+                children.ToEquatableArray(),
+                collections.ToEquatableArray());
     }
 
     /// <summary>

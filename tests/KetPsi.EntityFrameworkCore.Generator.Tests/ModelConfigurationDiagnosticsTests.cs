@@ -69,7 +69,7 @@ public sealed class ModelConfigurationDiagnosticsTests
         Assert.DoesNotContain(run.Diagnostics, d => d.Id == "KP3002");
     }
 
-    // Complex types and owned types are read; JSON columns not yet.
+    // Complex types, owned types and JSON columns are read.
     [Theory]
     [InlineData("modelBuilder.Entity<Blog>().OwnsOne(b => b.Author);")]
     [InlineData("modelBuilder.Entity<Blog>().ComplexProperty(b => b.Author);")]
@@ -78,14 +78,8 @@ public sealed class ModelConfigurationDiagnosticsTests
         => Assert.Empty(GeneratorHost.Run(Source(body)).Diagnostics);
 
     [Fact]
-    public void JsonColumn_ReportsKP3003AtToJson()
-    {
-        var run = GeneratorHost.Run(Source("modelBuilder.Entity<Blog>().OwnsOne(b => b.Author, a => a.ToJson());"));
-
-        var diagnostic = Assert.Single(run.Diagnostics);
-        Assert.Equal("KP3003", diagnostic.Id);
-        Assert.Equal("ToJson", run.TextAt(diagnostic));
-    }
+    public void JsonColumn_ReportsNothing()
+        => Assert.Empty(GeneratorHost.Run(Source("modelBuilder.Entity<Blog>().OwnsOne(b => b.Author, a => a.ToJson());")).Diagnostics);
 
 
     [Fact]

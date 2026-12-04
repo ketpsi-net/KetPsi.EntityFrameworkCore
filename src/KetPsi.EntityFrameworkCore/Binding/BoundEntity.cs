@@ -18,6 +18,9 @@ internal sealed class BoundEntity
     private readonly ConcurrentDictionary<IReadOnlyList<string>, int[]> _ordinals = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<(IReadOnlyList<string> Names, BoundConcreteType Type), int[]> _typeOrdinals = new(NamesAndTypeComparer.Instance);
     private readonly Dictionary<string, BoundNested> _nestedByPath;
+    private readonly Dictionary<string, BoundJson> _jsonByPath;
+    private readonly Dictionary<BoundProperty, int> _indexes;
+    private readonly ConcurrentDictionary<BoundJson, BoundEntity> _jsonViews = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<BoundNested, BoundEntity> _nestedViews = new(ReferenceEqualityComparer.Instance);
 
     public BoundEntity(
@@ -33,7 +36,8 @@ internal sealed class BoundEntity
         BoundHierarchy? hierarchy = null,
         IReadOnlyList<BoundNested>? nested = null,
         IReadOnlyList<BoundProperty>? presence = null,
-        bool isOwned = false)
+        bool isOwned = false,
+        IReadOnlyList<BoundJson>? json = null)
     {
         ClrType = clrType;
         Table = table;
@@ -49,6 +53,13 @@ internal sealed class BoundEntity
         Presence = presence ?? [];
         IsOwned = isOwned;
         _nestedByPath = Nested.SelectMany(static n => n.SelfAndDescendants).ToDictionary(static n => n.Path, StringComparer.Ordinal);
+        Json = json ?? [];
+        _jsonByPath = Json.SelectMany(static j => j.SelfAndDescendants).ToDictionary(static j => j.Path, StringComparer.Ordinal);
+        _indexes = new Dictionary<BoundProperty, int>(ReferenceEqualityComparer.Instance);
+        for (var i = 0; i < properties.Count; i++)
+        {
+            _indexes.TryAdd(properties[i], i);
+        }
 
         // The entity's own properties come first; a derived type's property of the same name is read through its type.
         _propertiesByName = new Dictionary<string, BoundProperty>(StringComparer.Ordinal);
@@ -75,6 +86,12 @@ internal sealed class BoundEntity
 
         // A derived type's navigation is named with the type that declares it, as a query reads it through a cast.
         _navigationsByName = Navigations.ToDictionary(static n => n.PathName, StringComparer.Ordinal);
+
+        // A JSON object's properties are read from the document at their path, as JSON_VALUE reads them.
+        foreach (var member in Json.SelectMany(static j => j.SelfAndDescendants).Where(static j => !j.IsCollection).SelectMany(static j => j.Members))
+        {
+            _propertiesByName.TryAdd(member.Name, member);
+        }
         _skipNavigationsByName = (skipNavigations ?? []).ToDictionary(static n => n.Name, StringComparer.Ordinal);
     }
 
@@ -91,6 +108,12 @@ internal sealed class BoundEntity
 
     /// <summary>Whether this is an owned type read on its own, which a tracking query can't return without its owner.</summary>
     public bool IsOwned { get; }
+
+    /// <summary>The owned types and complex types stored as JSON in columns of the entity's row.</summary>
+    public IReadOnlyList<BoundJson> Json { get; }
+
+    /// <summary>The object or collection stored as JSON at <paramref name="path"/>, such as <c>Prefs</c>, or <see langword="null"/>.</summary>
+    public BoundJson? FindJson(string path) => _jsonByPath.TryGetValue(path, out var json) ? json : null;
 
     public string Table { get; }
 
@@ -187,6 +210,29 @@ internal sealed class BoundEntity
                 isOwned: n.IsOwned);
         }, this);
 
+    /// <summary>
+    /// The object or collection <paramref name="json"/> stored as JSON as an entity of its own: an object reads its
+    /// document's column, which its reader parses; a collection's elements are the rows <c>OPENJSON</c> reads, with a
+    /// column for each property.
+    /// </summary>
+    public BoundEntity JsonView(BoundJson json)
+        => _jsonViews.GetOrAdd(json, static (j, owner) =>
+        {
+            if (j.IsCollection)
+            {
+                return new BoundEntity(
+                    j.ClrType,
+                    owner.Table,
+                    owner.Schema,
+                    [.. j.Members.Select(static m => m with { ColumnName = m.Name, JsonPath = null })],
+                    primaryKey: null,
+                    filterKeys: []);
+            }
+
+            var document = j.Container with { Name = BoundJson.JsonName };
+            return new BoundEntity(j.ClrType, owner.Table, owner.Schema, [document], primaryKey: null, filterKeys: [], presence: [document], isOwned: j.IsOwned);
+        }, this);
+
     /// <summary>The many-to-many navigation named <paramref name="navigationName"/>, or <see langword="null"/>.</summary>
     public BoundSkipNavigation? FindSkipNavigation(string navigationName)
         => _skipNavigationsByName.TryGetValue(navigationName, out var navigation) ? navigation : null;
@@ -259,6 +305,15 @@ internal sealed class BoundEntity
         for (var i = 0; i < ordinals.Length; i++)
         {
             var name = propertyNames[i];
+            if (name.EndsWith("." + BoundJson.JsonName, StringComparison.Ordinal))
+            {
+                // A JSON object or collection is read from its document, unless it is nested in another one.
+                ordinals[i] = FindJson(name[..^(BoundJson.JsonName.Length + 1)]) is { } json && json.Path.IndexOf('.') < 0
+                    ? IndexOf(json.Container)
+                    : -1;
+                continue;
+            }
+
             if (name.EndsWith("." + BoundNested.PresentName, StringComparison.Ordinal))
             {
                 ordinals[i] = FindNested(name[..^(BoundNested.PresentName.Length + 1)]) is not { } nested
@@ -267,24 +322,15 @@ internal sealed class BoundEntity
                 continue;
             }
 
-            ordinals[i] = properties.TryGetValue(name, out var property) ? IndexOf(property) : -1;
+            // A property read from a JSON document is no column of the row.
+            ordinals[i] = properties.TryGetValue(name, out var property) && property.JsonPath is null ? IndexOf(property) : -1;
         }
 
         return ordinals;
     }
 
     private int IndexOf(BoundProperty property)
-    {
-        for (var i = 0; i < Properties.Count; i++)
-        {
-            if (ReferenceEquals(Properties[i], property))
-            {
-                return i;
-            }
-        }
-
-        throw new UnreachableException(property.Name);
-    }
+        => _indexes.TryGetValue(property, out var index) ? index : throw new UnreachableException(property.Name);
 
     // Names lists are cached by instance, as the generated readers keep theirs.
     private sealed class NamesAndTypeComparer : IEqualityComparer<(IReadOnlyList<string> Names, BoundConcreteType Type)>

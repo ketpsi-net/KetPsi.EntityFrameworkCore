@@ -98,6 +98,22 @@ public sealed class ComplexTypeGenerationTests
     }
 
     [Fact]
+    public void JsonObjectsAndCollections_GetParsers_ThatTheReaderCalls()
+    {
+        var run = Run("db.Customers.ToList()");
+
+        var readers = run.Generated(ReaderEmitter.HintName);
+        Assert.Empty(run.OutputProblems());
+        Assert.Contains("file static class KetPsiJson", readers, StringComparison.Ordinal);
+        Assert.Contains("\"Work.<json>\"", readers, StringComparison.Ordinal);
+        Assert.Contains("\"Phones.<json>\"", readers, StringComparison.Ordinal);
+        Assert.Contains("entity.Work = KetPsiJson.Read_Shop_Location(reader.GetString(", readers, StringComparison.Ordinal);
+        Assert.Contains("var __kp_items = KetPsiJson.ReadList_Shop_Phone(", readers, StringComparison.Ordinal);
+        Assert.Contains("case \"Floor\":", readers, StringComparison.Ordinal);
+        Assert.Contains("value.Floor = reader.GetInt32();", readers, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Reader_LeavesAReferenceToAnotherEntity_ToItsNavigation()
     {
         var run = Run("db.Shipments.Include(s => s.Customer).ToList()");
