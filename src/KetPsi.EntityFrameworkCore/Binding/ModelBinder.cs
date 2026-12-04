@@ -98,20 +98,24 @@ internal static class ModelBinder
 
         // A primitive collection, such as List<string>, is a JSON array of values in its column, read by the generated
         // reader and queried with OPENJSON.
-        foreach (var (property, column) in bound.Where(static p => p.Key.IsPrimitiveCollection && p.Key.DeclaringType == p.Key.DeclaringType.ContainingEntityType).ToList())
+        foreach (var (property, column) in bound.ToList())
         {
-            var element = property.GetElementType()!;
+            if (property.DeclaringType != property.DeclaringType.ContainingEntityType || PrimitiveCollection(property) is not var (elementType, storeType))
+            {
+                continue;
+            }
+
             var primitive = column with { Converter = null };
             bound[property] = primitive;
             json.Add(new BoundJson(
                 primitive.Name,
-                element.ClrType,
+                elementType,
                 IsCollection: true,
                 IsOwned: false,
                 EntityTypeName: null,
                 primitive,
                 "$",
-                [new BoundProperty(BoundJson.ValueName, "value", ((Microsoft.EntityFrameworkCore.Storage.RelationalTypeMapping)element.GetTypeMapping()).StoreType, IsNullable: true, element.ClrType, IsShadow: false, Converter: null, JsonPath: "$")],
+                [new BoundProperty(BoundJson.ValueName, "value", storeType, IsNullable: true, elementType, IsShadow: false, Converter: null, JsonPath: "$")],
                 [],
                 [],
                 null));
@@ -199,6 +203,45 @@ internal static class ModelBinder
             ? []
             : type.GetComplexProperties().Select(c => BindJsonComplex(c, path + ".", location, container)).ToArray();
         return new BoundJson(path, type.ClrType, complex.IsCollection, IsOwned: false, null, container, location, members, children, [], null);
+    }
+
+    /// <summary>
+    /// The element type and store type of a primitive collection, which EF Core stores as a JSON array; null for any other
+    /// property. EF Core 9's compiled models leave the element type out, so the collection type and its JSON converter
+    /// tell it there.
+    /// </summary>
+    private static (Type ElementType, string StoreType)? PrimitiveCollection(IProperty property)
+    {
+        if (property.GetElementType() is { } element)
+        {
+            return (element.ClrType, ((Microsoft.EntityFrameworkCore.Storage.RelationalTypeMapping)element.GetTypeMapping()).StoreType);
+        }
+
+        // A collection: an array, or an enumerable generic type such as List<string>, not Nullable<T> of a converted enum.
+        var clrType = property.ClrType;
+        if (clrType == typeof(string) || clrType == typeof(byte[]) || property.GetTypeMapping().Converter?.ProviderClrType != typeof(string)
+            || !clrType.IsArray && (Nullable.GetUnderlyingType(clrType) is not null || !typeof(System.Collections.IEnumerable).IsAssignableFrom(clrType)))
+        {
+            return null;
+        }
+
+        var elementType = clrType.IsArray ? clrType.GetElementType() : clrType.IsGenericType && clrType.GetGenericArguments() is [var argument] ? argument : null;
+        var storeType = (Nullable.GetUnderlyingType(elementType ?? typeof(void)) ?? elementType) switch
+        {
+            { } t when t == typeof(string) => "nvarchar(max)",
+            { } t when t == typeof(int) => "int",
+            { } t when t == typeof(long) => "bigint",
+            { } t when t == typeof(short) => "smallint",
+            { } t when t == typeof(byte) => "tinyint",
+            { } t when t == typeof(bool) => "bit",
+            { } t when t == typeof(double) => "float",
+            { } t when t == typeof(float) => "real",
+            { } t when t == typeof(decimal) => "decimal(18,2)",
+            { } t when t == typeof(DateTime) => "datetime2",
+            { } t when t == typeof(Guid) => "uniqueidentifier",
+            _ => null,
+        };
+        return elementType is not null && storeType is not null ? (elementType, storeType) : null;
     }
 
     // A property of an object stored as JSON: its column is the JSON document, read at its path.

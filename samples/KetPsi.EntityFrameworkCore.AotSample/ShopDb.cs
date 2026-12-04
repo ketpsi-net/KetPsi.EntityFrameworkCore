@@ -31,6 +31,56 @@ public sealed class Product
 
     /// <summary>Many-to-many, through a join table EF Core maps as a shared-type property bag.</summary>
     public List<Tag> Tags { get; set; } = [];
+
+    /// <summary>A complex type, stored in the row (Size_Width, Size_Height).</summary>
+    public Dimensions Size { get; set; } = new();
+
+    /// <summary>An optional owned type in the row (Supplier_Name, Supplier_Country).</summary>
+    public Supplier? Supplier { get; set; }
+
+    /// <summary>An owned collection in a table of its own, loaded with its product.</summary>
+    public List<Warehouse> Warehouses { get; set; } = [];
+
+    /// <summary>An owned type stored as JSON, with an owned collection in it.</summary>
+    public Specs? Specs { get; set; }
+
+    /// <summary>A primitive collection, stored as a JSON array.</summary>
+    public List<string> Keywords { get; set; } = [];
+}
+
+public sealed class Dimensions
+{
+    public int Width { get; set; }
+
+    public int Height { get; set; }
+}
+
+public sealed class Supplier
+{
+    public string Name { get; set; } = "";
+
+    public string Country { get; set; } = "";
+}
+
+public sealed class Warehouse
+{
+    public string Code { get; set; } = "";
+
+    public int Stock { get; set; }
+}
+
+public sealed class Specs
+{
+    public string Color { get; set; } = "";
+
+    public int Weight { get; set; }
+
+    public List<Feature> Features { get; set; } = [];
+}
+
+public sealed class Feature
+{
+    public string Name { get; set; } = "";
 }
 
 public sealed class Tag
@@ -170,6 +220,27 @@ public sealed class ShopDb(DbContextOptions<ShopDb> options) : DbContext(options
             b.Property(p => p.Price).HasPrecision(10, 2);
             b.Property<int>(Revision);
             b.HasMany(p => p.Tags).WithMany(t => t.Products).UsingEntity(j => j.ToTable("ProductTags", "shop"));
+#if NET10_0_OR_GREATER
+            b.ComplexProperty(p => p.Size);
+#else
+            // EF Core 9's compiled models can't map a complex type; the differential tests cover KetPsi's reading on 9.
+            b.Ignore(p => p.Size);
+#endif
+            b.OwnsOne(p => p.Supplier, s =>
+            {
+                s.Property(x => x.Name).HasMaxLength(50);
+                s.Property(x => x.Country).HasMaxLength(2);
+            });
+            b.OwnsMany(p => p.Warehouses, w =>
+            {
+                w.ToTable("Warehouses", "shop");
+                w.Property(x => x.Code).HasMaxLength(10);
+            });
+            b.OwnsOne(p => p.Specs, s =>
+            {
+                s.ToJson();
+                s.OwnsMany(x => x.Features);
+            });
         });
 
         modelBuilder.Entity<Tag>(b =>

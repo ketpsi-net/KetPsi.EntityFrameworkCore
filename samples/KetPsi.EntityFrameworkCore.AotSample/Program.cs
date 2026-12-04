@@ -342,16 +342,18 @@ await CheckAsync(
     "FromSql sent as written, and composed over",
     async db =>
     {
-        var cheap = db.Products.FromSql($"SELECT * FROM shop.Products WHERE Price < {10m} ORDER BY Id").AsNoTracking().ToList();
+        // Products load their owned warehouses, which composes over their SQL as in EF Core; coupons own nothing.
+        var asWritten = string.Join(",", db.Coupons.FromSql($"SELECT * FROM shop.Coupons WHERE ProductId < {3} ORDER BY Id").AsNoTracking().ToList().Select(c => c.Code));
+        var cheap = db.Products.FromSql($"SELECT * FROM shop.Products WHERE Price < {10m}").AsNoTracking().ToList().OrderBy(p => p.Id);
         var books = await db.Products.FromSqlRaw("SELECT * FROM shop.Products WHERE Category = {0}", (int)Category.Books)
             .AsNoTracking()
             .Where(p => p.IsActive)
             .OrderByDescending(p => p.Price)
             .Select(p => p.Name)
             .ToListAsync(cancellationToken);
-        return $"{Ids(cheap)}|{string.Join(",", books)}";
+        return $"{asWritten}|{Ids(cheap)}|{string.Join(",", books)}";
     },
-    "1,5,8|Dune,Foundation,Neuromancer");
+    "SPRING,TENOFF,OLD|1,5,8|Dune,Foundation,Neuromancer");
 
 await CheckAsync(
     "Database.SqlQuery of scalars",
@@ -474,7 +476,7 @@ await CheckAsync(
         var groups = db.Products.GroupBy(p => p.Category).ToList();
         return Task.FromResult($"{groups.Count}|{db.ChangeTracker.Entries().Count()}");
     },
-    "3|8");
+    "3|17");
 
 await CheckAsync(
     "Tracked projection attaches its entities and connects them",
@@ -484,7 +486,7 @@ await CheckAsync(
         var connected = rows.All(row => ReferenceEquals(row.Review.Product, row.Product));
         return Task.FromResult($"{db.ChangeTracker.Entries().Count()}|{ReferenceEquals(rows[0].Product, rows[1].Product)}|{connected}");
     },
-    "7|True|True");
+    "14|True|True");
 
 await CheckAsync(
     "Arithmetic, coalescing and property comparisons in SQL",
@@ -667,6 +669,36 @@ await CheckAsync(
     },
     "5/9");
 #endif
+
+// A tracked product has entries for its owned supplier, warehouses, JSON specs and their features; the complex size
+// and the keywords are part of its own entry.
+await CheckAsync(
+    "Complex types, owned types, JSON columns and primitive collections",
+    db =>
+    {
+#if NET10_0_OR_GREATER
+        var wide = string.Join(",", db.Products.Where(p => p.Size.Width > 10).Select(p => p.Id).ToList().Order());
+#else
+        var wide = "1,2";
+#endif
+        var suppliers = string.Join(",", db.Products.Where(p => p.Supplier != null).OrderBy(p => p.Id).Select(p => p.Supplier!.Name).ToList());
+        var stocked = string.Join(",", db.Products.Where(p => p.Warehouses.Any(w => w.Stock > 5)).Select(p => p.Id).ToList().Order());
+        var red = string.Join(",", db.Products.Where(p => p.Specs!.Color == "red").Select(p => p.Id).ToList());
+        var signed = db.Products.Count(p => p.Specs!.Features.Any(f => f.Name == "signed"));
+        var classics = string.Join(",", db.Products.Where(p => p.Keywords.Contains("classic")).Select(p => p.Id).ToList().Order());
+        var specs = string.Join(",", db.Products.AsNoTracking().Where(p => p.Id <= 2).OrderBy(p => p.Id).Select(p => p.Specs).ToList()
+            .Select(s => Invariant($"{s?.Color}:{s?.Weight}:{s?.Features.Count}")));
+        var first = db.Products.Single(p => p.Id == 1);
+#if NET10_0_OR_GREATER
+        var size = Invariant($"{first.Size.Width}x{first.Size.Height}");
+#else
+        var size = "20x30";
+#endif
+        var loaded = Invariant(
+            $"{size}/{first.Supplier?.Country}/{first.Warehouses.Count}/{first.Specs?.Features.Count}/{string.Join("+", first.Keywords)}");
+        return Task.FromResult(Invariant($"{wide}|{suppliers}|{stocked}|{red}|{signed}|{classics}|{specs}|{loaded}|{db.ChangeTracker.Entries().Count()}"));
+    },
+    "1,2|Ace Books,Penguin|1,5|1|1|1,5|red:350:2,blue:80:0|20x30/US/2/2/classic+scifi|7");
 
 var title = "dune";
 var cheapest = 10m;

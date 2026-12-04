@@ -26,8 +26,8 @@ namespace AotSample.CompiledModel
                 "AotSample.Product",
                 typeof(Product),
                 baseEntityType,
-                propertyCount: 8,
-                navigationCount: 1,
+                propertyCount: 9,
+                navigationCount: 4,
                 skipNavigationCount: 1,
                 keyCount: 1);
 
@@ -209,6 +209,74 @@ namespace AotSample.CompiledModel
                     bool (bool v) => v));
             isActive.AddAnnotation("SqlServer:ValueGenerationStrategy", SqlServerValueGenerationStrategy.None);
 
+            var keywords = runtimeEntityType.AddProperty(
+                "Keywords",
+                typeof(List<string>),
+                propertyInfo: typeof(Product).GetProperty("Keywords", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly),
+                fieldInfo: typeof(Product).GetField("<Keywords>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly));
+            keywords.SetGetter(
+                List<string> (Product entity) => ProductUnsafeAccessors.Keywords(entity),
+                bool (Product entity) => ProductUnsafeAccessors.Keywords(entity) == null,
+                List<string> (Product instance) => ProductUnsafeAccessors.Keywords(instance),
+                bool (Product instance) => ProductUnsafeAccessors.Keywords(instance) == null);
+            keywords.SetSetter(
+                (Product entity, List<string> value) => ProductUnsafeAccessors.Keywords(entity) = value);
+            keywords.SetMaterializationSetter(
+                (Product entity, List<string> value) => ProductUnsafeAccessors.Keywords(entity) = value);
+            keywords.SetAccessors(
+                List<string> (InternalEntityEntry entry) => ProductUnsafeAccessors.Keywords(((Product)(entry.Entity))),
+                List<string> (InternalEntityEntry entry) => ProductUnsafeAccessors.Keywords(((Product)(entry.Entity))),
+                List<string> (InternalEntityEntry entry) => entry.ReadOriginalValue<List<string>>(keywords, 4),
+                List<string> (InternalEntityEntry entry) => entry.GetCurrentValue<List<string>>(keywords),
+                object (ValueBuffer valueBuffer) => valueBuffer[4]);
+            keywords.SetPropertyIndexes(
+                index: 4,
+                originalValueIndex: 4,
+                shadowIndex: -1,
+                relationshipIndex: -1,
+                storeGenerationIndex: -1);
+            keywords.TypeMapping = SqlServerStringTypeMapping.Default.Clone(
+                comparer: new ListOfReferenceTypesComparer<List<string>, string>(new ValueComparer<string>(
+                    bool (string v1, string v2) => v1 == v2,
+                    int (string v) => ((object)v).GetHashCode(),
+                    string (string v) => v)),
+                keyComparer: new ListOfReferenceTypesComparer<List<string>, string>(new ValueComparer<string>(
+                    bool (string v1, string v2) => v1 == v2,
+                    int (string v) => ((object)v).GetHashCode(),
+                    string (string v) => v)),
+                providerValueComparer: new ValueComparer<string>(
+                    bool (string v1, string v2) => v1 == v2,
+                    int (string v) => ((object)v).GetHashCode(),
+                    string (string v) => v),
+                mappingInfo: new RelationalTypeMappingInfo(
+                    storeTypeName: "nvarchar(max)",
+                    unicode: true,
+                    dbType: System.Data.DbType.String),
+                converter: new CollectionToJsonStringConverter<string>(new JsonCollectionOfReferencesReaderWriter<List<string>, string>(
+                    JsonStringReaderWriter.Instance)),
+                storeTypePostfix: StoreTypePostfix.None,
+                jsonValueReaderWriter: new JsonCollectionOfReferencesReaderWriter<List<string>, string>(
+                    JsonStringReaderWriter.Instance),
+                elementMapping: SqlServerStringTypeMapping.Default.Clone(
+                    comparer: new ValueComparer<string>(
+                        bool (string v1, string v2) => v1 == v2,
+                        int (string v) => ((object)v).GetHashCode(),
+                        string (string v) => v),
+                    keyComparer: new ValueComparer<string>(
+                        bool (string v1, string v2) => v1 == v2,
+                        int (string v) => ((object)v).GetHashCode(),
+                        string (string v) => v),
+                    providerValueComparer: new ValueComparer<string>(
+                        bool (string v1, string v2) => v1 == v2,
+                        int (string v) => ((object)v).GetHashCode(),
+                        string (string v) => v),
+                    mappingInfo: new RelationalTypeMappingInfo(
+                        storeTypeName: "nvarchar(max)",
+                        unicode: true,
+                        dbType: System.Data.DbType.String),
+                    storeTypePostfix: StoreTypePostfix.None));
+            keywords.AddAnnotation("SqlServer:ValueGenerationStrategy", SqlServerValueGenerationStrategy.None);
+
             var name = runtimeEntityType.AddProperty(
                 "Name",
                 typeof(string),
@@ -227,12 +295,12 @@ namespace AotSample.CompiledModel
             name.SetAccessors(
                 string (InternalEntityEntry entry) => ProductUnsafeAccessors.Name(((Product)(entry.Entity))),
                 string (InternalEntityEntry entry) => ProductUnsafeAccessors.Name(((Product)(entry.Entity))),
-                string (InternalEntityEntry entry) => entry.ReadOriginalValue<string>(name, 4),
+                string (InternalEntityEntry entry) => entry.ReadOriginalValue<string>(name, 5),
                 string (InternalEntityEntry entry) => entry.GetCurrentValue<string>(name),
-                object (ValueBuffer valueBuffer) => valueBuffer[4]);
+                object (ValueBuffer valueBuffer) => valueBuffer[5]);
             name.SetPropertyIndexes(
-                index: 4,
-                originalValueIndex: 4,
+                index: 5,
+                originalValueIndex: 5,
                 shadowIndex: -1,
                 relationshipIndex: -1,
                 storeGenerationIndex: -1);
@@ -276,12 +344,12 @@ namespace AotSample.CompiledModel
             price.SetAccessors(
                 decimal (InternalEntityEntry entry) => ProductUnsafeAccessors.Price(((Product)(entry.Entity))),
                 decimal (InternalEntityEntry entry) => ProductUnsafeAccessors.Price(((Product)(entry.Entity))),
-                decimal (InternalEntityEntry entry) => entry.ReadOriginalValue<decimal>(price, 5),
+                decimal (InternalEntityEntry entry) => entry.ReadOriginalValue<decimal>(price, 6),
                 decimal (InternalEntityEntry entry) => entry.GetCurrentValue<decimal>(price),
-                object (ValueBuffer valueBuffer) => valueBuffer[5]);
+                object (ValueBuffer valueBuffer) => valueBuffer[6]);
             price.SetPropertyIndexes(
-                index: 5,
-                originalValueIndex: 5,
+                index: 6,
+                originalValueIndex: 6,
                 shadowIndex: -1,
                 relationshipIndex: -1,
                 storeGenerationIndex: -1);
@@ -310,12 +378,12 @@ namespace AotSample.CompiledModel
             revision.SetAccessors(
                 int (InternalEntityEntry entry) => entry.ReadShadowValue<int>(0),
                 int (InternalEntityEntry entry) => entry.ReadShadowValue<int>(0),
-                int (InternalEntityEntry entry) => entry.ReadOriginalValue<int>(revision, 6),
+                int (InternalEntityEntry entry) => entry.ReadOriginalValue<int>(revision, 7),
                 int (InternalEntityEntry entry) => entry.GetCurrentValue<int>(revision),
-                object (ValueBuffer valueBuffer) => valueBuffer[6]);
+                object (ValueBuffer valueBuffer) => valueBuffer[7]);
             revision.SetPropertyIndexes(
-                index: 6,
-                originalValueIndex: 6,
+                index: 7,
+                originalValueIndex: 7,
                 shadowIndex: 0,
                 relationshipIndex: -1,
                 storeGenerationIndex: -1);
@@ -352,12 +420,12 @@ namespace AotSample.CompiledModel
             stock.SetAccessors(
                 int? (InternalEntityEntry entry) => ProductUnsafeAccessors.Stock(((Product)(entry.Entity))),
                 int? (InternalEntityEntry entry) => ProductUnsafeAccessors.Stock(((Product)(entry.Entity))),
-                int? (InternalEntityEntry entry) => entry.ReadOriginalValue<int?>(stock, 7),
+                int? (InternalEntityEntry entry) => entry.ReadOriginalValue<int?>(stock, 8),
                 int? (InternalEntityEntry entry) => entry.GetCurrentValue<int?>(stock),
-                object (ValueBuffer valueBuffer) => valueBuffer[7]);
+                object (ValueBuffer valueBuffer) => valueBuffer[8]);
             stock.SetPropertyIndexes(
-                index: 7,
-                originalValueIndex: 7,
+                index: 8,
+                originalValueIndex: 8,
                 shadowIndex: -1,
                 relationshipIndex: -1,
                 storeGenerationIndex: -1);
@@ -423,10 +491,10 @@ namespace AotSample.CompiledModel
                 List<Tag> (InternalEntityEntry entry) => entry.GetCurrentValue<List<Tag>>(skipNavigation),
                 null);
             skipNavigation.SetPropertyIndexes(
-                index: 1,
+                index: 4,
                 originalValueIndex: -1,
                 shadowIndex: -1,
-                relationshipIndex: 2,
+                relationshipIndex: 5,
                 storeGenerationIndex: -1);
             skipNavigation.SetCollectionAccessor<Product, List<Tag>, Tag>(
                 List<Tag> (Product entity) => ProductUnsafeAccessors.Tags(entity),
@@ -443,6 +511,7 @@ namespace AotSample.CompiledModel
             var category = runtimeEntityType.FindProperty("Category");
             var createdAt = runtimeEntityType.FindProperty("CreatedAt");
             var isActive = runtimeEntityType.FindProperty("IsActive");
+            var keywords = runtimeEntityType.FindProperty("Keywords");
             var name = runtimeEntityType.FindProperty("Name");
             var price = runtimeEntityType.FindProperty("Price");
             var revision = runtimeEntityType.FindProperty("Revision");
@@ -451,11 +520,14 @@ namespace AotSample.CompiledModel
             key.SetPrincipalKeyValueFactory(KeyValueFactoryFactory.CreateSimpleNonNullableFactory<int>(key));
             key.SetIdentityMapFactory(IdentityMapFactoryFactory.CreateFactory<int>(key));
             var reviews = runtimeEntityType.FindNavigation("Reviews");
+            var specs = runtimeEntityType.FindNavigation("Specs");
+            var supplier = runtimeEntityType.FindNavigation("Supplier");
+            var warehouses = runtimeEntityType.FindNavigation("Warehouses");
             runtimeEntityType.SetOriginalValuesFactory(
                 ISnapshot (InternalEntityEntry source) =>
                 {
                     var entity = ((Product)(source.Entity));
-                    return ((ISnapshot)(new Snapshot<int, Category, DateTime, bool, string, decimal, int, int?>(((ValueComparer<int>)(((IProperty)id).GetValueComparer())).Snapshot(source.GetCurrentValue<int>(id)), ((ValueComparer<Category>)(((IProperty)category).GetValueComparer())).Snapshot(source.GetCurrentValue<Category>(category)), ((ValueComparer<DateTime>)(((IProperty)createdAt).GetValueComparer())).Snapshot(source.GetCurrentValue<DateTime>(createdAt)), ((ValueComparer<bool>)(((IProperty)isActive).GetValueComparer())).Snapshot(source.GetCurrentValue<bool>(isActive)), (source.GetCurrentValue<string>(name) == null ? null : ((ValueComparer<string>)(((IProperty)name).GetValueComparer())).Snapshot(source.GetCurrentValue<string>(name))), ((ValueComparer<decimal>)(((IProperty)price).GetValueComparer())).Snapshot(source.GetCurrentValue<decimal>(price)), ((ValueComparer<int>)(((IProperty)revision).GetValueComparer())).Snapshot(source.GetCurrentValue<int>(revision)), (source.GetCurrentValue<int?>(stock) == null ? null : ((ValueComparer<int?>)(((IProperty)stock).GetValueComparer())).Snapshot(source.GetCurrentValue<int?>(stock))))));
+                    return ((ISnapshot)(new Snapshot<int, Category, DateTime, bool, List<string>, string, decimal, int, int?>(((ValueComparer<int>)(((IProperty)id).GetValueComparer())).Snapshot(source.GetCurrentValue<int>(id)), ((ValueComparer<Category>)(((IProperty)category).GetValueComparer())).Snapshot(source.GetCurrentValue<Category>(category)), ((ValueComparer<DateTime>)(((IProperty)createdAt).GetValueComparer())).Snapshot(source.GetCurrentValue<DateTime>(createdAt)), ((ValueComparer<bool>)(((IProperty)isActive).GetValueComparer())).Snapshot(source.GetCurrentValue<bool>(isActive)), (((object)(source.GetCurrentValue<List<string>>(keywords))) == null ? null : ((List<string>)(((ValueComparer<object>)(((IProperty)keywords).GetValueComparer())).Snapshot(((object)(source.GetCurrentValue<List<string>>(keywords))))))), (source.GetCurrentValue<string>(name) == null ? null : ((ValueComparer<string>)(((IProperty)name).GetValueComparer())).Snapshot(source.GetCurrentValue<string>(name))), ((ValueComparer<decimal>)(((IProperty)price).GetValueComparer())).Snapshot(source.GetCurrentValue<decimal>(price)), ((ValueComparer<int>)(((IProperty)revision).GetValueComparer())).Snapshot(source.GetCurrentValue<int>(revision)), (source.GetCurrentValue<int?>(stock) == null ? null : ((ValueComparer<int?>)(((IProperty)stock).GetValueComparer())).Snapshot(source.GetCurrentValue<int?>(stock))))));
                 });
             runtimeEntityType.SetStoreGeneratedValuesFactory(
                 ISnapshot () => Snapshot.Empty);
@@ -469,15 +541,15 @@ namespace AotSample.CompiledModel
                 ISnapshot (InternalEntityEntry source) =>
                 {
                     var entity = ((Product)(source.Entity));
-                    return ((ISnapshot)(new Snapshot<int, object, object>(((ValueComparer<int>)(((IProperty)id).GetKeyValueComparer())).Snapshot(source.GetCurrentValue<int>(id)), SnapshotFactoryFactory.SnapshotCollection(ProductUnsafeAccessors.Reviews(entity)), (object)(null))));
+                    return ((ISnapshot)(new Snapshot<int, object, object, object, object, object>(((ValueComparer<int>)(((IProperty)id).GetKeyValueComparer())).Snapshot(source.GetCurrentValue<int>(id)), SnapshotFactoryFactory.SnapshotCollection(ProductUnsafeAccessors.Reviews(entity)), ProductUnsafeAccessors.Specs(entity), ProductUnsafeAccessors.Supplier(entity), SnapshotFactoryFactory.SnapshotCollection(ProductUnsafeAccessors.Warehouses(entity)), (object)(null))));
                 });
             runtimeEntityType.Counts = new PropertyCounts(
-                propertyCount: 8,
-                navigationCount: 2,
+                propertyCount: 9,
+                navigationCount: 5,
                 complexPropertyCount: 0,
-                originalValueCount: 8,
+                originalValueCount: 9,
                 shadowCount: 1,
-                relationshipCount: 3,
+                relationshipCount: 6,
                 storeGeneratedCount: 0);
             runtimeEntityType.AddAnnotation("Relational:FunctionName", null);
             runtimeEntityType.AddAnnotation("Relational:Schema", "shop");

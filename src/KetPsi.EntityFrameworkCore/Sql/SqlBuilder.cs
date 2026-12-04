@@ -211,11 +211,13 @@ internal sealed class SqlBuilder
     /// </param>
     /// <param name="dialect">The database dialect.</param>
     /// <param name="filtersFor">The query filters to apply to an entity, already resolved against the context.</param>
+    /// <param name="bindEntity">Binds the entities of the children's owned collections, which load with them.</param>
     public static IncludeStatement BuildCollection(
         IncludeBranch branch,
         IReadOnlyCollection<IReadOnlyList<object?>> parentKeys,
         ISqlDialect dialect,
-        Func<BoundEntity, IReadOnlyList<ResolvedQueryFilter>> filtersFor)
+        Func<BoundEntity, IReadOnlyList<ResolvedQueryFilter>> filtersFor,
+        Func<Type, BoundEntity>? bindEntity = null)
     {
         ArgumentNullException.ThrowIfNull(branch);
         ArgumentNullException.ThrowIfNull(parentKeys);
@@ -232,7 +234,8 @@ internal sealed class SqlBuilder
         }
 
         var entity = branch.Target.Entity;
-        var builder = new SqlBuilder(entity, dialect, filtersFor(entity), filtersFor, bindEntity: null, branch.Target);
+        // The children's own owned collections load with them, which binds their entities.
+        var builder = new SqlBuilder(entity, dialect, filtersFor(entity), filtersFor, bindEntity, branch.Target);
         builder.Apply(new RootNode(entity.ClrType));
 
         // A many-to-many navigation's targets are matched through its join entity, whose rows are selected after them.

@@ -142,7 +142,7 @@ internal sealed class IncludeLoader
 
             if (keys.Count > 0)
             {
-                var statement = SqlBuilder.BuildCollection(load.Branch, [.. keys.Keys], _dialect, _filtersFor);
+                var statement = SqlBuilder.BuildCollection(load.Branch, [.. keys.Keys], _dialect, _filtersFor, _bindEntity);
                 var childPlan = new StatementPlan(statement);
 
                 // A many-to-many navigation's targets name their parents through the join entity's columns.

@@ -15,6 +15,7 @@ internal static class SampleDatabase
     // created with other columns would fail before the drop runs.
     private const string DropTables = """
         IF SCHEMA_ID('shop') IS NULL EXEC('CREATE SCHEMA shop');
+        IF OBJECT_ID('shop.Warehouses') IS NOT NULL DROP TABLE shop.Warehouses;
         IF OBJECT_ID('shop.Collars') IS NOT NULL DROP TABLE shop.Collars;
         IF OBJECT_ID('shop.ProductTags') IS NOT NULL DROP TABLE shop.ProductTags;
         IF OBJECT_ID('shop.Tags') IS NOT NULL DROP TABLE shop.Tags;
@@ -33,7 +34,13 @@ internal static class SampleDatabase
             IsActive bit NOT NULL,
             Category int NOT NULL,
             CreatedAt datetime2 NOT NULL,
-            Revision int NOT NULL);
+            Revision int NOT NULL,
+            Size_Width int NOT NULL DEFAULT 1,
+            Size_Height int NOT NULL DEFAULT 1,
+            Supplier_Name nvarchar(50) NULL,
+            Supplier_Country nvarchar(2) NULL,
+            Specs nvarchar(max) NULL,
+            Keywords nvarchar(max) NOT NULL DEFAULT N'[]');
         INSERT INTO shop.Products (Id, Name, Price, Stock, IsActive, Category, CreatedAt, Revision) VALUES
             (1, N'Dune', 9.99, 12, 1, 0, '2024-01-01T08:00:00', 10),
             (2, N'Hades', 24.50, NULL, 1, 1, '2024-01-02T08:00:00', 20),
@@ -43,6 +50,18 @@ internal static class SampleDatabase
             (6, N'Kind of Blue', 12.00, NULL, 1, 2, '2024-01-06T08:00:00', 60),
             (7, N'Outer Wilds', 22.00, 8, 0, 1, '2024-01-07T08:00:00', 70),
             (8, N'Foundation', 8.75, 15, 1, 0, '2024-01-08T08:00:00', 80);
+        UPDATE shop.Products SET Size_Width = 20, Size_Height = 30, Supplier_Name = N'Ace Books', Supplier_Country = N'US',
+            Specs = N'{"Color":"red","Weight":350,"Features":[{"Name":"hardcover"},{"Name":"signed"}]}', Keywords = N'["classic","scifi"]' WHERE Id = 1;
+        UPDATE shop.Products SET Size_Width = 12, Size_Height = 19, Specs = N'{"Color":"blue","Weight":80,"Features":[]}', Keywords = N'["game"]' WHERE Id = 2;
+        UPDATE shop.Products SET Supplier_Name = N'Penguin', Supplier_Country = N'UK', Keywords = N'["classic"]' WHERE Id = 5;
+        CREATE TABLE shop.Warehouses (
+            ProductId int NOT NULL REFERENCES shop.Products (Id),
+            Id int NOT NULL,
+            Code nvarchar(10) NOT NULL,
+            Stock int NOT NULL,
+            PRIMARY KEY (ProductId, Id));
+        INSERT INTO shop.Warehouses (ProductId, Id, Code, Stock) VALUES
+            (1, 1, N'NORTH', 4), (1, 2, N'SOUTH', 8), (5, 3, N'NORTH', 40);
         CREATE TABLE shop.Reviews (
             Id int NOT NULL PRIMARY KEY,
             ProductId int NOT NULL REFERENCES shop.Products (Id),

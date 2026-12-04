@@ -22,6 +22,9 @@ namespace AotSample.CompiledModel
         [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<IsActive>k__BackingField")]
         public static extern ref bool IsActive(Product @this);
 
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Keywords>k__BackingField")]
+        public static extern ref List<string> Keywords(Product @this);
+
         [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Name>k__BackingField")]
         public static extern ref string Name(Product @this);
 
@@ -33,6 +36,15 @@ namespace AotSample.CompiledModel
 
         [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Reviews>k__BackingField")]
         public static extern ref List<Review> Reviews(Product @this);
+
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Specs>k__BackingField")]
+        public static extern ref Specs Specs(Product @this);
+
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Supplier>k__BackingField")]
+        public static extern ref Supplier Supplier(Product @this);
+
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Warehouses>k__BackingField")]
+        public static extern ref List<Warehouse> Warehouses(Product @this);
 
         [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Tags>k__BackingField")]
         public static extern ref List<Tag> Tags(Product @this);
