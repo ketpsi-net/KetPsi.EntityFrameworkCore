@@ -48,6 +48,18 @@ public sealed class SqlBuilderNestedTests : IDisposable
             StringComparison.Ordinal);
 
     [Fact]
+    public void ExecuteUpdateOfAnOwnedJsonMember_Throws_AsEfCoreCantUpdateIt()
+    {
+        var tail = ((SqlQueryable<Profile>)SqlQuery.ToSqlQueryable(_json.Set<Profile>())).Tail;
+        var entity = ModelBinder.GetEntity(_json.Model, typeof(Profile));
+
+        var exception = Assert.Throws<InvalidOperationException>(() => SqlBuilder.BuildUpdate(
+            entity, tail, SqlServerDialect.Instance, includes: null, static _ => [], [new UpdateSetter("Home.City", new SlotValueTemplate(0), ["Lyon"])]));
+
+        Assert.Contains("'Home.City'", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void JsonCollection_IsQueriedWithOpenJson()
         => Assert.EndsWith(
             " WHERE EXISTS (SELECT 1 FROM OPENJSON([t0].[Places], '$') WITH ([City] nvarchar(max) '$.City') AS [t1] WHERE [t1].[City] = @p0)",

@@ -1228,11 +1228,38 @@ internal sealed class SqlBuilder
     private List<string> Assignments(IReadOnlyList<UpdateSetter> setters)
     {
         var assignments = new List<string>(setters.Count);
+        var documents = new Dictionary<string, (int Index, string Sql)>(StringComparer.Ordinal);
         foreach (var setter in setters)
         {
             var property = _entity.GetProperty(setter.PropertyName);
             var value = RenderEntityValue(setter.Value, setter.Values, property);
-            assignments.Add(Column(property, State.Alias) + " = " + (value.IsNull ? "NULL" : value.Sql));
+            var sql = value.IsNull ? "NULL" : value.Sql;
+            if (property.JsonPath is not { } path)
+            {
+                assignments.Add(Column(property, State.Alias) + " = " + sql);
+                continue;
+            }
+
+            // A member of a complex type stored as JSON is set in its document, as EF Core 10 sets it; the members of one
+            // document are set in one assignment. EF Core can't update an owned type stored as JSON.
+            if (_entity.Json.SelectMany(static j => j.SelfAndDescendants).Any(j => j.IsOwned && j.Members.Contains(property)))
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.UpdateOfOwnedJson, setter.PropertyName));
+            }
+
+            var column = State.Alias + "." + _dialect.QuoteIdentifier(property.ColumnName);
+            var current = documents.TryGetValue(property.ColumnName, out var document) ? document.Sql : column;
+            var modified = "JSON_MODIFY(" + current + ", '" + path.Replace("'", "''", StringComparison.Ordinal) + "', " + sql + ")";
+            if (documents.ContainsKey(property.ColumnName))
+            {
+                documents[property.ColumnName] = (document.Index, modified);
+                assignments[document.Index] = column + " = " + modified;
+            }
+            else
+            {
+                documents.Add(property.ColumnName, (assignments.Count, modified));
+                assignments.Add(column + " = " + modified);
+            }
         }
 
         return assignments;

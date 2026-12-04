@@ -905,6 +905,8 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("CustomersWithGoodNote", [3]);
         cases.Add("CustomerNoteCounts", []);
         cases.Add("CustomerGeos", []);
+        cases.Add("UpdateCustomerGeo", [1.5]);
+        cases.Add("UpdateCustomerGeoComputed", []);
 #endif
         cases.Add("CorrelatedPosts", []);
         cases.Add("CorrelatedPostsDefault", []);

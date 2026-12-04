@@ -124,6 +124,15 @@ public static partial class Queries
     public static object CustomerNoteCounts(DiffDb db) => db.Customers.Select(c => new { c.Id, Count = c.Notes.Count }).ToList();
 
     public static object CustomerGeos(DiffDb db) => db.Customers.AsNoTracking().Select(c => new { c.Id, c.Geo }).ToList();
+
+    public static object UpdateCustomerGeo(DiffDb db, double lat)
+        => UpdatedCustomers(db, () => db.Customers.Where(c => c.Id <= 2).ExecuteUpdate(s => s.SetProperty(c => c.Geo.Lat, lat)));
+
+    public static object UpdateCustomerGeoComputed(DiffDb db)
+        => UpdatedCustomers(db, () => db.Customers.Where(c => c.Geo.Lat > 45).ExecuteUpdate(s => s
+            .SetProperty(c => c.Geo.Lat, c => c.Geo.Lat + 1)
+            .SetProperty(c => c.Geo.Lng, 0.5)
+            .SetProperty(c => c.Name, "moved")));
 #endif
 
     public static List<int> CustomersLabelled(DiffDb db, string label) => db.Customers.Where(c => c.Labels.Contains(label)).Select(c => c.Id).ToList();

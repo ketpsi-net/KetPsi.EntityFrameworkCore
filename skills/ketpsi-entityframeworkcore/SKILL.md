@@ -565,9 +565,12 @@ Same behavior as EF Core:
   and queried with `OPENJSON` as in EF Core: `c.Tags.Contains(tag)`, `c.Scores.Any(s => s > 5)`,
   `c.Tags.Any(t => list.Contains(t))`, `c.Tags.Count`, `c.Scores.Length`, `Count(predicate)`. Not supported yet:
   indexing (`c.Scores[0]`), `Sum`/`Min`/`Max` of the values, and projecting a filtered primitive collection.
+  - `ExecuteUpdate` sets a member of a complex type stored as JSON with `JSON_MODIFY` (EF Core 10 and later), the
+    members of one document in one assignment; a member of an owned type stored as JSON throws, as EF Core can't
+    update it either.
   - Not supported yet: indexing a JSON collection (`c.Visits[0]`), projecting a filtered JSON collection
-    (`c.Visits.Where(...).Select(...).ToList()`), querying objects nested in JSON collection elements,
-    `ExecuteUpdate` of JSON members, and custom JSON property names (`HasJsonPropertyName`) when reading.
+    (`c.Visits.Where(...).Select(...).ToList()`), querying objects nested in JSON collection elements, and custom
+    JSON property names (`HasJsonPropertyName`) when reading.
   - Not supported yet: a whole complex struct as a projected value (`Select(c => c.Balance)`; select its members),
     aggregates of complex members inside `GroupBy` (`g.Sum(c => c.Balance.Amount)`, KP2011), complex equality
     (`c.Home == address`, KP2002), and complex types of derived types of a hierarchy.
