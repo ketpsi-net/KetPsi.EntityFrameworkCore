@@ -213,6 +213,9 @@ internal static class ExceptionMessages
     public const string ManyToManyLeftSelectMany =
         "SelectMany over the many-to-many navigation '{0}.{1}' with DefaultIfEmpty() is not supported yet; use it without DefaultIfEmpty(), or include the navigation.";
 
+    public const string RightJoinOuter =
+        "The outer query of a RightJoin is joined to the inner one, so it can only be a set with Where, the tracking operators and IgnoreQueryFilters; it has '{0}'.";
+
     public const string CrossJoinWithKeys = "A cross join has no keys; there are {0} outer and {1} inner key parts.";
 
     public const string LeftJoinInnerNavigation =

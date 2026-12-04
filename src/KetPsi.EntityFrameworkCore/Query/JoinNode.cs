@@ -19,6 +19,10 @@ namespace KetPsi.EntityFrameworkCore.Query;
 /// <see langword="null"/> to bind the inner root's type.
 /// </param>
 /// <param name="hiddenPath">The path of a join no operator reads, which takes no join number; <see langword="null"/> otherwise.</param>
+/// <param name="through">
+/// For a paged many-to-many navigation, the navigation whose join table the inner rows are joined through, inside the
+/// derived table applied to each outer row: the inner keys are then the join table's.
+/// </param>
 internal sealed class JoinNode(
     QueryNode parent,
     QueryNode inner,
@@ -26,9 +30,13 @@ internal sealed class JoinNode(
     IReadOnlyList<string> innerKeys,
     JoinKind kind = JoinKind.Inner,
     BoundEntity? innerEntity = null,
-    string? hiddenPath = null)
+    string? hiddenPath = null,
+    BoundSkipNavigation? through = null)
     : QueryNode(parent)
 {
+    /// <summary>For a paged many-to-many navigation, the navigation whose join table the inner rows are joined through.</summary>
+    public BoundSkipNavigation? Through { get; } = through;
+
     /// <summary>The prefix of the path of a join the query's own operators never read, such as a many-to-many's join table.</summary>
     public const string HiddenPrefix = "$m";
 

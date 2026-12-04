@@ -542,6 +542,9 @@ internal static class InterceptorEmitter
         var resultSelector = parameters.Count > 2 ? parameters[2].Name : null;
         WriteCaptures(writer, projection.CaptureCount, resultSelector);
         var predicateArgument = site.Predicate is null ? "null" : template;
+        // The collection's counts are computed from the collection selector's captures, like its values.
+        var skip = join.Skip is null ? null : $"{nameof(WriteRowSelectMany)}Skip({collection})";
+        var take = join.Take is null ? null : $"{nameof(WriteRowSelectMany)}Take({collection})";
         if (join.NavigationPath is { } navigationPath)
         {
             writer
@@ -551,6 +554,16 @@ internal static class InterceptorEmitter
                 .Line($"    global::KetPsi.EntityFrameworkCore.Infrastructure.JoinKind.{join.Kind},")
                 .Line($"    {predicateArgument},")
                 .Line($"    {values},");
+            if (join.IsPaged)
+            {
+                var orderings = join.Orderings.Count == 0
+                    ? "global::System.Array.Empty<global::KetPsi.EntityFrameworkCore.Infrastructure.CollectionOrdering>()"
+                    : $"new global::KetPsi.EntityFrameworkCore.Infrastructure.CollectionOrdering[] {{ {string.Join(", ", join.Orderings.Select(static o => o.Code))} }}";
+                writer
+                    .Line($"    {orderings},")
+                    .Line($"    {(skip is null ? "null" : $"(int?){skip}")},")
+                    .Line($"    {(take is null ? "null" : $"(int?){take}")},");
+            }
         }
         else
         {
@@ -560,11 +573,29 @@ internal static class InterceptorEmitter
                 inner = $"{SqlQuery}.Where({inner}, {template}, {values})";
             }
 
+            // The set's orderings and paging, which join it to each outer row.
+            for (var i = 0; i < join.Orderings.Count; i++)
+            {
+                var (path, descending) = (join.Orderings[i].Path, join.Orderings[i].Descending ? "Descending" : "");
+                inner = $"{SqlQuery}.{(i == 0 ? "OrderBy" : "ThenBy")}{descending}({inner}, \"{path}\")";
+            }
+
+            if (skip is not null)
+            {
+                inner = $"{SqlQuery}.Skip({inner}, {skip})";
+            }
+
+            if (take is not null)
+            {
+                inner = $"{SqlQuery}.Take({inner}, {take})";
+            }
+
+            // DefaultIfEmpty() of a set is a left join without keys, whose conditions can read the outer row.
             writer
                 .Line($"return ({Queryable}<{result}>)(object){type}.Join(")
                 .Line("    query,")
                 .Line($"    {inner},")
-                .Line("    global::KetPsi.EntityFrameworkCore.Infrastructure.JoinKind.Cross,")
+                .Line($"    global::KetPsi.EntityFrameworkCore.Infrastructure.JoinKind.{(join.Kind == "Left" ? "Left" : "Cross")},")
                 .Line($"    {NoKeys},")
                 .Line($"    {NoKeys},");
         }
@@ -583,6 +614,19 @@ internal static class InterceptorEmitter
                 .Line($"var {CapturedValueWriter.Captures} = {CapturedValues}.ReadAll(lambda);")
                 .Line($"return {Values(slots)};")
                 .Close();
+        }
+
+        foreach (var (name, code) in new[] { ("Skip", join.Skip), ("Take", join.Take) })
+        {
+            if (code is not null)
+            {
+                writer
+                    .Line()
+                    .Open($"static int {nameof(WriteRowSelectMany)}{name}(global::System.Linq.Expressions.LambdaExpression lambda)")
+                    .Line($"var {CapturedValueWriter.Captures} = {CapturedValues}.ReadAll(lambda);")
+                    .Line($"return (int)({code});")
+                    .Close();
+            }
         }
 
         if (join.InnerSet is { } set)

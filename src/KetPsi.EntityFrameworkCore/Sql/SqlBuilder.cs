@@ -601,7 +601,9 @@ internal sealed class SqlBuilder
     /// <summary>
     /// Joins the inner query of <paramref name="join"/> at the next join path. An inner or cross join filters the joined
     /// rows with the level's own predicates; a left join filters them in <c>ON</c>, which is the same as joining the
-    /// filtered table, as EF Core does, and keeps an outer row without a match.
+    /// filtered table, as EF Core does, and keeps an outer row without a match. A condition of the inner query can read
+    /// the outer row, as a correlated <c>SelectMany</c>'s does, which is the same as EF Core's <c>APPLY</c> of the
+    /// filtered table; an inner query with <c>OrderBy</c>, <c>Skip</c> or <c>Take</c> is applied to each outer row.
     /// </summary>
     private void ApplyJoin(JoinNode join)
     {
@@ -617,13 +619,40 @@ internal sealed class SqlBuilder
             throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.LeftJoinKeyless, inner.ClrType));
         }
 
-        // The outer keys can read through navigations, which join before this table.
+        // The outer keys can read through navigations, which join before this table; a paged many-to-many navigation's
+        // inner keys are its join table's, which is joined inside the derived table.
         var outerKeys = join.OuterKeys.Select(key => ResolvePath(key).Column.Sql).ToList();
         var alias = NextAlias();
+        var throughAlias = join.Through is null ? null : NextAlias();
         var conditions = new List<string>();
         for (var i = 0; i < outerKeys.Count; i++)
         {
-            conditions.Add(outerKeys[i] + " = " + Column(inner.GetProperty(join.InnerKeys[i]), alias));
+            conditions.Add(outerKeys[i] + " = " + (join.Through is { } keyed
+                ? Column(keyed.Join.GetProperty(join.InnerKeys[i]), throughAlias!)
+                : Column(inner.GetProperty(join.InnerKeys[i]), alias)));
+        }
+
+        if (innerNodes.Skip(1).Any(static n => n is OrderNode or SkipNode or TakeNode))
+        {
+            var source = ((RootNode)innerNodes[0]).Sql is { } pagedSql
+                ? Composed(RenderRawSql(pagedSql))
+                : _dialect.QualifyTable(inner.Table, inner.Schema);
+            if (join.Through is { } through)
+            {
+                // The target rows of the outer row's join rows, numbered among themselves.
+                var on = through.JoinTargetKey.Select((key, i) =>
+                    Column(through.Join.GetProperty(key), throughAlias!) + " = " + Column(inner.GetProperty(through.TargetKey[i]), alias));
+                source += " AS " + alias + " INNER JOIN " + _dialect.QualifyTable(through.Join.Table, through.Join.Schema) + " AS " + throughAlias
+                    + " ON " + string.Join(" AND ", on);
+            }
+
+            ApplyPerOuterRow(innerNodes, inner, path, alias, source, conditions, isLeft, aliased: join.Through is not null);
+            return;
+        }
+
+        if (join.Through is not null)
+        {
+            throw new UnreachableException("Only a paged many-to-many navigation joins its join table inside the derived table.");
         }
 
         var filters = _filtersFor(inner)
@@ -645,7 +674,9 @@ internal sealed class SqlBuilder
         State.Joins.Add(join.Kind switch
         {
             JoinKind.Cross => "CROSS JOIN " + innerSource + " AS " + alias,
-            JoinKind.Left => "LEFT JOIN " + innerSource + " AS " + alias + " ON " + string.Join(" AND ", conditions),
+
+            // Completed below with the inner predicates.
+            JoinKind.Left => "LEFT JOIN " + innerSource + " AS " + alias,
             _ => "INNER JOIN " + innerSource + " AS " + alias + " ON " + string.Join(" AND ", conditions),
         });
         // The inner predicates read rows that exist; after a left join, the joined entity can be missing.
@@ -658,7 +689,7 @@ internal sealed class SqlBuilder
             switch (node)
             {
                 case WhereNode where:
-                    innerPredicates.Add(RenderEntityPredicate(Prefixed(where.Predicate, path), where.Values));
+                    innerPredicates.Add(RenderEntityPredicate(Outward(Prefixed(where.Predicate, path)), where.Values));
                     break;
                 case TrackingNode or IgnoreQueryFiltersNode:
                     break;
@@ -680,85 +711,124 @@ internal sealed class SqlBuilder
             throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.LeftJoinInnerNavigation, inner.ClrType));
         }
 
-        if (innerPredicates.Count > 0)
-        {
-            State.Joins[joinIndex] += " AND " + string.Join(" AND ", innerPredicates);
-        }
-
+        // Without keys or predicates, every inner row matches; an outer row is kept once when there are none.
+        conditions.AddRange(innerPredicates);
+        State.Joins[joinIndex] += " ON " + (conditions.Count == 0 ? "1 = 1" : string.Join(" AND ", conditions));
         State.Targets[path] = new JoinTarget(alias, inner, AlwaysExists: false);
     }
 
     /// <summary>
-    /// The predicate with each name read through <paramref name="path"/>, such as <c>"$0.Name"</c> for <c>"Name"</c>.
-    /// Inside a collection's condition, <paramref name="depth"/> is how many collections in it is, and only the names of
-    /// the row the path reaches are prefixed, such as <c>"^$0.MinScore"</c> for <c>"^MinScore"</c>.
+    /// Joins an inner query with <c>OrderBy</c>, <c>Skip</c> or <c>Take</c> to each outer row: <c>CROSS APPLY</c>, or
+    /// <c>OUTER APPLY</c> for a left join, of a derived table that the keys, the query filters and the inner predicates
+    /// filter and the orderings and paging cut. Its rows are those of EF Core's <c>ROW_NUMBER()</c> partition per outer
+    /// key, or its own <c>APPLY</c>.
     /// </summary>
-    private static PredicateTemplate Prefixed(PredicateTemplate template, string path, int depth = 0) => template switch
+    private void ApplyPerOuterRow(
+        IReadOnlyList<QueryNode> innerNodes, BoundEntity inner, string path, string alias, string innerSource, List<string> conditions, bool isLeft, bool aliased = false)
     {
-        ComparisonTemplate comparison => new ComparisonTemplate(Name(comparison.PropertyName, path, depth), comparison.Comparison, comparison.ValueIndex),
-        BooleanPropertyTemplate boolean => new BooleanPropertyTemplate(Name(boolean.PropertyName, path, depth)),
-        NullCheckTemplate nullCheck => new NullCheckTemplate(Name(nullCheck.PropertyName, path, depth), nullCheck.IsNull),
-        InListTemplate inList => new InListTemplate(Name(inList.PropertyName, path, depth), inList.ValueIndex),
-        NotTemplate not => new NotTemplate(Prefixed(not.Operand, path, depth)),
-        AndTemplate and => new AndTemplate(Prefixed(and.Left, path, depth), Prefixed(and.Right, path, depth)),
-        OrTemplate or => new OrTemplate(Prefixed(or.Left, path, depth), Prefixed(or.Right, path, depth)),
-        ValueComparisonTemplate comparison => new ValueComparisonTemplate(
-            Prefixed(comparison.Left, path, depth), comparison.Comparison, Prefixed(comparison.Right, path, depth)),
-        BooleanValueTemplate boolean => new BooleanValueTemplate(Prefixed(boolean.Value, path, depth)),
-        StringMatchTemplate match => new StringMatchTemplate(match.Match, Prefixed(match.Value, path, depth), Prefixed(match.Part, path, depth)),
-        LikeTemplate like => new LikeTemplate(
-            Prefixed(like.Value, path, depth), Prefixed(like.Pattern, path, depth), like.Escape is null ? null : Prefixed(like.Escape, path, depth)),
-        NullOrEmptyTemplate empty => new NullOrEmptyTemplate(Prefixed(empty.Value, path, depth), empty.OrWhiteSpace),
-        ExistsTemplate exists => new ExistsTemplate(Prefixed(exists.Collection, path, depth)),
-        TypeTestTemplate test => new TypeTestTemplate(NavigationName(test.NavigationPath, path, depth), test.Type, test.Exact),
-        _ => throw new UnreachableException(template.GetType().ToString()),
-    };
+        var joinCount = State.Joins.Count;
+        State.Targets.Add(path, new JoinTarget(alias, inner, AlwaysExists: true));
+        _joined.Add(path, inner);
 
-    // A navigation path of the row at depth, which can be empty for the row itself, read through path as Name reads names.
-    private static string NavigationName(string navigationPath, string path, int depth)
-    {
-        var outer = 0;
-        while (outer < navigationPath.Length && navigationPath[outer] == '^')
+        var predicates = new List<string>(conditions);
+        var orderings = new List<string>();
+        string? offset = null;
+        string? limit = null;
+        foreach (var node in innerNodes.Skip(1))
         {
-            outer++;
+            switch (node)
+            {
+                case WhereNode where:
+                    predicates.Add(RenderEntityPredicate(Outward(Prefixed(where.Predicate, path)), where.Values));
+                    break;
+                case OrderNode { PropertyName: { } property } order:
+                    if (!order.IsThenBy)
+                    {
+                        orderings.Clear();
+                    }
+
+                    var column = ResolvePath(path + "." + property).Column.Sql;
+                    orderings.Add(order.Descending ? column + " DESC" : column);
+                    break;
+                case SkipNode skip:
+                    offset = AddParameter(skip.Count, property: null);
+                    break;
+                case TakeNode take:
+                    limit = AddParameter(take.Count, property: null);
+                    break;
+                case TrackingNode or IgnoreQueryFiltersNode:
+                    break;
+                default:
+                    throw new UnreachableException("The inner query of a SelectMany only filters, orders and pages its entity: " + node.GetType());
+            }
         }
 
-        if (outer != depth)
+        // The derived table can only read the tables before it, so a predicate or ordering that joined another one can't.
+        if (State.Joins.Count != joinCount)
         {
-            return navigationPath;
+            throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.LeftJoinInnerNavigation, inner.ClrType));
         }
 
-        var rest = navigationPath[outer..];
-        return navigationPath[..outer] + path + (rest.Length == 0 ? "" : "." + rest);
+        var paging = _dialect.Paging(offset, limit, orderings.Count > 0);
+        var sql = new StringBuilder("SELECT ");
+        if (paging.SelectPrefix is not null)
+        {
+            sql.Append(paging.SelectPrefix).Append(' ');
+        }
+
+        sql.AppendJoin(", ", inner.Properties.Select(p => Column(p, alias)).Distinct(StringComparer.Ordinal))
+            .Append(" FROM ").Append(innerSource);
+        if (!aliased)
+        {
+            sql.Append(" AS ").Append(alias);
+        }
+
+        foreach (var filter in _filtersFor(inner))
+        {
+            predicates.Add(RenderPredicate(inner.BindPredicate(filter.Predicate), filter.Values, negated: false, alias));
+        }
+
+        if (predicates.Count > 0)
+        {
+            sql.Append(" WHERE ").AppendJoin(" AND ", predicates);
+        }
+
+        if (orderings.Count > 0)
+        {
+            sql.Append(" ORDER BY ").AppendJoin(", ", orderings);
+        }
+        else if (paging.FallbackOrderBy is not null)
+        {
+            sql.Append(" ORDER BY ").Append(paging.FallbackOrderBy);
+        }
+
+        if (paging.Suffix is not null)
+        {
+            sql.Append(' ').Append(paging.Suffix);
+        }
+
+        State.Joins.Add((isLeft ? "OUTER APPLY (" : "CROSS APPLY (") + sql + ") AS " + alias);
+        State.Targets[path] = new JoinTarget(alias, inner, AlwaysExists: !isLeft);
     }
 
-    /// <summary>The value with each name read through <paramref name="path"/>.</summary>
-    private static ValueTemplate Prefixed(ValueTemplate template, string path, int depth = 0) => template switch
-    {
-        PropertyValueTemplate property => new PropertyValueTemplate(Name(property.PropertyName, path, depth)),
-        SlotValueTemplate => template,
-        BinaryValueTemplate binary => new BinaryValueTemplate(binary.Operator, Prefixed(binary.Left, path, depth), Prefixed(binary.Right, path, depth)),
-        UnaryValueTemplate unary => new UnaryValueTemplate(unary.Operator, Prefixed(unary.Operand, path, depth)),
-        ConvertValueTemplate convert => new ConvertValueTemplate(Prefixed(convert.Operand, path, depth), convert.Type),
-        CoalesceValueTemplate coalesce => new CoalesceValueTemplate(Prefixed(coalesce.Left, path, depth), Prefixed(coalesce.Right, path, depth)),
-        ConditionalValueTemplate conditional => new ConditionalValueTemplate(
-            Prefixed(conditional.Test, path, depth), Prefixed(conditional.WhenTrue, path, depth), Prefixed(conditional.WhenFalse, path, depth)),
-        PredicateValueTemplate predicate => new PredicateValueTemplate(Prefixed(predicate.Predicate, path, depth)),
-        FunctionValueTemplate function => new FunctionValueTemplate(function.Function, [.. function.Arguments.Select(a => Prefixed(a, path, depth))]),
-        CountValueTemplate count => new CountValueTemplate(Prefixed(count.Collection, path, depth), count.IsLong),
-        CollectionAggregateTemplate aggregate => new CollectionAggregateTemplate(
-            Prefixed(aggregate.Collection, path, depth), aggregate.Function, Prefixed(aggregate.Selector, path, depth + 1), aggregate.ValueType),
-        _ => throw new UnreachableException(template.GetType().ToString()),
-    };
+    /// <summary>
+    /// The predicate with each name read through <paramref name="path"/>, such as <c>"$0.Name"</c> for <c>"Name"</c>.
+    /// Inside a collection's condition, only the names of the row the path reaches are prefixed, such as
+    /// <c>"^$0.MinScore"</c> for <c>"^MinScore"</c>.
+    /// </summary>
+    private static PredicateTemplate Prefixed(PredicateTemplate template, string path)
+        => Renamed(template, (name, depth) => Outer(name) == depth ? name[..depth] + path + (name.Length == depth ? "" : "." + name[depth..]) : name, 0);
 
-    // A collection's own names are one level in: only those that read the row its path starts from are prefixed.
-    private static CollectionTemplate Prefixed(CollectionTemplate collection, string path, int depth)
-        => new(
-            depth == 0 ? path + "." + collection.NavigationPath : collection.NavigationPath,
-            collection.Predicate is null ? null : Prefixed(collection.Predicate, path, depth + 1));
+    /// <summary>
+    /// The condition of a correlated join with the names of the row it is joined to one level less out: a condition on
+    /// the joined entity names that row's properties as an outer row's, such as <c>"^Rating"</c>, which the join reads
+    /// as its own <c>"Rating"</c>.
+    /// </summary>
+    private static PredicateTemplate Outward(PredicateTemplate template)
+        => Renamed(template, static (name, depth) => Outer(name) > depth ? name[1..] : name, 0);
 
-    // A name of the row at depth, which starts with as many '^' as collections the name is inside.
-    private static string Name(string name, string path, int depth)
+    // How many rows out a name reads: one '^' for each.
+    private static int Outer(string name)
     {
         var outer = 0;
         while (outer < name.Length && name[outer] == '^')
@@ -766,8 +836,56 @@ internal sealed class SqlBuilder
             outer++;
         }
 
-        return outer == depth ? name[..depth] + path + "." + name[depth..] : name;
+        return outer;
     }
+
+    /// <summary>
+    /// The predicate with each name, navigation path and collection path renamed by <paramref name="rename"/>, which is
+    /// given the name and how many collection conditions in it is.
+    /// </summary>
+    private static PredicateTemplate Renamed(PredicateTemplate template, Func<string, int, string> rename, int depth) => template switch
+    {
+        ComparisonTemplate comparison => new ComparisonTemplate(rename(comparison.PropertyName, depth), comparison.Comparison, comparison.ValueIndex),
+        BooleanPropertyTemplate boolean => new BooleanPropertyTemplate(rename(boolean.PropertyName, depth)),
+        NullCheckTemplate nullCheck => new NullCheckTemplate(rename(nullCheck.PropertyName, depth), nullCheck.IsNull),
+        InListTemplate inList => new InListTemplate(rename(inList.PropertyName, depth), inList.ValueIndex),
+        NotTemplate not => new NotTemplate(Renamed(not.Operand, rename, depth)),
+        AndTemplate and => new AndTemplate(Renamed(and.Left, rename, depth), Renamed(and.Right, rename, depth)),
+        OrTemplate or => new OrTemplate(Renamed(or.Left, rename, depth), Renamed(or.Right, rename, depth)),
+        ValueComparisonTemplate comparison => new ValueComparisonTemplate(
+            Renamed(comparison.Left, rename, depth), comparison.Comparison, Renamed(comparison.Right, rename, depth)),
+        BooleanValueTemplate boolean => new BooleanValueTemplate(Renamed(boolean.Value, rename, depth)),
+        StringMatchTemplate match => new StringMatchTemplate(match.Match, Renamed(match.Value, rename, depth), Renamed(match.Part, rename, depth)),
+        LikeTemplate like => new LikeTemplate(
+            Renamed(like.Value, rename, depth), Renamed(like.Pattern, rename, depth), like.Escape is null ? null : Renamed(like.Escape, rename, depth)),
+        NullOrEmptyTemplate empty => new NullOrEmptyTemplate(Renamed(empty.Value, rename, depth), empty.OrWhiteSpace),
+        ExistsTemplate exists => new ExistsTemplate(Renamed(exists.Collection, rename, depth)),
+        TypeTestTemplate test => new TypeTestTemplate(rename(test.NavigationPath, depth), test.Type, test.Exact),
+        _ => throw new UnreachableException(template.GetType().ToString()),
+    };
+
+    /// <summary>The value with each name renamed by <paramref name="rename"/>.</summary>
+    private static ValueTemplate Renamed(ValueTemplate template, Func<string, int, string> rename, int depth) => template switch
+    {
+        PropertyValueTemplate property => new PropertyValueTemplate(rename(property.PropertyName, depth)),
+        SlotValueTemplate => template,
+        BinaryValueTemplate binary => new BinaryValueTemplate(binary.Operator, Renamed(binary.Left, rename, depth), Renamed(binary.Right, rename, depth)),
+        UnaryValueTemplate unary => new UnaryValueTemplate(unary.Operator, Renamed(unary.Operand, rename, depth)),
+        ConvertValueTemplate convert => new ConvertValueTemplate(Renamed(convert.Operand, rename, depth), convert.Type),
+        CoalesceValueTemplate coalesce => new CoalesceValueTemplate(Renamed(coalesce.Left, rename, depth), Renamed(coalesce.Right, rename, depth)),
+        ConditionalValueTemplate conditional => new ConditionalValueTemplate(
+            Renamed(conditional.Test, rename, depth), Renamed(conditional.WhenTrue, rename, depth), Renamed(conditional.WhenFalse, rename, depth)),
+        PredicateValueTemplate predicate => new PredicateValueTemplate(Renamed(predicate.Predicate, rename, depth)),
+        FunctionValueTemplate function => new FunctionValueTemplate(function.Function, [.. function.Arguments.Select(a => Renamed(a, rename, depth))]),
+        CountValueTemplate count => new CountValueTemplate(Renamed(count.Collection, rename, depth), count.IsLong),
+        CollectionAggregateTemplate aggregate => new CollectionAggregateTemplate(
+            Renamed(aggregate.Collection, rename, depth), aggregate.Function, Renamed(aggregate.Selector, rename, depth + 1), aggregate.ValueType),
+        _ => throw new UnreachableException(template.GetType().ToString()),
+    };
+
+    // A collection's path names the row it starts from; its own names are one level in.
+    private static CollectionTemplate Renamed(CollectionTemplate collection, Func<string, int, string> rename, int depth)
+        => new(rename(collection.NavigationPath, depth), collection.Predicate is null ? null : Renamed(collection.Predicate, rename, depth + 1));
 
     private void EnsureRootComposable()
     {

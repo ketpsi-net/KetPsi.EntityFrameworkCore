@@ -25,8 +25,12 @@ internal static partial class CallSiteAnalyzer
     private const string ReasonSelectManyRow =
         "the collection selector must be a collection navigation, such as b => b.Posts, or another set of the context, optionally with Where and DefaultIfEmpty()";
     private const string ReasonSelectManyCorrelated =
-        "a Where on the collection must read its own entity only; join on keys with GroupJoin or a navigation instead";
-    private const string ReasonCrossJoinDefault = "DefaultIfEmpty() of another set is not supported; use GroupJoin for a left join";
+        "a Where on the collection can read the row only when the row is the queried entity itself; select the collection before projecting";
+    private const string ReasonSelectManyOperators =
+        "the collection takes Where, then OrderBy and ThenBy, then Skip and Take, then DefaultIfEmpty(), such as b => b.Posts.Where(p => p.IsPublic).OrderBy(p => p.Title).Take(3)";
+    private const string ReasonSelectManyOrdering = "an ordering of the collection must read a property of its entity, or a path through its references";
+    private const string ReasonRightJoinOuter =
+        "the outer sequence of a RightJoin is joined to the inner one, so it must be a DbSet of the context, optionally with Where, WhereIf, the tracking operators and IgnoreQueryFilters";
     private const string ReasonSelectManyCollection =
         "the collection selector after a GroupJoin must read its group, optionally through DefaultIfEmpty(), such as x => x.posts.DefaultIfEmpty()";
 
@@ -87,7 +91,7 @@ internal static partial class CallSiteAnalyzer
             "Where" when IsPredicate(parameters[1].Type) => OperatorKind.Where,
             "OrderBy" or "OrderByDescending" or "ThenBy" or "ThenByDescending" when parameters.Length == 2 => OrderKind(method.Name),
             "Select" when IsSelector(parameters[1].Type) => OperatorKind.Select,
-            "Join" or "LeftJoin" when parameters.Length == 5 => OperatorKind.Join,
+            "Join" or "LeftJoin" or "RightJoin" when parameters.Length == 5 => OperatorKind.Join,
             "GroupJoin" when parameters.Length == 5 => OperatorKind.GroupJoin,
             "SelectMany" when IsRowSelectMany(method) => OperatorKind.SelectMany,
             _ => null,
@@ -101,8 +105,14 @@ internal static partial class CallSiteAnalyzer
     private static (JoinTranslation? Join, DiagnosticInfo? Diagnostic) TranslateJoin(
         IInvocationOperation join, IReadOnlyList<Alias> outer, int index, SemanticModel model, LocationInfo location, CancellationToken cancellationToken)
     {
-        // .NET 10's LeftJoin keeps the outer rows without a match, with the inner entity missing.
-        var kind = join.TargetMethod.Name == "LeftJoin" ? "Left" : "Inner";
+        // .NET 10's LeftJoin keeps the outer rows without a match, with the inner entity missing; RightJoin keeps the inner
+        // ones, as the left join of the inner set to the outer one, which must then be a filtered set itself.
+        var kind = join.TargetMethod.Name switch
+        {
+            "LeftJoin" => "Left",
+            "RightJoin" => "Right",
+            _ => "Inner",
+        };
         var innerArgument = join.Arguments.First(static a => a.Parameter?.Ordinal == 1).Value;
         if (join.TargetMethod.TypeArguments[1] is not INamedTypeSymbol { TypeKind: TypeKind.Class } inner)
         {
@@ -119,19 +129,29 @@ internal static partial class CallSiteAnalyzer
             return (null, null);
         }
 
+        var isRight = kind == "Right";
+        if (isRight && (index != 0 || !IsQueriedEntity(outer) || !IsFilteredSet(GetSource(join), model, cancellationToken)))
+        {
+            return (null, JoinDiagnostic(join.Syntax, ReasonRightJoinOuter));
+        }
+
         var innerAliases = Alias.At("", inner);
-        if (KeyPaths(outerKey, outer, innerSide: false, model, cancellationToken) is not { } outerKeys)
+        if (KeyPaths(outerKey, outer, innerSide: isRight, model, cancellationToken) is not { } outerKeys)
         {
-            return (null, JoinDiagnostic(outerKey.Body, ReasonKey));
+            return (null, JoinDiagnostic(outerKey.Body, isRight ? ReasonInnerKey : ReasonKey));
         }
 
-        if (KeyPaths(innerKey, innerAliases, innerSide: true, model, cancellationToken) is not { } innerKeys)
+        if (KeyPaths(innerKey, innerAliases, innerSide: !isRight, model, cancellationToken) is not { } innerKeys)
         {
-            return (null, JoinDiagnostic(innerKey.Body, ReasonInnerKey));
+            return (null, JoinDiagnostic(innerKey.Body, isRight ? ReasonKey : ReasonInnerKey));
         }
 
-        var joined = Alias.At(JoinPathPrefix + index.ToString(System.Globalization.CultureInfo.InvariantCulture), inner);
-        var (projection, aliases, diagnostic) = ProjectionTranslator.Translate(result, [outer, joined], model, location, cancellationToken);
+        // A right join's inner entity is the query's root, and its outer one is joined at the join path.
+        var joinPath = JoinPathPrefix + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        IReadOnlyList<Alias>[] sides = isRight
+            ? [Alias.At(joinPath, outer[0].Entity), innerAliases]
+            : [outer, Alias.At(joinPath, inner)];
+        var (projection, aliases, diagnostic) = ProjectionTranslator.Translate(result, sides, model, location, cancellationToken);
         if (projection is null)
         {
             return (null, diagnostic);
@@ -352,6 +372,17 @@ internal static partial class CallSiteAnalyzer
             read = Unwrapped(defaultIfEmpty.Arguments[0].Value);
         }
 
+        // OrderBy, ThenBy, Skip and Take on the collection, innermost first.
+        var operators = new List<IInvocationOperation>();
+        while (read is IInvocationOperation { TargetMethod: { Parameters.Length: 2 } pagingMethod } pagingCall
+            && pagingMethod.ContainingType.ToDisplayString() is KnownTypes.Enumerable or KnownTypes.Queryable
+            && (pagingMethod.Name is "OrderBy" or "OrderByDescending" or "ThenBy" or "ThenByDescending"
+                || pagingMethod.Name is "Skip" or "Take" && pagingMethod.Parameters[1].Type.SpecialType == SpecialType.System_Int32))
+        {
+            operators.Insert(0, pagingCall);
+            read = Unwrapped(pagingCall.Arguments[0].Value);
+        }
+
         // The Where calls on the collection, innermost first.
         var conditions = new List<LambdaExpressionSyntax>();
         while (read is IInvocationOperation { TargetMethod: { Name: "Where", Parameters.Length: 2 } where } call
@@ -380,11 +411,6 @@ internal static partial class CallSiteAnalyzer
             && setType.TypeArguments[0] is INamedTypeSymbol { TypeKind: TypeKind.Class } entity
             && !ReadsParameter(read.Syntax, parameter, model, cancellationToken))
         {
-            if (kind == "Left")
-            {
-                return (null, null, JoinDiagnostic(collection.Body, ReasonCrossJoinDefault));
-            }
-
             var writer = new CapturedValueWriter(model, parameter, cancellationToken);
             try
             {
@@ -400,11 +426,12 @@ internal static partial class CallSiteAnalyzer
             return (null, null, JoinDiagnostic(collection.Body, ReasonSelectManyRow));
         }
 
-        // The conditions read the joined entity only; a correlated one would read the row.
+        // A condition that reads the row, a correlated one, names its properties one level out, such as "^Rating".
         PredicateModel? predicate = null;
         if (conditions.Count > 0)
         {
-            if (conditions.Any(c => ReadsParameter(c, parameter, model, cancellationToken)))
+            var correlated = conditions.Any(c => ReadsParameter(c, parameter, model, cancellationToken));
+            if (correlated && !IsQueriedEntity(aliases))
             {
                 return (null, null, JoinDiagnostic(collection.Body, ReasonSelectManyCorrelated));
             }
@@ -415,7 +442,9 @@ internal static partial class CallSiteAnalyzer
             {
                 foreach (var condition in conditions)
                 {
-                    var translated = PredicateTranslator.TranslateElementPredicate(condition, model, slots, cancellationToken);
+                    var translated = correlated
+                        ? PredicateTranslator.TranslateCorrelatedPredicate(condition, parameter, model, slots, cancellationToken)
+                        : PredicateTranslator.TranslateElementPredicate(condition, model, slots, cancellationToken);
                     template = template is null ? translated : $"new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.AndTemplate({template}, {translated})";
                 }
             }
@@ -454,8 +483,66 @@ internal static partial class CallSiteAnalyzer
             resultAliases = Alias.At(path, inner);
         }
 
-        var join = new JoinModel([], [], EntityDiscovery.TypeName(inner), kind, navigationPath, innerSet);
+        var (orderings, skip, take, pagingDiagnostic) = TranslatePaging(operators, inner, parameter, body, model, cancellationToken);
+        if (pagingDiagnostic is not null)
+        {
+            return (null, null, pagingDiagnostic);
+        }
+
+        var join = new JoinModel([], [], EntityDiscovery.TypeName(inner), kind, navigationPath, innerSet, orderings.ToEquatableArray(), skip, take);
         return (new JoinTranslation(join, projection, resultAliases), predicate, null);
+    }
+
+    // Whether a parameter stands for the queried entity itself, not a projection of it or a joined one.
+    private static bool IsQueriedEntity(IReadOnlyList<Alias> aliases)
+        => aliases.Count == 1 && aliases[0] is { MemberPath: "", Path: "", IsEntity: true };
+
+    /// <summary>
+    /// The orderings and paging of a <c>SelectMany</c>'s collection: <c>OrderBy</c>, then <c>ThenBy</c>, then <c>Skip</c>
+    /// and <c>Take</c>, each optional, with C# that computes each count from the collection selector's captures.
+    /// </summary>
+    private static (List<CollectionOrderingModel> Orderings, string? Skip, string? Take, DiagnosticInfo? Diagnostic) TranslatePaging(
+        List<IInvocationOperation> operators, INamedTypeSymbol inner, IParameterSymbol parameter, ExpressionSyntax body, SemanticModel model, CancellationToken cancellationToken)
+    {
+        var orderings = new List<CollectionOrderingModel>();
+        string? skip = null;
+        string? take = null;
+        var writer = new CapturedValueWriter(model, parameter, cancellationToken);
+        try
+        {
+            foreach (var call in operators)
+            {
+                var argument = call.Arguments[1].Value.Syntax;
+                var name = call.TargetMethod.Name;
+                switch (name)
+                {
+                    case "OrderBy" or "OrderByDescending" when orderings.Count == 0 && skip is null && take is null:
+                    case "ThenBy" or "ThenByDescending" when orderings.Count > 0 && skip is null && take is null:
+                        if (StripLambda(argument) is not { } key
+                            || ProjectionTranslator.TranslatePropertyPath(key, inner, model, cancellationToken) is not { } path)
+                        {
+                            return (orderings, null, null, JoinDiagnostic(argument, ReasonSelectManyOrdering));
+                        }
+
+                        orderings.Add(new CollectionOrderingModel(path, name.EndsWith("Descending", StringComparison.Ordinal)));
+                        break;
+                    case "Skip" when skip is null && take is null:
+                        skip = writer.ResolveCaptures(writer.Write((ExpressionSyntax)argument), body);
+                        break;
+                    case "Take" when take is null:
+                        take = writer.ResolveCaptures(writer.Write((ExpressionSyntax)argument), body);
+                        break;
+                    default:
+                        return (orderings, null, null, JoinDiagnostic(call.Syntax, ReasonSelectManyOperators));
+                }
+            }
+        }
+        catch (TranslationException exception)
+        {
+            return (orderings, null, null, exception.Diagnostic);
+        }
+
+        return (orderings, skip, take, null);
     }
 
     private static LambdaExpressionSyntax? StripLambda(SyntaxNode syntax)

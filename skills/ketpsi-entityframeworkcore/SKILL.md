@@ -85,7 +85,7 @@ var page = await db.Blogs
   The SQL and the empty-set behavior are EF Core's: `Sum` of no rows is 0, a nullable or reference result is null, and
   `Min`, `Max` or `Average` of no rows into a non-nullable value type throws.
 
-**Not supported yet** (build error): `RightJoin`, `TagWith`, `AsAsyncEnumerable`.
+**Not supported yet** (build error): `TagWith`, `AsAsyncEnumerable`.
 
 Other `System.Linq.Enumerable` methods (`AsEnumerable`, `ToDictionary`, `ToHashSet`, ...) are rejected directly
 on a `DbSet`, but after any KetPsi operator they run the query and finish in memory:
@@ -412,9 +412,14 @@ var rows = await db.Blogs
 - After it: `Where` (`x.p == null` finds the outer rows without a match), orderings (`ThenBy(x => x.Post)` of a
   `(int?)` member too), further joins, paging, aggregates and terminals.
 - .NET 10's `LeftJoin(inner, outerKey, innerKey, (b, p) => ...)` is the same left join, on EF Core 10 and later.
+- `RightJoin(inner, outerKey, innerKey, (p, b) => ...)` keeps every inner row, with the outer entity missing (null, as
+  a left join's is) when nothing matches. It follows EF Core 11 on every version: the outer query's `Where` and query
+  filters apply before the join, so they only decide which outer rows match. EF Core 10 applies the outer query's
+  filters after the join, which drops the inner rows without a match; KetPsi doesn't. The outer query must be a
+  filtered `DbSet` (`Where`, `WhereIf`, the tracking operators, `IgnoreQueryFilters`), else KP2012.
 - Not supported: a `GroupJoin` whose groups are used directly (`Select(x => x.posts.Count())`), `SelectMany` reading
-  anything but the group (`x.posts.Where(...)`), `RightJoin`, and an inner `Where` through a navigation (KP2012 at
-  build time, or `NotSupportedException`).
+  anything but the group (`x.posts.Where(...)`), and an inner `Where` through a navigation (KP2012 at build time, or
+  `NotSupportedException`).
 
 ### SelectMany
 
@@ -428,11 +433,19 @@ var grid = await db.Blogs.SelectMany(b => db.Tags, (b, t) => new { b.Id, Tag = t
   `DefaultIfEmpty()`. `Where` calls on the collection filter the joined rows (in `ON` for a left join); the target's
   query filters apply. Without a result selector each result is the joined entity, and the operators after it work on it
   (`SelectMany(a => a.Blogs).SelectMany(b => b.Posts)` chains the joins).
-- Of another set of the context (`b => db.Tags`, optionally with `Where`) it is a `CROSS JOIN`.
-- Not supported (KP2012): a `Where` on the collection that reads the outer row (`db.Posts.Where(p => p.BlogId ==
-  b.Id)`; use the navigation or `GroupJoin`), `DefaultIfEmpty()` of another set, a collection that is not a navigation
-  or a set (`new[] { ... }`), and the indexed overload. Over a many-to-many navigation (`p => p.Tags`) it joins the
-  join table and then the targets; with `DefaultIfEmpty()` it throws `NotSupportedException`.
+- Of another set of the context (`b => db.Tags`, optionally with `Where`) it is a `CROSS JOIN`, and with
+  `DefaultIfEmpty()` a `LEFT JOIN`.
+- Correlated: a `Where` on the collection, of a set or a navigation, can read the outer row, as in EF Core:
+  `db.Blogs.SelectMany(b => db.Posts.Where(p => p.BlogId == b.Id && p.Views > b.Rating * 5), ...)`. The rows are those
+  of EF Core's `CROSS APPLY`, or `OUTER APPLY` with `DefaultIfEmpty()`; KetPsi writes the condition in the join.
+- Ordered and paged per outer row: `b.Posts.Where(...).OrderBy(...).ThenBy(...).Skip(n).Take(m)`, each optional and in
+  that order, then optionally `DefaultIfEmpty()`, on a navigation (many-to-many ones too) or a set. Each outer row gets
+  its own first rows, as with EF Core's `ROW_NUMBER()` partitions; KetPsi applies a derived table to each outer row
+  (`CROSS APPLY`, `OUTER APPLY` with `DefaultIfEmpty()`).
+- Not supported (KP2012): a correlated `Where` when the row is not the queried entity itself (after a `Select` or a
+  join), other operators on the collection or out of order (`Take(2).OrderBy(...)`), a collection that is not a
+  navigation or a set (`new[] { ... }`), and the indexed overload. Over a many-to-many navigation (`p => p.Tags`) it
+  joins the join table and then the targets; with `DefaultIfEmpty()` and no paging it throws `NotSupportedException`.
 
 ## GroupBy
 
@@ -577,7 +590,7 @@ Same behavior as EF Core:
 | KP2009 | Keep projected collections to `Where`, `OrderBy`/`ThenBy` and one `Select`, ending in `ToList()` or `ToArray()`, without reading the projected row; avoid instance methods in projections; aggregate one property; make projected types accessible |
 | KP2010 | Group by properties, ones through reference navigations, values computed from the row, or an anonymous type of them |
 | KP2011 | Read groups through `g.Key` and aggregates of one property of the grouped entity; query the rows separately |
-| KP2012 | Join a filtered `DbSet` on properties: properties or navigations on the outer side, the inner entity's own properties on the inner side |
+| KP2012 | Join a filtered `DbSet` on properties: properties or navigations on the outer side, the inner entity's own properties on the inner side; `RightJoin` on a filtered `DbSet`; a collection with `Where`, `OrderBy`, `ThenBy`, `Skip`, `Take` in that order |
 | KP2013 | Set a mapped property of the updated entity itself in `ExecuteUpdate` (`p => p.Title`), with a value the database can compute |
 | KP3001–KP3004 | Change the mapping to a supported type and shape; for KP3002, convert a struct, `string` or `byte[]` property, configured with the generic `Property(x => x.Name)` or `Properties<T>()` |
 | KP3005 | Make the query filter a translatable predicate |

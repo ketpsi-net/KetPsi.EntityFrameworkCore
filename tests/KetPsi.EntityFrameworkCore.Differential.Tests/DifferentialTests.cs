@@ -844,6 +844,26 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("PetToys", []);
         cases.Add("PetCollarColors", []);
         cases.Add("SelectManyDogCollars", []);
+        cases.Add("CorrelatedPosts", []);
+        cases.Add("CorrelatedPostsDefault", []);
+        cases.Add("CorrelatedBelowRating", []);
+        cases.Add("CorrelatedBelowRatingDefault", []);
+        cases.Add("CorrelatedCaptured", [101]);
+        cases.Add("CorrelatedEntities", []);
+        cases.Add("CorrelatedWithoutResultSelector", []);
+        cases.Add("CorrelatedReadsOuterNavigation", []);
+        cases.Add("UncorrelatedDefault", ["news"]);
+        cases.Add("UncorrelatedDefault", ["none"]);
+        cases.Add("NavigationReadsOuter", []);
+        cases.Add("NavigationReadsOuterDefault", []);
+        cases.Add("NavigationLastPost", []);
+        cases.Add("NavigationLastPostDefault", []);
+        cases.Add("NavigationSkipTake", [1, 2]);
+        cases.Add("NavigationFilteredSkip", ["p102"]);
+        cases.Add("NavigationFirstPosts", []);
+        cases.Add("SetFirstPostPerBlog", []);
+        cases.Add("ManyToManyFirstTag", []);
+        cases.Add("ManyToManyFirstTagDefault", []);
 
 #if NET10_0_OR_GREATER
         // .NET 10 added LeftJoin.
@@ -852,6 +872,14 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
 #endif
 
 #if NET11_0_OR_GREATER
+        // RightJoin follows EF Core 11, which filters the outer side before the join; EF Core 10 filters after it.
+        cases.Add("RightJoinPosts", []);
+        cases.Add("RightJoinEntities", []);
+        cases.Add("RightJoinEntitiesNoTracking", []);
+        cases.Add("RightJoinMissing", []);
+        cases.Add("RightJoinFilteredOuter", ["p101"]);
+        cases.Add("RightJoinFilteredInner", [3]);
+        cases.Add("RightJoinNonNullable", []);
         cases.Add("GadgetSigns", []);
 #endif
         return cases;
@@ -895,7 +923,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "IncludePostTags()", "IncludeTagPosts()", "IncludeBlogPostsThenTags()", "IncludePostTagsPaged()", "IncludePostLabels()",
         "IncludeLabelPosts()", "SelectPostTagEntities()", "IncludeFilteredPosts(p101)", "IncludeSecondPost()", "IncludeFilteredTags(news)",
         "IncludeFilterAfterTracking()", "IncludeCatToy()", "IncludeDogCollars()", "IncludeShelterPetsThenToy()", "CollarsIncludeDogThenShelter()",
-        "CatsOfTypeIncludeToy()", "PetToys()",
+        "CatsOfTypeIncludeToy()", "PetToys()", "CorrelatedEntities()", "NavigationFirstPosts()", "RightJoinEntities()",
     };
 
     // Queries whose results have a defined order; other results are compared sorted by Id.
@@ -945,6 +973,10 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         var uncovered = StockQueries.GetMethods(BindingFlags.Public | BindingFlags.Static)
             .Select(m => m.Name)
             .Where(q => !covered.Contains(q))
+#if !NET11_0_OR_GREATER
+            // RightJoin follows EF Core 11, which EF Core 10 differs from; the generator still translates it here.
+            .Where(static q => !q.StartsWith("RightJoin", StringComparison.Ordinal))
+#endif
             .ToList();
 
         Assert.True(uncovered.Count == 0, "Queries without a differential case: " + string.Join(", ", uncovered));

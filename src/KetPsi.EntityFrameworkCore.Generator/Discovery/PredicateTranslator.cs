@@ -261,6 +261,24 @@ internal sealed class PredicateTranslator
         return translator.TranslatePredicate(body, BodyVariable);
     }
 
+    /// <summary>
+    /// Translates the condition of a <c>Where</c> on the collection of a correlated <c>SelectMany</c>, such as
+    /// <c>p =&gt; p.Views &gt; b.Rating</c>, which reads <paramref name="outer"/>, the row the collection is selected
+    /// from: the related entity's names are its own, and the row's are one level out, such as <c>"^Rating"</c>, as in a
+    /// collection's condition. Its values are computed from the captured variables and appended to <paramref name="valueSlots"/>.
+    /// </summary>
+    /// <exception cref="TranslationException">The condition cannot be translated.</exception>
+    public static string TranslateCorrelatedPredicate(
+        LambdaExpressionSyntax lambda, IParameterSymbol outer, SemanticModel model, List<string> valueSlots, CancellationToken cancellationToken)
+    {
+        var translator = new PredicateTranslator(
+            model, outer, readValue: null, operands: null, valueSlots, allowNavigations: true, cancellationToken)
+        {
+            _valuesFromCaptures = true,
+        };
+        return translator.InScope(lambda, body => translator.TranslatePredicate(body, path: ""));
+    }
+
     // Any, All, Count, LongCount or an aggregate of a source that reads a collection navigation, or its Count property.
     private bool IsCollectionValue(ExpressionSyntax node)
     {

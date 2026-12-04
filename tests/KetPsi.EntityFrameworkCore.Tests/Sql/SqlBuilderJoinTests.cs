@@ -204,7 +204,67 @@ public sealed class SqlBuilderJoinTests : IDisposable
 
     [Fact]
     public void KeyedJoin_WithoutKeys_Throws()
-        => Assert.Throws<ArgumentException>(() => Join(Query<Book>(), Query<Writer>(), [], [], ["Id"], kind: JoinKind.Left));
+        => Assert.Throws<ArgumentException>(() => Join(Query<Book>(), Query<Writer>(), [], [], ["Id"], kind: JoinKind.Inner));
+
+    // --- Correlated SelectMany: a condition of the joined set reads the outer row one level out.
+
+    [Fact]
+    public void LeftJoinWithoutKeys_KeepsEachOuterRowOnce()
+        => Assert.Equal(
+            "SELECT [t0].[Id] FROM [Book] AS [t0] LEFT JOIN [Writer] AS [t1] ON 1 = 1",
+            Sql(Join(Query<Book>(), Query<Writer>(), [], [], ["Id"], kind: JoinKind.Left)));
+
+    [Theory]
+    [InlineData(JoinKind.Cross, "CROSS JOIN [Writer] AS [t1] WHERE [t1].[Id] = [t0].[WriterId]")]
+    [InlineData(JoinKind.Left, "LEFT JOIN [Writer] AS [t1] ON [t1].[Id] = [t0].[WriterId]")]
+    public void CorrelatedCondition_ReadsTheOuterRow(JoinKind kind, string join)
+        => Assert.Equal(
+            "SELECT [t0].[Id] FROM [Book] AS [t0] " + join,
+            Sql(Join(Query<Book>(), Where(Query<Writer>(), Correlation), [], [], ["Id"], kind: kind)));
+
+    [Theory]
+    [InlineData(JoinKind.Cross, "CROSS APPLY")]
+    [InlineData(JoinKind.Left, "OUTER APPLY")]
+    public void PagedSet_IsAppliedToEachOuterRow(JoinKind kind, string apply)
+    {
+        var inner = SqlQuery.Take(SqlQuery.OrderByDescending(Where(Query<Writer>(), Correlation), nameof(Writer.Name)), 1);
+
+        Assert.Equal(
+            $"SELECT [t0].[Id] FROM [Book] AS [t0] {apply} (SELECT TOP(@p0) {Cols<Writer>("t1")} FROM [Writer] AS [t1] WHERE [t1].[Id] = [t0].[WriterId] ORDER BY [t1].[Name] DESC) AS [t1]",
+            Sql(Join(Query<Book>(), inner, [], [], ["Id"], kind: kind)));
+    }
+
+    [Fact]
+    public void PagedSet_SkipsWithOffset()
+    {
+        var inner = SqlQuery.Skip(SqlQuery.OrderBy(Where(Query<Writer>(), Correlation), nameof(Writer.Name)), 2);
+
+        Assert.EndsWith(
+            "WHERE [t1].[Id] = [t0].[WriterId] ORDER BY [t1].[Name] OFFSET @p0 ROWS) AS [t1]",
+            Sql(Join(Query<Book>(), inner, [], [], ["Id"], kind: JoinKind.Cross)),
+            StringComparison.Ordinal);
+    }
+
+    // --- RightJoin: the left join of the inner set to the outer one, filtered in ON as EF Core 11 filters it.
+
+    [Fact]
+    public void RightJoin_IsTheLeftJoinOfTheInnerSet_WithTheOuterFiltersInOn()
+    {
+        var outer = Where(Query<Book>(), new ComparisonTemplate(nameof(Book.Id), ComparisonOperator.NotEqual, 0), 5);
+
+        Assert.Equal(
+            "SELECT [t1].[Id], [t0].[Name] FROM [Writer] AS [t0] LEFT JOIN [Book] AS [t1] ON [t0].[Id] = [t1].[WriterId] AND [t1].[Id] <> @p0",
+            Sql(Join(outer, Query<Writer>(), ["WriterId"], ["Id"], ["$0.Id", "Name"], kind: JoinKind.Right)));
+    }
+
+    [Fact]
+    public void RightJoin_OfAPagedOuterQuery_Throws()
+        => Assert.Throws<NotSupportedException>(
+            () => Join(SqlQuery.Take(Query<Book>(), 1), Query<Writer>(), ["WriterId"], ["Id"], ["Id"], kind: JoinKind.Right));
+
+    // The joined writer's key is the outer book's writer.
+    private static ValueComparisonTemplate Correlation { get; } =
+        new(new PropertyValueTemplate(nameof(Writer.Id)), ComparisonOperator.Equal, new PropertyValueTemplate("^" + nameof(Book.WriterId)));
 
     private static IQueryable<T> Where<T>(IQueryable<T> source, PredicateTemplate predicate, params object?[] values)
         where T : class

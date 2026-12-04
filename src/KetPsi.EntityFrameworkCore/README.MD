@@ -189,7 +189,13 @@ var rows = db.Blogs
 
 `SelectMany` over a collection navigation joins on its keys (`LEFT JOIN` with `DefaultIfEmpty()`), with `Where` on the
 collection filtering the joined rows; `SelectMany` of another set is a `CROSS JOIN`; and .NET 10's `LeftJoin` is a left
-join on EF Core 10 and later.
+join on EF Core 10 and later. The collection's `Where` can read the outer row (a correlated `SelectMany`, EF Core's
+`CROSS APPLY` or `OUTER APPLY`), and `OrderBy`, `ThenBy`, `Skip` and `Take` on it keep each outer row's first rows.
+
+.NET 10's `RightJoin` keeps every inner row, with the outer entity null when nothing matches. It follows EF Core 11
+on every version, which filters the outer query before the join; EF Core 10 filters after it, which drops the inner
+rows without a match. The outer query must be a `DbSet` with `Where`, the tracking operators or
+`IgnoreQueryFilters`.
 
 ### Aggregates
 
@@ -249,7 +255,7 @@ KetPsi itself produces no trim or AOT warnings. EF Core still needs a few things
 | KP2009 | Projection not supported: a projected collection with other operators or reading the projected row, a `Min` or `Max` of an enum or converted type, an instance method or `this`, a computed aggregate selector, or a type the generated code cannot reach |
 | KP2010 | `GroupBy` key not supported: a constant, entity, enum or converted computed, or `ValueTuple.Create` key |
 | KP2011 | Group expression not supported: the group's rows (`g.First()`, `g.ToList()`), an aggregate through a navigation or with a computed selector |
-| KP2012 | Join not supported: an inner sequence that is not a filtered `DbSet`, an inner key through a navigation, or a computed key |
+| KP2012 | Join not supported: an inner sequence that is not a filtered `DbSet`, an inner key through a navigation, a computed key, a `RightJoin` whose outer query is not a filtered `DbSet`, or a `SelectMany` collection with other operators than `Where`, `OrderBy`, `ThenBy`, `Skip` and `Take` in that order |
 | KP2013 | `ExecuteUpdate` setter not supported: a property through a navigation or not mapped |
 | KP3001–KP3005 | Property type, value converter, owned/complex/JSON mapping, entity construction or query filter not supported |
 
