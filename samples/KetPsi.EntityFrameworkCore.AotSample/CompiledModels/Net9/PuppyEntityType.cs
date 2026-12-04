@@ -80,6 +80,7 @@ namespace AotSample.CompiledModel
             var breed = runtimeEntityType.FindProperty("Breed");
             var color = runtimeEntityType.FindProperty("Color");
             var ageWeeks = runtimeEntityType.FindProperty("AgeWeeks");
+            var collars = runtimeEntityType.FindNavigation("Collars");
             runtimeEntityType.SetOriginalValuesFactory(
                 ISnapshot (InternalEntityEntry source) =>
                 {
@@ -98,15 +99,15 @@ namespace AotSample.CompiledModel
                 ISnapshot (InternalEntityEntry source) =>
                 {
                     var entity = ((Puppy)(source.Entity));
-                    return ((ISnapshot)(new Snapshot<int>(((ValueComparer<int>)(((IProperty)id).GetKeyValueComparer())).Snapshot(source.GetCurrentValue<int>(id)))));
+                    return ((ISnapshot)(new Snapshot<int, object>(((ValueComparer<int>)(((IProperty)id).GetKeyValueComparer())).Snapshot(source.GetCurrentValue<int>(id)), SnapshotFactoryFactory.SnapshotCollection(DogUnsafeAccessors.Collars(entity)))));
                 });
             runtimeEntityType.Counts = new PropertyCounts(
                 propertyCount: 6,
-                navigationCount: 0,
+                navigationCount: 1,
                 complexPropertyCount: 0,
                 originalValueCount: 6,
                 shadowCount: 1,
-                relationshipCount: 1,
+                relationshipCount: 2,
                 storeGeneratedCount: 0);
             runtimeEntityType.AddAnnotation("Relational:FunctionName", null);
             runtimeEntityType.AddAnnotation("Relational:Schema", "shop");

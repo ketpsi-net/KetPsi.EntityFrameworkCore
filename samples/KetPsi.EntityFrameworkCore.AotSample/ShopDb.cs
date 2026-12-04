@@ -28,6 +28,18 @@ public sealed class Product
     public DateTime CreatedAt { get; set; }
 
     public List<Review> Reviews { get; set; } = [];
+
+    /// <summary>Many-to-many, through a join table EF Core maps as a shared-type property bag.</summary>
+    public List<Tag> Tags { get; set; } = [];
+}
+
+public sealed class Tag
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public List<Product> Products { get; set; } = [];
 }
 
 public sealed class Review
@@ -87,6 +99,18 @@ public class Dog : Pet
     public string Breed { get; set; } = "";
 
     public string? Color { get; set; }
+
+    /// <summary>A collection only dogs have, which a query of pets reads through a cast.</summary>
+    public List<Collar> Collars { get; set; } = [];
+}
+
+public sealed class Collar
+{
+    public int Id { get; set; }
+
+    public int DogId { get; set; }
+
+    public string Color { get; set; } = "";
 }
 
 public sealed class Puppy : Dog
@@ -123,6 +147,8 @@ public sealed class ShopDb(DbContextOptions<ShopDb> options) : DbContext(options
 
     public DbSet<Dog> Dogs => Set<Dog>();
 
+    public DbSet<Tag> Tags => Set<Tag>();
+
     public static DbContextOptions<ShopDb> Options(string connectionString)
     {
         var builder = new DbContextOptionsBuilder<ShopDb>().UseSqlServer(connectionString);
@@ -143,6 +169,21 @@ public sealed class ShopDb(DbContextOptions<ShopDb> options) : DbContext(options
             b.Property(p => p.Name).HasMaxLength(100);
             b.Property(p => p.Price).HasPrecision(10, 2);
             b.Property<int>(Revision);
+            b.HasMany(p => p.Tags).WithMany(t => t.Products).UsingEntity(j => j.ToTable("ProductTags", "shop"));
+        });
+
+        modelBuilder.Entity<Tag>(b =>
+        {
+            b.ToTable("Tags", "shop");
+            b.Property(t => t.Id).ValueGeneratedNever();
+            b.Property(t => t.Name).HasMaxLength(20);
+        });
+
+        modelBuilder.Entity<Collar>(b =>
+        {
+            b.ToTable("Collars", "shop");
+            b.Property(c => c.Id).ValueGeneratedNever();
+            b.Property(c => c.Color).HasMaxLength(10);
         });
 
         modelBuilder.Entity<Review>(b =>
@@ -174,6 +215,7 @@ public sealed class ShopDb(DbContextOptions<ShopDb> options) : DbContext(options
         {
             b.Property(d => d.Breed).HasMaxLength(10);
             b.Property(d => d.Color).HasMaxLength(10);
+            b.HasMany(d => d.Collars).WithOne().HasForeignKey(c => c.DogId);
         });
         modelBuilder.Entity<Puppy>();
     }
