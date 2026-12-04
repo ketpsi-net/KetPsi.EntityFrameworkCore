@@ -83,7 +83,7 @@ internal sealed partial class ProjectionTranslator
         }
 
         var element = EntityShapeBuilder.NavigationTarget(path.Rest[path.Rest.Count - 1].Type)!;
-        var navigationPath = string.Join(".", path.Rest.Select(static p => p.Name));
+        var navigationPath = string.Join(".", path.RestNames);
         foreach (var call in calls)
         {
             foreach (var argument in call.Arguments.Skip(1))

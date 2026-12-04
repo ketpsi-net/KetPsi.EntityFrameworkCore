@@ -32,7 +32,7 @@ internal sealed class IncludeTree(BoundEntity entity)
 
         foreach (var name in path.Split('.'))
         {
-            if (tree._branches.Find(b => b.Navigation.Name == name) is not { } branch)
+            if (tree._branches.Find(b => b.Navigation.PathName == name) is not { } branch)
             {
                 return null;
             }
@@ -109,7 +109,8 @@ internal sealed class IncludeTree(BoundEntity entity)
     // A navigation's filter is set by the first include that has one; another one must be the same, as in EF Core.
     private IncludeTree GetOrAdd(string navigationName, Func<Type, BoundEntity> bindEntity, IncludeFilter? filter)
     {
-        var index = _branches.FindIndex(b => b.Navigation.Name == navigationName);
+        var navigation = Entity.GetNavigation(navigationName);
+        var index = _branches.FindIndex(b => ReferenceEquals(b.Navigation, navigation));
         if (index >= 0)
         {
             var existing = _branches[index];
@@ -127,7 +128,6 @@ internal sealed class IncludeTree(BoundEntity entity)
             return existing.Target;
         }
 
-        var navigation = Entity.GetNavigation(navigationName);
         if (filter is not null && !navigation.IsCollection)
         {
             throw new InvalidOperationException(string.Format(

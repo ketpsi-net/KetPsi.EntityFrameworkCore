@@ -517,8 +517,13 @@ Same behavior as EF Core:
   `is Cat c` don't compile in a query; use `!(a is Cat)` and `||`.
 - When sibling types both have a property of the same name (`Cat.Color`, `Dog.Color`), a query of their base must
   read it through a cast (`((Dog)a).Color`) or query the derived set (`db.Dogs`); the bare name throws
-  `NotSupportedException`. Not supported yet: navigations through a cast (KP2002) and `ThenInclude` through `as`
-  (KP1002).
+  `NotSupportedException`.
+- A derived type's navigation works through a cast or `as`, as in EF Core: `Include(a => (a as Cat)!.Toy)`,
+  `Include(a => ((Dog)a).Collars)`, `ThenInclude(a => (a as Dog)!.Collars)` after a collection of the base type, a
+  filtered include through a cast, and in predicates, orderings, `Any`/`Count`, projections (`Select(a => (a as
+  Cat)!.Toy)`, `((Dog)a).Collars.Select(...).ToList()`) and `SelectMany(a => ((Dog)a).Collars, ...)`. Rows of other
+  types get no related entities, a reference read through it is null for them, and a collection is empty. A
+  derived reference is joined with `LEFT JOIN` even when it is required, as rows of other types have none.
 - Not supported yet: converters on class types other than `string` and `byte[]`, on a non-generic
   `Property("Name")`, and in `DefaultTypeMapping` for `SqlQuery` (KP3002); owned/complex types and JSON columns
   (KP3003), table-per-type and table-per-concrete-type inheritance, entities not mapped to a table (views count as

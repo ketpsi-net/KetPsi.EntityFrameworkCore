@@ -347,6 +347,11 @@ internal sealed class IncludeLoader
 
     private void LinkReference(object parent, BoundNavigation navigation, object? target)
     {
+        if (!navigation.IsDeclaredBy(parent))
+        {
+            return;
+        }
+
         if (IsTracking)
         {
             // Attaching ran EF Core's fixup; what remains is recording that the navigation was loaded.
@@ -486,7 +491,8 @@ internal sealed class IncludeLoader
         {
             foreach (var load in Loads)
             {
-                if (entities[load.Segment] is { } parent && load.Seen.Add(parent))
+                // A navigation of a derived type loads for the entities of that type only.
+                if (entities[load.Segment] is { } parent && load.Branch.Navigation.IsDeclaredBy(parent) && load.Seen.Add(parent))
                 {
                     load.Parents.Add((parent, load.SourceKey.Read(row)));
                 }

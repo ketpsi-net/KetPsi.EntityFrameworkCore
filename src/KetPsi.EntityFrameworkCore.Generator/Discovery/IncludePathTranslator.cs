@@ -8,7 +8,8 @@ namespace KetPsi.EntityFrameworkCore.Generator.Discovery;
 
 /// <summary>
 /// Translates an <c>Include</c> or <c>ThenInclude</c> lambda, which must read one navigation of its parameter:
-/// <c>x =&gt; x.Posts</c>.
+/// <c>x =&gt; x.Posts</c>, or of a type derived from it through a cast, <c>x =&gt; ((Dog)x).Collars</c> or
+/// <c>x =&gt; (x as Cat)!.Toy</c>.
 /// </summary>
 internal static class IncludePathTranslator
 {
@@ -40,12 +41,11 @@ internal static class IncludePathTranslator
             && stripped is MemberAccessExpressionSyntax member)
         {
             var receiver = PredicateTranslator.StripParentheses(member.Expression);
-            if (receiver is IdentifierNameSyntax identifier
-                && SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(identifier, cancellationToken).Symbol, parameter)
+            if (Receiver(receiver, parameter, model, cancellationToken) is { } declaring
                 && model.GetSymbolInfo(member, cancellationToken).Symbol is IPropertySymbol property
                 && EntityShapeBuilder.NavigationTarget(property.Type) is { } target)
             {
-                return (new IncludePath(property.Name, source, target), null);
+                return (new IncludePath(NavigationName(property, source), declaring, target), null);
             }
 
             if (receiver is MemberAccessExpressionSyntax)
@@ -82,7 +82,17 @@ internal static class IncludePathTranslator
             }
         }
 
-        if (operation is not IPropertyReferenceOperation { Instance: IParameterReferenceOperation { Parameter: var reference }, Property: var navigation }
+        // The navigation of the parameter, or of a type derived from it through a cast.
+        var instance = (operation as IPropertyReferenceOperation)?.Instance;
+        if (instance is IConversionOperation { Operand: IParameterReferenceOperation, Type: INamedTypeSymbol castType } cast
+            && castType.TypeKind == TypeKind.Class && DerivesFrom(castType, owner))
+        {
+            owner = castType;
+            instance = cast.Operand;
+        }
+
+        if (operation is not IPropertyReferenceOperation { Property: var navigation }
+            || instance is not IParameterReferenceOperation { Parameter: var reference }
             || !SymbolEqualityComparer.Default.Equals(reference, parameter)
             || !EntityShapeBuilder.IsCollectionNavigation(navigation.Type)
             || EntityShapeBuilder.NavigationTarget(navigation.Type) is not { } target
@@ -148,7 +158,66 @@ internal static class IncludePathTranslator
             orderings.ToEquatableArray(),
             skip,
             take);
-        return (new IncludePath(navigation.Name, owner, target, filter), null);
+        return (new IncludePath(NavigationName(navigation, (INamedTypeSymbol)parameter.Type), owner, target, filter), null);
+    }
+
+    // The parameter, or the parameter cast to a type derived from its own, (Cat)x or x as Cat: the type whose
+    // navigation is read; null for anything else.
+    private static INamedTypeSymbol? Receiver(ExpressionSyntax receiver, IParameterSymbol parameter, SemanticModel model, CancellationToken cancellationToken)
+    {
+        var (operand, typeSyntax) = receiver switch
+        {
+            CastExpressionSyntax cast => (cast.Expression, cast.Type),
+            BinaryExpressionSyntax binary when binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsExpression) && binary.Right is TypeSyntax type => (binary.Left, type),
+            _ => (receiver, (TypeSyntax?)null),
+        };
+
+        if (PredicateTranslator.StripParentheses(operand) is not IdentifierNameSyntax identifier
+            || !SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(identifier, cancellationToken).Symbol, parameter)
+            || parameter.Type is not INamedTypeSymbol parameterType)
+        {
+            return null;
+        }
+
+        if (typeSyntax is null)
+        {
+            return parameterType;
+        }
+
+        return model.GetTypeInfo(typeSyntax, cancellationToken).Type is INamedTypeSymbol { TypeKind: TypeKind.Class } derived
+            && (SymbolEqualityComparer.Default.Equals(derived, parameterType) || DerivesFrom(derived, parameterType))
+                ? derived
+                : null;
+    }
+
+    private static bool DerivesFrom(INamedTypeSymbol type, INamedTypeSymbol baseType)
+    {
+        for (var current = type.BaseType; current is not null; current = current.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(current, baseType))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The name the runtime finds a navigation by: its own name when the included entity has it, or for a navigation of
+    /// a derived type, the name with the type that declares it, such as <c>Cat:Toy</c>.
+    /// </summary>
+    internal static string NavigationName(IPropertySymbol navigation, INamedTypeSymbol entity)
+    {
+        for (var type = entity; type is not null; type = type.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(type, navigation.ContainingType))
+            {
+                return navigation.Name;
+            }
+        }
+
+        return navigation.ContainingType.Name + ":" + navigation.Name;
     }
 
     // A count of Skip or Take: a constant as it is, anything else computed from the captures.

@@ -243,11 +243,16 @@ public abstract class Pet
     public Shelter? Shelter { get; set; }
 }
 
+/// <summary>Has a reference only cats have, which a query of pets reads through a cast.</summary>
 public sealed class Cat : Pet
 {
     public int Lives { get; set; }
 
     public string? Color { get; set; }
+
+    public int? ToyId { get; set; }
+
+    public Toy? Toy { get; set; }
 }
 
 /// <summary>Has a property named like its sibling's, which EF Core maps to a column of its own, Dog_Color.</summary>
@@ -256,11 +261,34 @@ public class Dog : Pet
     public string Breed { get; set; } = "";
 
     public string? Color { get; set; }
+
+    /// <summary>A collection only dogs, puppies included, have.</summary>
+    public List<Collar> Collars { get; set; } = [];
 }
 
 public sealed class Puppy : Dog
 {
     public int AgeWeeks { get; set; }
+}
+
+/// <summary>A cat's toy.</summary>
+public sealed class Toy
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+}
+
+/// <summary>A dog's collar, with a reference back to its derived owner.</summary>
+public sealed class Collar
+{
+    public int Id { get; set; }
+
+    public int DogId { get; set; }
+
+    public string Color { get; set; } = "";
+
+    public Dog? Dog { get; set; }
 }
 
 public sealed class DiffDb(string connectionString, int tenantId, CommandCounter? counter = null) : DbContext
@@ -302,6 +330,10 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
     public DbSet<Cat> Cats => Set<Cat>();
 
     public DbSet<Dog> Dogs => Set<Dog>();
+
+    public DbSet<Toy> Toys => Set<Toy>();
+
+    public DbSet<Collar> Collars => Set<Collar>();
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
@@ -441,11 +473,28 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             p.HasQueryFilter(x => !x.Name.StartsWith("_"));
         });
 
-        modelBuilder.Entity<Cat>(c => c.Property(x => x.Color).HasMaxLength(10));
+        modelBuilder.Entity<Cat>(c =>
+        {
+            c.Property(x => x.Color).HasMaxLength(10);
+            c.HasOne(x => x.Toy).WithMany().HasForeignKey(x => x.ToyId);
+        });
         modelBuilder.Entity<Dog>(d =>
         {
             d.Property(x => x.Breed).HasMaxLength(10);
             d.Property(x => x.Color).HasMaxLength(10);
+            d.HasMany(x => x.Collars).WithOne(x => x.Dog).HasForeignKey(x => x.DogId);
+        });
+        modelBuilder.Entity<Toy>(t =>
+        {
+            t.ToTable("Toys", "diff");
+            t.Property(x => x.Id).ValueGeneratedNever();
+            t.Property(x => x.Name).HasMaxLength(20);
+        });
+        modelBuilder.Entity<Collar>(c =>
+        {
+            c.ToTable("Collars", "diff");
+            c.Property(x => x.Id).ValueGeneratedNever();
+            c.Property(x => x.Color).HasMaxLength(10);
         });
         modelBuilder.Entity<Puppy>();
     }

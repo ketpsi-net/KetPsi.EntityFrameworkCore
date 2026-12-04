@@ -1127,7 +1127,7 @@ internal sealed class SqlBuilder
         {
             if (!branch.Navigation.IsCollection)
             {
-                var branchPath = Append(path, branch.Navigation.Name);
+                var branchPath = Append(path, branch.Navigation.PathName);
                 GetTarget(branchPath, branch.Target.Entity);
                 JoinIncludedReferences(branch.Target, branchPath);
             }
@@ -1223,7 +1223,7 @@ internal sealed class SqlBuilder
                 continue;
             }
 
-            AddEntity(Append(path, branch.Navigation.Name), branch.Target, segment, branch.Navigation, columns, offsets);
+            AddEntity(Append(path, branch.Navigation.PathName), branch.Target, segment, branch.Navigation, columns, offsets);
         }
 
         return segment;

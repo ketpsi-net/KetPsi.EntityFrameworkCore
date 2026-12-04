@@ -64,7 +64,8 @@ internal sealed class BoundEntity
             }
         }
 
-        _navigationsByName = Navigations.ToDictionary(static n => n.Name, StringComparer.Ordinal);
+        // A derived type's navigation is named with the type that declares it, as a query reads it through a cast.
+        _navigationsByName = Navigations.ToDictionary(static n => n.PathName, StringComparer.Ordinal);
         _skipNavigationsByName = (skipNavigations ?? []).ToDictionary(static n => n.Name, StringComparer.Ordinal);
     }
 
@@ -98,7 +99,10 @@ internal sealed class BoundEntity
     /// <summary>The keys of the query filters the model declares for the entity; <see langword="null"/> for an unnamed filter.</summary>
     public IReadOnlyList<string?> FilterKeys { get; }
 
-    /// <summary>The navigations to other entity types, in model order. Many-to-many navigations are not included.</summary>
+    /// <summary>
+    /// The navigations to other entity types, in model order: the entity's own and inherited ones, then those of the
+    /// types derived from it, named with their type, such as <c>Cat:Toy</c>. Many-to-many navigations are not included.
+    /// </summary>
     public IReadOnlyList<BoundNavigation> Navigations { get; }
 
     /// <summary>
@@ -107,8 +111,9 @@ internal sealed class BoundEntity
     public IReadOnlyList<BoundForeignKey> ForeignKeys { get; }
 
     /// <summary>
-    /// The navigation named <paramref name="navigationName"/>; a many-to-many one is a collection whose target key reads
-    /// through its join entity at <see cref="BoundNavigation.JoinPath"/>.
+    /// The navigation named <paramref name="navigationName"/>, or one of a derived type named with that type, such as
+    /// <c>Cat:Toy</c>; a many-to-many one is a collection whose target key reads through its join entity at
+    /// <see cref="BoundNavigation.JoinPath"/>.
     /// </summary>
     /// <exception cref="InvalidOperationException">The entity has no navigation named <paramref name="navigationName"/>.</exception>
     public BoundNavigation GetNavigation(string navigationName)

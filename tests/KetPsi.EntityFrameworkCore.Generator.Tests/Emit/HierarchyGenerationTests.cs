@@ -28,14 +28,30 @@ public sealed class HierarchyGenerationTests
             public Keeper? Keeper { get; set; }
         }
 
+        public sealed class Toy
+        {
+            public int Id { get; set; }
+            public string Name { get; set; } = "";
+        }
+
+        public sealed class Collar
+        {
+            public int Id { get; set; }
+            public int DogId { get; set; }
+            public string Color { get; set; } = "";
+        }
+
         public class Cat : Animal
         {
             public int Lives { get; set; }
+            public int? ToyId { get; set; }
+            public Toy? Toy { get; set; }
         }
 
         public class Dog : Animal
         {
             public string Breed { get; set; } = "";
+            public List<Collar> Collars { get; set; } = [];
         }
 
         // In the model only through its discriminator value.
@@ -182,17 +198,83 @@ public sealed class HierarchyGenerationTests
         Assert.Contains("PropertyValueTemplate(\"Cat:Lives\")", generated, StringComparison.Ordinal);
     }
 
+    // A derived type's navigation is named with the type that declares it; an inherited one keeps its own name.
+    [Theory]
+    [InlineData("db.Animals.Where(a => ((Cat)a).Keeper!.Id == 1)", "ComparisonTemplate(\"Keeper.Id\"")]
+    [InlineData("db.Animals.Where(a => ((Cat)a).Toy!.Name == \"ball\")", "ComparisonTemplate(\"Cat:Toy.Name\"")]
+    [InlineData("db.Animals.Where(a => (a as Cat)!.Toy == null)", "NullCheckTemplate(\"Cat:Toy\", isNull: true)")]
+    [InlineData("db.Animals.Where(a => ((Puppy)a).Collars.Any(c => c.Color == \"red\"))", "CollectionTemplate(\"Dog:Collars\"")]
+    [InlineData("db.Animals.OrderBy(a => ((Cat)a).Toy!.Name)", "\"Cat:Toy.Name\"")]
+    [InlineData("db.Animals.Include(a => (a as Cat)!.Toy)", ", \"Cat:Toy\")")]
+    [InlineData("db.Animals.Include(a => ((Cat)a).Keeper)", ", \"Keeper\")")]
+    [InlineData("db.Animals.Include(a => ((Dog)a).Collars.Where(c => c.Color != \"red\"))", "\"Dog:Collars\", filter)")]
+    [InlineData("db.Keepers.Include(k => k.Animals).ThenInclude(a => (a as Dog)!.Collars)", ", \"Dog:Collars\")")]
+    public void NavigationThroughACast_IsNamedWithItsDeclaringType(string query, string expected)
+    {
+        var run = GeneratorHost.Run(Model + $$"""
+            public static class Queries
+            {
+                public static object Run(ZooDb db) => {{query}}.AsNoTracking().ToList();
+            }
+            """);
+
+        Assert.Empty(run.Diagnostics);
+        Assert.Empty(run.OutputProblems());
+        Assert.Contains(expected, run.Generated(InterceptorEmitter.HintName), StringComparison.Ordinal);
+    }
+
+    // A projection reads the derived type's navigation in SQL, not through the cast in C#, which would throw for the
+    // rows of other types.
+    [Theory]
+    [InlineData("db.Animals.Select(a => (a as Cat)!.Toy)", "\"Cat:Toy\"")]
+    [InlineData("db.Animals.Select(a => new { a.Id, Colors = ((Dog)a).Collars.Select(c => c.Color).ToList() })", "\"Dog:Collars\"")]
+    [InlineData("db.Animals.SelectMany(a => ((Dog)a).Collars, (a, c) => new { a.Name, c.Color })", "\"Dog:Collars\"")]
+    public void ProjectionThroughACast_ReadsTheDerivedNavigation(string query, string expected)
+    {
+        var run = GeneratorHost.Run(Model + $$"""
+            public static class Queries
+            {
+                public static object Run(ZooDb db) => {{query}}.ToList();
+            }
+            """);
+
+        var generated = run.Generated(InterceptorEmitter.HintName);
+        Assert.Empty(run.Diagnostics);
+        Assert.Empty(run.OutputProblems());
+        Assert.Contains(expected, generated, StringComparison.Ordinal);
+        Assert.DoesNotContain("(global::Zoo.Dog)", generated, StringComparison.Ordinal);
+        Assert.DoesNotContain("as global::Zoo.Cat", generated, StringComparison.Ordinal);
+    }
+
+    // A static method of the same class is named with its class once, and the type of a cast stays a type.
     [Fact]
-    public void NavigationThroughACast_IsADiagnostic()
+    public void StaticHelperWithACast_IsCalledInCSharp()
     {
         var run = GeneratorHost.Run(Model + """
             public static class Queries
             {
-                public static object Run(ZooDb db) => db.Animals.Where(a => ((Cat)a).Keeper!.Id == 1).ToList();
+                public static string Describe(Animal animal) => animal.Name;
+
+                public static object Run(ZooDb db) => db.Dogs.Select(d => new { Text = Describe((Animal)d) }).ToList();
             }
             """);
 
-        Assert.Equal("KP2002", Assert.Single(run.Diagnostics).Id);
+        Assert.Empty(run.Diagnostics);
+        Assert.Empty(run.OutputProblems());
+        Assert.Contains("((global::Zoo.Animal)", run.Generated(InterceptorEmitter.HintName), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void IncludeThroughACastOfAnUnrelatedType_IsADiagnostic()
+    {
+        var run = GeneratorHost.Run(Model + """
+            public static class Queries
+            {
+                public static object Run(ZooDb db) => db.Keepers.Include(k => ((object)k as Cat)!.Toy).ToList();
+            }
+            """);
+
+        Assert.Equal("KP1002", Assert.Single(run.Diagnostics).Id);
     }
 
     [Fact]

@@ -1003,7 +1003,10 @@ internal sealed partial class ProjectionTranslator
 
             if (Replacement(expression) is { } code)
             {
-                return SyntaxFactory.ParseExpression(code);
+                // The type of a cast or a type test stays a type.
+                return expression is TypeSyntax && SyntaxFacts.IsInTypeOnlyContext(expression)
+                    ? SyntaxFactory.ParseTypeName(code)
+                    : SyntaxFactory.ParseExpression(code);
             }
 
             return base.Visit(node);
@@ -1135,9 +1138,10 @@ internal sealed partial class ProjectionTranslator
                 INamespaceSymbol @namespace when expression is NameSyntax or MemberAccessExpressionSyntax => "global::" + @namespace.ToDisplayString(),
                 ITypeSymbol type when expression is NameSyntax or MemberAccessExpressionSyntax => translator.NameOf(type, expression),
 
-                // A static method named without its type, from the same class or a using static directive.
+                // A static method named without its type, from the same class or a using static directive. Only the
+                // name's parts are rewritten, such as its type arguments: the name itself would be replaced again.
                 IMethodSymbol { IsStatic: true } method when expression is SimpleNameSyntax name && !IsMemberName(expression)
-                    => translator.NameOf(method.ContainingType, expression) + "." + Visit(name)!.ToFullString(),
+                    => translator.NameOf(method.ContainingType, expression) + "." + base.Visit(name)!.ToFullString(),
                 _ => null,
             };
         }

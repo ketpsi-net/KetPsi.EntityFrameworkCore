@@ -44,7 +44,9 @@ public sealed class SqlServerFixture : IAsyncLifetime
             db.Posts.Local.First(p => p.Id == postId).Labels.Add(labels[labelId]);
         }
 
+        db.Toys.AddRange(SeedData.Toys());
         db.Pets.AddRange(SeedData.Pets());
+        db.Collars.AddRange(SeedData.Collars());
 
         await db.SaveChangesAsync();
     }

@@ -23,6 +23,10 @@ namespace KetPsi.EntityFrameworkCore.Binding;
 /// paths of the join entity's properties that do, through the join at <c>$0</c>, such as <c>$0.PostId</c>.
 /// </param>
 /// <param name="Skip">For a many-to-many navigation, the join entity it goes through; <see langword="null"/> otherwise.</param>
+/// <param name="DeclaringClrType">
+/// For a navigation of a type derived from the entity, such as <c>Cat.Toy</c> of a query of <c>Pet</c>, that type: only
+/// its entities have the navigation. <see langword="null"/> for the entity's own and inherited navigations.
+/// </param>
 internal sealed record BoundNavigation(
     string Name,
     Type ClrType,
@@ -33,8 +37,18 @@ internal sealed record BoundNavigation(
     string? InverseName,
     IReadOnlyList<BoundProperty> SourceKey,
     IReadOnlyList<string> TargetKey,
-    BoundSkipNavigation? Skip = null)
+    BoundSkipNavigation? Skip = null,
+    Type? DeclaringClrType = null)
 {
+    /// <summary>
+    /// The name the entity finds the navigation by, which paths through it use: its name, or for a derived type's
+    /// navigation, the name with that type, such as <c>Cat:Toy</c>.
+    /// </summary>
+    public string PathName { get; } = DeclaringClrType is { } declaring ? BoundEntity.QualifiedName(declaring, Name) : Name;
+
+    /// <summary>Whether <paramref name="entity"/> has the navigation: an entity of another type of the hierarchy has not.</summary>
+    public bool IsDeclaredBy(object entity) => DeclaringClrType is null || DeclaringClrType.IsInstanceOfType(entity);
+
     /// <summary>The join path of a many-to-many navigation's join entity, in the statement that loads its targets.</summary>
     public const string JoinPath = "$0";
 }

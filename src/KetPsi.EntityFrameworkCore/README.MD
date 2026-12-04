@@ -108,8 +108,9 @@ the type its discriminator names, querying a derived type adds the discriminator
 filters, `ExecuteDelete` and `ExecuteUpdate` work across the hierarchy. Type tests read the discriminator: `a is Cat`,
 `a.GetType() == typeof(Dog)`, `OfType<Cat>()` on queries and collection navigations, and `EF.Property<string>(a,
 "Discriminator")`; a derived type's property is read through a cast, such as `((Cat)a).Lives`, in predicates and
-orderings and projections, and `Select(a => a as Cat)` is null for other types. Navigations through a cast and
-`ThenInclude` through `as` are not supported yet.
+orderings and projections, and `Select(a => a as Cat)` is null for other types. A derived type's navigation works
+through a cast too, as in EF Core: `Include(a => (a as Cat)!.Toy)`, `ThenInclude(a => ((Dog)a).Collars)`, and in
+predicates, orderings, projections and `SelectMany`; rows of other types have no related entities.
 
 Value converters work as in EF Core, under Native AOT too: `HasConversion`, `HaveConversion` in `ConfigureConventions`,
 built-in and custom converters. Values sent to SQL and columns read back go through the converter, and structs of your
