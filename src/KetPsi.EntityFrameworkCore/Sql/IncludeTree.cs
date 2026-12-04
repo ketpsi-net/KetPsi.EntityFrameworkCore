@@ -68,9 +68,10 @@ internal sealed class IncludeTree(BoundEntity entity)
             }
         }
 
+        // An owned collection loads with its owner, which takes the include path whether or not it includes anything.
         if (paths.Count == 0)
         {
-            return null;
+            return root.Navigations.Any(static n => n.IsOwned) ? new IncludeTree(root) : null;
         }
 
         paths.Reverse();

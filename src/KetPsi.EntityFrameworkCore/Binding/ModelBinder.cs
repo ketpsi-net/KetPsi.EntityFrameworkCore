@@ -31,7 +31,10 @@ internal static class ModelBinder
     private static BoundEntity Bind(IModel model, Type clrType)
     {
         // FindEntityType(Type) carries trimming annotations that a runtime Type cannot satisfy.
+        // An owned collection's type is named after its owner's navigation; it is found by its CLR type when only one
+        // owner has it.
         var entityType = model.GetEntityTypes().FirstOrDefault(e => e.ClrType == clrType && !e.HasSharedClrType)
+            ?? (model.GetEntityTypes().Where(e => e.ClrType == clrType && e.IsOwned()).ToList() is [var owned] ? owned : null)
             ?? throw new InvalidOperationException(Format(ExceptionMessages.EntityNotInModel, clrType));
         return Bind(entityType);
     }
@@ -48,8 +51,9 @@ internal static class ModelBinder
             throw new NotSupportedException(Format(ExceptionMessages.EntityInheritanceNotSupported, clrType));
         }
 
-        // An owned type is read through its owner, as EF Core queries it.
-        if (entityType.IsOwned())
+        // An owned type is read through its owner, as EF Core queries it: an owned collection in a table of its own is
+        // loaded with it, an owned type in the owner's row is part of the owner's.
+        if (entityType.IsOwned() && !IsOwnedCollection(entityType.FindOwnership()!.PrincipalToDependent!))
         {
             throw new NotSupportedException(Format(ExceptionMessages.OwnedEntityNotSupported, clrType));
         }
@@ -74,7 +78,7 @@ internal static class ModelBinder
             nested.Add(BindComplex(complex, prefix: "", storeObject, clrType, table));
         }
 
-        foreach (var owned in entityType.GetNavigations().Where(static n => n.TargetEntityType.IsOwned()))
+        foreach (var owned in entityType.GetNavigations().Where(static n => n.TargetEntityType.IsOwned() && !IsOwnedCollection(n)))
         {
             nested.Add(BindOwned(owned, prefix: "", storeObject, clrType, table, schema));
         }
@@ -89,15 +93,23 @@ internal static class ModelBinder
             properties,
             GetPrimaryKey(entityType, properties),
             GetFilterKeys(entityType.GetRootType()),
-            [.. entityType.GetNavigations().Where(static n => !n.TargetEntityType.IsOwned()).Select(navigation => BindNavigation(navigation, bound, derived: false)),
+            [.. entityType.GetNavigations().Where(static n => !n.TargetEntityType.IsOwned() || IsOwnedCollection(n)).Select(navigation => BindNavigation(navigation, bound, derived: false)),
                 .. entityType.GetDerivedTypes().SelectMany(static t => t.GetDeclaredNavigations()).Select(navigation => BindNavigation(navigation, bound, derived: true))],
             [.. entityType.GetSkipNavigations().Select(navigation => BindSkipNavigation(navigation, properties))],
             [.. entityType.GetForeignKeys().Concat(entityType.GetDerivedTypes().SelectMany(static t => t.GetDeclaredForeignKeys()))
                 .Where(static fk => fk.PrincipalKey.IsPrimaryKey() && (fk.DependentToPrincipal ?? fk.PrincipalToDependent) is not null)
                 .Select(fk => BindForeignKey(fk, bound))],
             hierarchy,
-            nested);
+            nested,
+            isOwned: entityType.IsOwned());
     }
+
+    /// <summary>An owned collection in a table of its own (<c>OwnsMany</c> without <c>ToJson</c>), which loads with its owner.</summary>
+    private static bool IsOwnedCollection(INavigation navigation)
+        => navigation is { IsCollection: true, TargetEntityType: var owned }
+            && owned.IsOwned()
+            && !IsMappedToJson(owned)
+            && (owned.GetTableName() != navigation.DeclaringEntityType.GetTableName() || owned.GetSchema() != navigation.DeclaringEntityType.GetSchema());
 
     /// <summary>A complex property and the complex properties nested in it, as columns of the owner's table.</summary>
     private static BoundNested BindComplex(IComplexProperty complex, string prefix, StoreObjectIdentifier storeObject, Type clrType, string table)
@@ -217,7 +229,8 @@ internal static class ModelBinder
             navigation.Inverse?.Name,
             [.. sourceKey.Select(key => bound[key])],
             [.. targetKey.Select(static key => key.Name)],
-            DeclaringClrType: derived ? navigation.DeclaringEntityType.ClrType : null);
+            DeclaringClrType: derived ? navigation.DeclaringEntityType.ClrType : null,
+            IsOwned: navigation.TargetEntityType.IsOwned());
     }
 
     private static BoundSkipNavigation BindSkipNavigation(ISkipNavigation navigation, BoundProperty[] properties)

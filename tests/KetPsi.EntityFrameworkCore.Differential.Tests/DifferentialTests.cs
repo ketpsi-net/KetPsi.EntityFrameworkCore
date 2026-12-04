@@ -871,6 +871,16 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("UpdateCustomerCities", ["Hamburg"]);
         cases.Add("UpdateCustomerBalances", []);
         cases.Add("UpdateCustomerFloors", []);
+        cases.Add("CustomersWithPhone", ["home"]);
+        cases.Add("CustomersWithoutPhones", []);
+        cases.Add("CustomerPhoneCounts", []);
+        cases.Add("CustomerHomeNumbers", ["home"]);
+        cases.Add("CustomerPhones", []);
+        cases.Add("CustomerPhonesTracked", []);
+        cases.Add("CustomerPhoneNumbers", []);
+        cases.Add("CustomersPaged", [1, 2]);
+        cases.Add("CustomerSingleTracked", [3]);
+        cases.Add("ShipmentCustomerPhones", []);
         cases.Add("CorrelatedPosts", []);
         cases.Add("CorrelatedPostsDefault", []);
         cases.Add("CorrelatedBelowRating", []);
@@ -950,7 +960,8 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "IncludePostTags()", "IncludeTagPosts()", "IncludeBlogPostsThenTags()", "IncludePostTagsPaged()", "IncludePostLabels()",
         "IncludeLabelPosts()", "SelectPostTagEntities()", "IncludeFilteredPosts(p101)", "IncludeSecondPost()", "IncludeFilteredTags(news)",
         "IncludeFilterAfterTracking()", "IncludeCatToy()", "IncludeDogCollars()", "IncludeShelterPetsThenToy()", "CollarsIncludeDogThenShelter()",
-        "CatsOfTypeIncludeToy()", "PetToys()", "CorrelatedEntities()", "NavigationFirstPosts()", "RightJoinEntities()", "CustomersTracked()", "ShipmentsWithCustomer()", "CustomerFirstTracked()",
+        "CatsOfTypeIncludeToy()", "PetToys()", "CorrelatedEntities()", "NavigationFirstPosts()", "RightJoinEntities()", "CustomersTracked()", "ShipmentsWithCustomer()", "CustomerFirstTracked()", "CustomersPaged(1, 2)", "CustomerSingleTracked(3)",
+        "ShipmentCustomerPhones()",
     };
 
     // Queries whose results have a defined order; other results are compared sorted by Id.
@@ -1187,15 +1198,18 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         Collar c => string.Create(CultureInfo.InvariantCulture, $"{c.Id}|{c.DogId}|{c.Color}"),
         Customer c => string.Create(
             CultureInfo.InvariantCulture,
-            $"{c.Id}|{c.Name}|{AddressValues(c.Home)}|{c.Balance.Amount:0.00} {c.Balance.Currency}|{(c.Work is { } w ? LocationValues(w) : "no work")}"),
+            $"{c.Id}|{c.Name}|{AddressValues(c.Home)}|{c.Balance.Amount:0.00} {c.Balance.Currency}|{(c.Work is { } w ? LocationValues(w) : "no work")}|phones {(c.Phones is null ? "null" : c.Phones.GetType().Name + "[" + string.Join(",", c.Phones.Select(PhoneValues)) + "]")}"),
         Shipment s => string.Create(CultureInfo.InvariantCulture, $"{s.Id}|{s.CustomerId}|{AddressValues(s.ShipTo)}"),
         Location l => LocationValues(l),
+        Phone p => PhoneValues(p),
         _ => throw new ArgumentException(entity.GetType().Name, nameof(entity)),
     };
 
     private static string AddressValues(Address? a) => a is null ? "null" : $"{a.Street}, {a.City}, {(a.Country is null ? "null" : a.Country.Code + " " + a.Country.Name)}";
 
     private static string LocationValues(Location l) => string.Create(CultureInfo.InvariantCulture, $"{l.City} floor {l.Floor}");
+
+    private static string PhoneValues(Phone p) => p.Number + " " + p.Kind;
 
     /// <summary>Describes the entities reachable from the results, each once, numbered in the order they are reached.</summary>
     private sealed class Graph

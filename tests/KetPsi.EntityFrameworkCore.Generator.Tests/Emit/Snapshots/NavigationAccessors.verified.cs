@@ -55,9 +55,6 @@ namespace KetPsi.EntityFrameworkCore.Generated
         private static readonly string[] Names =
         [
             "Id",
-            "Favorite.<present>",
-            "Favorite.Id",
-            "Favorite.OwnerId",
         ];
 
         public global::System.Collections.Generic.IReadOnlyList<string> PropertyNames => Names;
@@ -69,24 +66,8 @@ namespace KetPsi.EntityFrameworkCore.Generated
             {
                 entity.Id = reader.GetInt32(ordinals[0]);
             }
-            if (ordinals[1] != -1 && (ordinals[1] < 0 || !reader.IsDBNull(ordinals[1])))
-            {
-                var __kp_Favorite = new global::Nav.Item();
-                if (ordinals[2] >= 0)
-                {
-                    __kp_Favorite.Id = reader.GetInt32(ordinals[2]);
-                }
-                if (ordinals[3] >= 0)
-                {
-                    __kp_Favorite.OwnerId = reader.GetInt32(ordinals[3]);
-                }
-                Set___kp_Favorite(entity, __kp_Favorite);
-            }
             return entity;
         }
-
-        [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "set_Favorite")]
-        private static extern void Set___kp_Favorite(global::Nav.Owner entity, global::Nav.Item value);
     }
 
     file sealed class Nav_Unrelated_Reader : global::KetPsi.EntityFrameworkCore.Infrastructure.IEntityReader<global::Nav.Unrelated>

@@ -73,6 +73,27 @@ public static partial class Queries
     public static object UpdateCustomerFloors(DiffDb db)
         => UpdatedCustomers(db, () => db.Customers.Where(c => c.Work!.City == "Paris").ExecuteUpdate(s => s.SetProperty(c => c.Work!.Floor, 9)));
 
+    public static List<int> CustomersWithPhone(DiffDb db, string kind) => db.Customers.Where(c => c.Phones.Any(p => p.Kind == kind)).Select(c => c.Id).ToList();
+
+    public static List<int> CustomersWithoutPhones(DiffDb db) => db.Customers.Where(c => !c.Phones.Any()).Select(c => c.Id).ToList();
+
+    public static object CustomerPhoneCounts(DiffDb db) => db.Customers.Select(c => new { c.Id, Count = c.Phones.Count }).ToList();
+
+    public static object CustomerHomeNumbers(DiffDb db, string kind)
+        => db.Customers.Select(c => new { c.Id, Numbers = c.Phones.Where(p => p.Kind == kind).Select(p => p.Number).ToList() }).ToList();
+
+    public static object CustomerPhones(DiffDb db) => db.Customers.AsNoTracking().Select(c => new { c.Id, c.Phones }).ToList();
+
+    public static object CustomerPhonesTracked(DiffDb db) => db.Customers.Select(c => new { c.Id, c.Phones }).ToList();
+
+    public static object CustomerPhoneNumbers(DiffDb db) => db.Customers.SelectMany(c => c.Phones, (c, p) => new { c.Id, p.Number }).ToList();
+
+    public static List<Customer> CustomersPaged(DiffDb db, int skip, int take) => db.Customers.OrderBy(c => c.Id).Skip(skip).Take(take).ToList();
+
+    public static Customer CustomerSingleTracked(DiffDb db, int id) => db.Customers.Single(c => c.Id == id);
+
+    public static List<Shipment> ShipmentCustomerPhones(DiffDb db) => db.Shipments.Include(s => s.Customer).OrderBy(s => s.Id).ToList();
+
     private static object UpdatedCustomers(DiffDb db, Func<int> update)
     {
         using var transaction = db.Database.BeginTransaction();

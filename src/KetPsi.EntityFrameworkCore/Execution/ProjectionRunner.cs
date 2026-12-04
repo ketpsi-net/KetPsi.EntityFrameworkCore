@@ -359,6 +359,12 @@ internal static class ProjectionRunner
         bool isAsync,
         CancellationToken cancellationToken)
     {
+        // Owned entities can't be tracked without their owner, as EF Core says.
+        if (loader.IsTracking && collection.Projection.EntityPaths.Contains("") && bind(collection.Navigation.TargetClrType).IsOwned)
+        {
+            throw new InvalidOperationException(ExceptionMessages.OwnedProjectedWhenTracking);
+        }
+
         // A parent without a key, such as one through a missing optional reference, has no elements.
         var keys = new Dictionary<object?[], List<IList>>(KeyReader.Comparer);
         foreach (var (key, items) in parents)

@@ -17,10 +17,10 @@ internal static class ModelConfigurationAnalyzer
 
     private static readonly HashSet<string> ConverterMethods = new(StringComparer.Ordinal) { "HasConversion", "HaveConversion" };
 
-    // Complex types and owned types in their owner's table are read; owned collections and JSON columns not yet.
+    // Complex types and owned types are read; JSON columns not yet.
     private static readonly HashSet<string> OwnedOrComplexMethods = new(StringComparer.Ordinal)
     {
-        "OwnsMany", "ComplexCollection", "ToJson",
+        "ComplexCollection", "ToJson",
     };
 
     public static bool IsCandidate(SyntaxNode node, CancellationToken cancellationToken) => node switch

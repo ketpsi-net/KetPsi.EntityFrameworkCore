@@ -304,6 +304,14 @@ public sealed class Location
     public int Floor { get; set; }
 }
 
+/// <summary>An owned collection in a table of its own, loaded with its owner.</summary>
+public sealed class Phone
+{
+    public string Number { get; set; } = "";
+
+    public string Kind { get; set; } = "";
+}
+
 public sealed class Customer
 {
     public int Id { get; set; }
@@ -315,6 +323,8 @@ public sealed class Customer
     public Money Balance { get; set; }
 
     public Location? Work { get; set; }
+
+    public List<Phone> Phones { get; set; } = [];
 }
 
 /// <summary>A complex property of an entity that has a navigation to another entity with one.</summary>
@@ -579,6 +589,12 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
                 b.Property(m => m.Currency).HasMaxLength(3);
             });
             c.OwnsOne(x => x.Work, w => w.Property(l => l.City).HasMaxLength(20));
+            c.OwnsMany(x => x.Phones, p =>
+            {
+                p.ToTable("Phones", "diff");
+                p.Property(x => x.Number).HasMaxLength(10);
+                p.Property(x => x.Kind).HasMaxLength(10);
+            });
         });
         modelBuilder.Entity<Shipment>(s =>
         {

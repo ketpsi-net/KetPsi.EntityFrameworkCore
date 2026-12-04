@@ -11,7 +11,10 @@ namespace KetPsi.EntityFrameworkCore.Generated
         {
             global::KetPsi.EntityFrameworkCore.Infrastructure.SqlDialects.Register(global::KetPsi.EntityFrameworkCore.SqlServer.SqlServerDialect.Instance);
             global::KetPsi.EntityFrameworkCore.Infrastructure.EntityReaders.Register(new App_Article_Reader());
+            global::KetPsi.EntityFrameworkCore.Infrastructure.EntityReaders.Register(new App_Comment_Reader());
             global::KetPsi.EntityFrameworkCore.Infrastructure.EntityReaders.Register(new App_Hidden_Reader());
+            global::KetPsi.EntityFrameworkCore.Infrastructure.EntityNavigations.Register(new App_Article_Author_Navigation());
+            global::KetPsi.EntityFrameworkCore.Infrastructure.EntityNavigations.Register(new App_Article_Comments_Navigation());
         }
     }
 
@@ -145,6 +148,26 @@ namespace KetPsi.EntityFrameworkCore.Generated
         private static extern void SetCreatedAt(global::App.EntityBase entity, global::System.DateTime value);
     }
 
+    file sealed class App_Comment_Reader : global::KetPsi.EntityFrameworkCore.Infrastructure.IEntityReader<global::App.Comment>
+    {
+        private static readonly string[] Names =
+        [
+            "Id",
+        ];
+
+        public global::System.Collections.Generic.IReadOnlyList<string> PropertyNames => Names;
+
+        public global::App.Comment Read(global::System.Data.Common.DbDataReader reader, global::System.ReadOnlySpan<int> ordinals)
+        {
+            var entity = new global::App.Comment();
+            if (ordinals[0] >= 0)
+            {
+                entity.Id = reader.GetInt32(ordinals[0]);
+            }
+            return entity;
+        }
+    }
+
     file sealed class App_Hidden_Reader : global::KetPsi.EntityFrameworkCore.Infrastructure.IEntityReader<global::App.Hidden>
     {
         private static readonly string[] Names =
@@ -166,5 +189,54 @@ namespace KetPsi.EntityFrameworkCore.Generated
 
         [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Constructor)]
         private static extern global::App.Hidden CreateEntity();
+    }
+
+    file sealed class App_Article_Author_Navigation : global::KetPsi.EntityFrameworkCore.Infrastructure.INavigationAccessor
+    {
+        public global::System.Type EntityType => typeof(global::App.Article);
+
+        public string NavigationName => "Author";
+
+        public void SetReference(object entity, object? value)
+        {
+            ((global::App.Article)entity).Author = (global::App.Author)value!;
+        }
+
+        public void EnsureCollection(object entity)
+        {
+            throw new global::System.NotSupportedException("App.Article.Author is not a collection.");
+        }
+
+        public void AddToCollection(object entity, object item)
+        {
+            throw new global::System.NotSupportedException("App.Article.Author is not a collection.");
+        }
+    }
+
+    file sealed class App_Article_Comments_Navigation : global::KetPsi.EntityFrameworkCore.Infrastructure.INavigationAccessor
+    {
+        public global::System.Type EntityType => typeof(global::App.Article);
+
+        public string NavigationName => "Comments";
+
+        public void SetReference(object entity, object? value)
+        {
+            throw new global::System.NotSupportedException("App.Article.Comments cannot be set.");
+        }
+
+        public void EnsureCollection(object entity)
+        {
+            var target = (global::App.Article)entity;
+            if (target.Comments is null)
+            {
+                target.Comments = new global::System.Collections.Generic.List<global::App.Comment>();
+            }
+        }
+
+        public void AddToCollection(object entity, object item)
+        {
+            EnsureCollection(entity);
+            ((global::System.Collections.Generic.ICollection<global::App.Comment>)((global::App.Article)entity).Comments!).Add((global::App.Comment)item);
+        }
     }
 }

@@ -14,6 +14,10 @@ namespace KetPsi.EntityFrameworkCore.Generator.Model;
 /// The properties that can be complex types or owned types stored in the entity's row: classes and structs that are
 /// not scalars or collections. Which ones EF Core maps is decided at runtime from the model.
 /// </param>
+/// <param name="OwnedCollections">
+/// How to read the element types of its collection navigations, which can be owned collections: EF Core loads those
+/// with their owner, so they need readers without being entities of their own. Elements that are entities are skipped.
+/// </param>
 /// <param name="IsAbstract">
 /// Whether the type is abstract: the base of a hierarchy whose derived entities are read instead, or an error when no
 /// entity derives from it.
@@ -26,7 +30,8 @@ internal sealed record EntityShape(
     EquatableArray<DiagnosticInfo> Diagnostics,
     EquatableArray<NavigationShape> Navigations = default,
     bool IsAbstract = false,
-    EquatableArray<NestedShape> Nested = default)
+    EquatableArray<NestedShape> Nested = default,
+    EquatableArray<EntityShape> OwnedCollections = default)
 {
     /// <summary>Whether a reader can be generated: the entity can be constructed and every property read.</summary>
     public bool CanRead => Construction != Construction.None && Diagnostics.Count == 0;

@@ -157,8 +157,26 @@ public sealed class ModelBinderTests
     }
 
     [Fact]
-    public void GetEntity_OwnedCollection_Throws()
-        => Assert.Throws<NotSupportedException>(Bind<OwnedCollectionContext, Contact>);
+    public void GetEntity_OwnedCollection_IsAnOwnedNavigation_AndItsTypeAnOwnedEntity()
+    {
+        using var db = new OwnedCollectionContext();
+        var contact = ModelBinder.GetEntity(db.Model, typeof(Contact));
+
+        var addresses = Assert.Single(contact.Navigations);
+        Assert.True(addresses is { IsOwned: true, IsCollection: true });
+        Assert.Empty(contact.Nested);
+        var address = ModelBinder.GetEntity(db.Model, typeof(Address));
+        Assert.True(address.IsOwned);
+        Assert.Equal(["ContactId", "Id"], address.PrimaryKey!.Select(p => p.Name));
+    }
+
+    [Fact]
+    public void GetEntity_OwnedTypeInItsOwnersRow_Throws()
+    {
+        using var db = new OwnedContext();
+
+        Assert.Throws<NotSupportedException>(() => ModelBinder.GetEntity(db.Model, typeof(Address)));
+    }
 
     [Fact]
     public void GetEntity_MappedToView_Throws()

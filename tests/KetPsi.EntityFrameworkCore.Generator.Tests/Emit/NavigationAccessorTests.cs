@@ -44,6 +44,7 @@ public sealed class NavigationAccessorTests
         public sealed class NavDb : DbContext
         {
             public DbSet<Owner> Owners => Set<Owner>();
+            public DbSet<Item> Items => Set<Item>();
             public DbSet<Unrelated> Unrelated => Set<Unrelated>();
         }
 
@@ -78,6 +79,8 @@ public sealed class NavigationAccessorTests
         Assert.Empty(Compiled.Value.Run.OutputProblems());
     }
 
+    // A collection of a type that is not a known entity can be an owned collection, which loads with its owner; one of
+    // an entity is set only when it is included.
     [Fact]
     public void Accessors_OnlyForEntitiesOnEitherSideOfAnInclude()
     {

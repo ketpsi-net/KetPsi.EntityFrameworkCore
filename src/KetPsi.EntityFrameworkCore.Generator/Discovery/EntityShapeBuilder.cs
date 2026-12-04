@@ -15,6 +15,9 @@ internal static class EntityShapeBuilder
     private const string ReaderSuffix = "_Reader";
 
     public static EntityShape Build(INamedTypeSymbol entity, Compilation compilation, LocationInfo fallbackLocation)
+        => Build(entity, compilation, fallbackLocation, withOwnedCollections: true);
+
+    private static EntityShape Build(INamedTypeSymbol entity, Compilation compilation, LocationInfo fallbackLocation, bool withOwnedCollections)
     {
         var typeName = EntityDiscovery.TypeName(entity);
         var diagnostics = new List<DiagnosticInfo>();
@@ -29,6 +32,7 @@ internal static class EntityShapeBuilder
         var properties = new List<PropertyShape>();
         var navigations = new List<NavigationShape>();
         var nested = new List<NestedShape>();
+        var ownedCollections = new List<EntityShape>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var type = entity; type is not null && type.SpecialType != SpecialType.System_Object; type = type.BaseType)
         {
@@ -47,6 +51,13 @@ internal static class EntityShapeBuilder
                 else if (BuildNavigation(property, compilation) is { } navigation)
                 {
                     navigations.Add(navigation);
+
+                    // A collection of a class that is no entity is an owned collection, read with its owner.
+                    if (withOwnedCollections && IsCollectionNavigation(property.Type) && NavigationTarget(property.Type) is { } element
+                        && !SymbolEqualityComparer.Default.Equals(element, entity))
+                    {
+                        ownedCollections.Add(Build(element, compilation, fallbackLocation, withOwnedCollections: false));
+                    }
                 }
 
                 // A class can be a navigation or a complex or owned type, and a struct a converted scalar or a complex
@@ -66,7 +77,8 @@ internal static class EntityShapeBuilder
             diagnostics.ToEquatableArray(),
             navigations.ToEquatableArray(),
             entity.IsAbstract,
-            nested.ToEquatableArray());
+            nested.ToEquatableArray(),
+            ownedCollections.ToEquatableArray());
     }
 
     // Nesting deeper than this is not followed; it is also where a cycle of references ends.

@@ -144,8 +144,8 @@ internal static class DiagnosticDescriptors
 
     public static readonly DiagnosticDescriptor OwnedOrComplexNotSupported = Error(
         "KP3003",
-        "Owned collection or JSON mapping not supported",
-        "'{0}' configures an owned collection or a JSON column, which KetPsi.EntityFrameworkCore does not support yet");
+        "JSON mapping not supported",
+        "'{0}' configures a JSON column or a complex collection, which KetPsi.EntityFrameworkCore does not support yet");
 
     public static readonly DiagnosticDescriptor QueryFilterNotTranslatable = Error(
         "KP3005",

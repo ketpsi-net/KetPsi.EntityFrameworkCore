@@ -31,9 +31,15 @@ public sealed class ComplexTypeGenerationTests
             public int Floor { get; set; }
         }
 
+        public sealed class Phone
+        {
+            public string Number { get; set; } = "";
+        }
+
         public sealed class Customer
         {
             public int Id { get; set; }
+            public List<Phone> Phones { get; set; } = [];
             public Address Home { get; set; } = new();
             public Money Balance { get; set; }
             public Location? Work { get; set; }
@@ -57,6 +63,7 @@ public sealed class ComplexTypeGenerationTests
                     c.ComplexProperty(x => x.Home, h => h.ComplexProperty(a => a.Country));
                     c.ComplexProperty(x => x.Balance);
                     c.OwnsOne(x => x.Work);
+                    c.OwnsMany(x => x.Phones);
                 });
         }
 
@@ -77,6 +84,17 @@ public sealed class ComplexTypeGenerationTests
 
         Assert.Contains("__kp_Home.Country = __kp_Home_Country;", readers, StringComparison.Ordinal);
         Assert.Contains("entity.Balance = __kp_Balance;", readers, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void OwnedCollection_GetsAReaderAndItsOwnerAnAccessor()
+    {
+        var run = Run("db.Customers.ToList()");
+
+        var readers = run.Generated(ReaderEmitter.HintName);
+        Assert.Empty(run.Diagnostics);
+        Assert.Contains("file sealed class Shop_Phone_Reader", readers, StringComparison.Ordinal);
+        Assert.Contains("Shop_Customer_Phones_Navigation", readers, StringComparison.Ordinal);
     }
 
     [Fact]

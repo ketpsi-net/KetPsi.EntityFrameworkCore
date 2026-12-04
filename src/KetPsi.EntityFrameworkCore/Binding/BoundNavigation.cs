@@ -23,6 +23,10 @@ namespace KetPsi.EntityFrameworkCore.Binding;
 /// paths of the join entity's properties that do, through the join at <c>$0</c>, such as <c>$0.PostId</c>.
 /// </param>
 /// <param name="Skip">For a many-to-many navigation, the join entity it goes through; <see langword="null"/> otherwise.</param>
+/// <param name="IsOwned">
+/// Whether it is an owned collection in a table of its own, which EF Core always loads with its owner, as if it were
+/// included.
+/// </param>
 /// <param name="DeclaringClrType">
 /// For a navigation of a type derived from the entity, such as <c>Cat.Toy</c> of a query of <c>Pet</c>, that type: only
 /// its entities have the navigation. <see langword="null"/> for the entity's own and inherited navigations.
@@ -38,7 +42,8 @@ internal sealed record BoundNavigation(
     IReadOnlyList<BoundProperty> SourceKey,
     IReadOnlyList<string> TargetKey,
     BoundSkipNavigation? Skip = null,
-    Type? DeclaringClrType = null)
+    Type? DeclaringClrType = null,
+    bool IsOwned = false)
 {
     /// <summary>
     /// The name the entity finds the navigation by, which paths through it use: its name, or for a derived type's

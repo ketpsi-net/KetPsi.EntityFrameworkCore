@@ -213,8 +213,12 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
         }
 
         // Many-to-many join entities are read when tracking queries track their rows; one that can't be read stays silent.
+        // So are the elements of owned collections, which load with their owner.
+        var names = new HashSet<string>(model.Names, StringComparer.Ordinal);
+        var owned = entities.SelectMany(static e => e.OwnedCollections).Where(o => o.CanRead && !names.Contains(o.TypeName)).ToList();
         var readable = entities.Where(static e => e.CanRead)
             .Concat(joins.Where(static j => j.CanRead))
+            .Concat(owned)
             .GroupBy(static e => e.TypeName, StringComparer.Ordinal)
             .Select(static g => g.First())
             .OrderBy(static e => e.TypeName, StringComparer.Ordinal)
@@ -224,7 +228,15 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
             return;
         }
 
-        context.AddSource(ReaderEmitter.HintName, ReaderEmitter.Emit(readable, references.HasSqlServer, NavigationEntities(sites, derived), model.Names));
+        // An owner sets its owned collection, and an owned element its owner back, through accessors.
+        var navigationEntities = NavigationEntities(sites, derived)
+            .Concat(entities.Where(e => e.Navigations.Any(n => n.ElementTypeName is { } element && !names.Contains(element))))
+            .Concat(owned.Where(static o => o.Navigations.Count > 0))
+            .GroupBy(static e => e.TypeName, StringComparer.Ordinal)
+            .Select(static g => g.First())
+            .OrderBy(static e => e.TypeName, StringComparer.Ordinal)
+            .ToList();
+        context.AddSource(ReaderEmitter.HintName, ReaderEmitter.Emit(readable, references.HasSqlServer, navigationEntities, model.Names));
     }
 
     /// <summary>

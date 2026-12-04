@@ -189,7 +189,21 @@ internal static class SeedData
     ];
 
     private static Customer Customer(int id, string name, string street, string city, string code, string country, decimal amount, string currency, Location? work)
-        => new() { Id = id, Name = name, Home = Address(street, city, code, country), Balance = new Money { Amount = amount, Currency = currency }, Work = work };
+        => new()
+        {
+            Id = id,
+            Name = name,
+            Home = Address(street, city, code, country),
+            Balance = new Money { Amount = amount, Currency = currency },
+            Work = work,
+            Phones = id switch
+            {
+                1 => [new Phone { Number = "111", Kind = "mobile" }, new Phone { Number = "222", Kind = "home" }],
+                2 => [new Phone { Number = "333", Kind = "home" }],
+                3 => [new Phone { Number = "444", Kind = "home" }, new Phone { Number = "555", Kind = "work" }, new Phone { Number = "666", Kind = "mobile" }],
+                _ => [],
+            },
+        };
 
     private static Address Address(string street, string city, string code, string country)
         => new() { Street = street, City = city, Country = new Country { Code = code, Name = country } };
