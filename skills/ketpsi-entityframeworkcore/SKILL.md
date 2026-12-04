@@ -232,7 +232,13 @@ var blogs = await db.Blogs
   so changing the collection and calling `SaveChanges` adds and removes them: a join entity class
   (`UsingEntity<PostTag>(...)`) gets a generated reader in the project that configures it, and a join without a class
   is tracked as EF Core's `Dictionary<string, object>`.
-- Not supported (KP1002): filtered includes (`Include(b => b.Posts.Where(...))`), chains in one lambda
+- Filtered includes work as in EF Core, in `Include` and `ThenInclude`, one-to-many and many-to-many:
+  `Include(b => b.Posts.Where(p => p.IsPublic).OrderByDescending(p => p.Views).ThenBy(p => p.Id).Skip(1).Take(3))`.
+  The operators come in that order, each optional; values and counts can be captured variables. `Skip` and `Take`
+  apply per parent, and the children come in the filter's order. With tracking, children the context already tracks
+  stay in the collection, as EF Core's fix-up leaves them. The same filter on one navigation twice is fine; two
+  different ones throw EF Core's "Only one unique filter per navigation is allowed".
+- Not supported (KP1002): other operators in an include (`Distinct`, `Where` after `Take`), chains in one lambda
   (`Include(p => p.Blog.Owner)`, use `ThenInclude`), and string paths (`Include("Posts")`).
 - `Where` and `OrderBy` through a navigation share the join with an included reference on the same path.
 
@@ -552,7 +558,7 @@ Same behavior as EF Core:
 |----|-----|
 | KP0002 | Keep `KetPsi.EntityFrameworkCore.Generated` in `InterceptorsNamespaces` |
 | KP1001 | Rewrite without the operator, or load and finish in memory after `ToList()` |
-| KP1002 | Include one navigation per lambda, chain with `ThenInclude`, filter collections in a separate query |
+| KP1002 | Include one navigation per lambda, chain with `ThenInclude`; filter with `Where`, then `OrderBy`/`ThenBy`, then `Skip`/`Take` |
 | KP1004 | Make the `SqlQuery<T>` result a scalar, or a class or record of column properties without navigations, constructible by generated code |
 | KP1005 | Write the lambda inline at the call |
 | KP1006 | Use the plain overload (no comparer, no index, no default value) |

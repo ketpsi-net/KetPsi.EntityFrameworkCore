@@ -152,6 +152,11 @@ internal static class ExceptionMessages
         "The group predicate reads operand '{0}', but there are {1} operand(s).";
 
     // EF Core's own message, so no-tracking queries with a cycle fail the same way.
+    public const string MultipleIncludeFilters =
+        "The filters '{0}' and '{1}' have both been configured on the same included navigation. Only one unique filter per navigation is allowed. For more information on including related data, see https://go.microsoft.com/fwlink/?LinkID=746393.";
+
+    public const string IncludeFilterOnReference = "The navigation '{0}.{1}' is a reference; only a collection navigation can be filtered in an include.";
+
     public const string IncludeWithCycle =
         "The Include path '{0}->{1}' results in a cycle. Cycles are not allowed in no-tracking queries; either use a " +
         "tracking query or remove the cycle.";

@@ -244,10 +244,30 @@ internal sealed class SqlBuilder
 
         builder.State.Predicates.Add(builder.RenderKeyMatch(branch.Navigation.TargetKey, parentKeys));
 
-        // Children are grouped by parent in memory; within a parent they come in key order, as with EF Core.
+        // A filtered include's Where and orderings apply to the children; its paging is applied per parent while reading.
+        var root = new RootNode(entity.ClrType);
+        if (branch.Filter is { } filter)
+        {
+            if (filter.Predicate is { } predicate)
+            {
+                builder.Apply(new WhereNode(root, predicate, [.. filter.Values]));
+            }
+
+            for (var i = 0; i < filter.Orderings.Count; i++)
+            {
+                builder.Apply(new OrderNode(root, filter.Orderings[i].PropertyPath, filter.Orderings[i].Descending, isThenBy: i > 0));
+            }
+        }
+
+        // Children are grouped by parent in memory; within a parent they come in the filter's order, then key order, as
+        // with EF Core.
         foreach (var key in entity.PrimaryKey ?? [])
         {
-            builder.State.Ordering.Add(new Ordering(builder.RootColumn(key, builder.State.Alias), Descending: false));
+            var column = builder.RootColumn(key, builder.State.Alias);
+            if (!builder.State.Ordering.Exists(o => o.Column.Sql == column.Sql))
+            {
+                builder.State.Ordering.Add(new Ordering(column, Descending: false));
+            }
         }
 
         var joinAlias = skip is null ? null : builder.State.Targets[BoundNavigation.JoinPath].Alias;

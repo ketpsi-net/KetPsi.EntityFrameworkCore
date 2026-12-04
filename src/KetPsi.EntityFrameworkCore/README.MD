@@ -126,6 +126,8 @@ References are joined into the query (`INNER JOIN` when required, `LEFT JOIN` wh
 is loaded with one more statement that matches the keys of the parents already read, so paging and filters on the
 parent apply exactly. A collection `Include` appends the key to the ordering, as EF Core does. Tracking, no-tracking
 and identity-resolution queries connect the entities the way EF Core does, and included collections are never null.
+Filtered includes (`Include(b => b.Posts.Where(...).OrderBy(...).Take(3))`) filter, order and page each parent's
+children, as EF Core does.
 
 ### Projection
 
@@ -235,7 +237,7 @@ KetPsi itself produces no trim or AOT warnings. EF Core still needs a few things
 | KP0001 | The generator failed on a call (please report it) |
 | KP0002 | Interceptors are not enabled for `KetPsi.EntityFrameworkCore.Generated` |
 | KP1001 | Query operator not supported |
-| KP1002 | Include path not supported: filtered include, a chain in one lambda, or a string path |
+| KP1002 | Include path not supported: a filter with other operators than Where, OrderBy, ThenBy, Skip and Take in that order, a chain in one lambda, or a string path |
 | KP1004 | `SqlQuery<T>` result type not supported: navigations, a collection, or no constructor generated code can use |
 | KP1005 | A lambda must be written at the call site |
 | KP1006 | Operator overload not supported |

@@ -227,6 +227,12 @@ internal static class InterceptorEmitter
             return;
         }
 
+        if (site.Operator is OperatorKind.Include or OperatorKind.ThenInclude && site.Include?.Filter is { } includeFilter)
+        {
+            WriteFilteredInclude(writer, site, includeFilter, source, fallback, template);
+            return;
+        }
+
         if (site.Operator == OperatorKind.Find)
         {
             // Find is a method of the set, so there is no other source to fall back for.
@@ -593,6 +599,31 @@ internal static class InterceptorEmitter
     }
 
     private const string NoKeys = "global::System.Array.Empty<string>()";
+
+    // A filtered include: the filter's values and counts are computed from the include lambda's captures.
+    private static void WriteFilteredInclude(CodeWriter writer, CallSite site, IncludeFilterModel filter, string source, string fallback, string template)
+    {
+        var parameters = site.Signature!.Parameters;
+        var include = site.Include!;
+        writer
+            .Open($"if (!{SqlQuery}.IsInterceptable({source}))")
+            .Line($"return {fallback};")
+            .Close()
+            .Line()
+            .Line($"var {CapturedValueWriter.Captures} = {CapturedValues}.ReadAll({parameters[1].Name});");
+        var predicate = filter.Predicate is null ? "null" : template;
+        var values = filter.Predicate is { } condition ? Values(condition) : NoValues;
+        var orderings = filter.Orderings.Count == 0
+            ? "global::System.Array.Empty<global::KetPsi.EntityFrameworkCore.Infrastructure.CollectionOrdering>()"
+            : $"new global::KetPsi.EntityFrameworkCore.Infrastructure.CollectionOrdering[] {{ {string.Join(", ", filter.Orderings)} }}";
+        var text = filter.Text.Replace("\\", "\\\\").Replace("\"", "\\\"");
+        writer
+            .Line($"var filter = new global::KetPsi.EntityFrameworkCore.Infrastructure.IncludeFilter(\"{text}\", {predicate}, {values}, {orderings}, {Count(filter.Skip)}, {Count(filter.Take)});")
+            .Line($"return {SqlQuery}.{site.Operator}<{site.ElementType}, {include.PropertyTypeName}>({source}, \"{include.Navigation}\", filter);")
+            .Close();
+
+        static string Count(string? code) => code is null ? "null" : $"(int?)({code})";
+    }
 
     private static void WriteProjected(CodeWriter writer, CallSite site, string source, string fallback, string template)
     {

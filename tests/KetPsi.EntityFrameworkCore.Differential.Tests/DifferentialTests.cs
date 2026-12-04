@@ -809,6 +809,16 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("SelectManyPostTagsFiltered", ["news"]);
         cases.Add("SelectManyPostLabelIds", []);
         cases.Add("PostsWithLabel", ["featured"]);
+        cases.Add("IncludeFilteredPosts", ["p101"]);
+        cases.Add("IncludeFilteredPostsNoTracking", ["p101"]);
+        cases.Add("IncludeLastPost", []);
+        cases.Add("IncludeSecondPost", []);
+        cases.Add("IncludePostsAfterFirst", [1]);
+        cases.Add("IncludeFilteredPostsThenComments", [101]);
+        cases.Add("IncludePostsThenFilteredComments", ["c1"]);
+        cases.Add("IncludeFilteredTags", ["news"]);
+        cases.Add("IncludeSameFilterTwice", []);
+        cases.Add("IncludeFilterAfterTracking", []);
 
 #if NET10_0_OR_GREATER
         // .NET 10 added LeftJoin.
@@ -858,7 +868,8 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "BlogsWithPostsTracked()", "BlogsAndPostsTracked()", "UpdateTrackedGadget()",
         "PetsTracked()", "PetsAsCatsTracked()", "SheltersWithPetsTracked()", "LeftJoinEntitiesTracked()", "SelectManyPosts()", "SelectManyTracked()",
         "IncludePostTags()", "IncludeTagPosts()", "IncludeBlogPostsThenTags()", "IncludePostTagsPaged()", "IncludePostLabels()",
-        "IncludeLabelPosts()", "SelectPostTagEntities()",
+        "IncludeLabelPosts()", "SelectPostTagEntities()", "IncludeFilteredPosts(p101)", "IncludeSecondPost()", "IncludeFilteredTags(news)",
+        "IncludeFilterAfterTracking()",
     };
 
     // Queries whose results have a defined order; other results are compared sorted by Id.

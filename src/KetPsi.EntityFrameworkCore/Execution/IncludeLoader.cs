@@ -148,8 +148,22 @@ internal sealed class IncludeLoader
                 var foreignKey = skip is null
                     ? new KeyReader(load.Branch.Target.Entity, ForeignKeyProperties(load.Branch), offset: 0)
                     : new KeyReader(skip.Join, [.. skip.JoinSourceKey.Select(skip.Join.GetProperty)], statement.JoinOffset);
+                // A filtered include's Skip and Take keep a window of each parent's children, in their order.
+                var filter = load.Branch.Filter is { IsPaged: true } paged ? paged : null;
+                var counts = filter is null ? null : new Dictionary<object?[], int>(KeyReader.Comparer);
                 await ReadAsync(statement.Statement, row =>
                 {
+                    if (counts is not null)
+                    {
+                        var parentKey = foreignKey.Read(row);
+                        counts.TryGetValue(parentKey, out var index);
+                        counts[parentKey] = index + 1;
+                        if (index < (filter!.Skip ?? 0) || filter.Take is { } take && index >= (filter.Skip ?? 0) + take)
+                        {
+                            return;
+                        }
+                    }
+
                     var entities = ReadRow(childPlan, row);
                     var child = entities[0]!;
                     childPlan.CollectParents(row, entities);

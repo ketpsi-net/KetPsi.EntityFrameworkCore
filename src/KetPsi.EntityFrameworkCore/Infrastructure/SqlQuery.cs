@@ -120,12 +120,45 @@ public static class SqlQuery
         return new IncludableSqlQueryable<T, TProperty>(query.Context, new IncludeNode(query.Tail, [navigationName]));
     }
 
+    /// <summary>Appends <c>Include</c> of a collection navigation with a filter, such as <c>b =&gt; b.Posts.Where(...).Take(3)</c>.</summary>
+    /// <param name="source">The query.</param>
+    /// <param name="navigationName">The collection navigation the filter starts from.</param>
+    /// <param name="filter">The operators on the collection.</param>
+    public static IIncludableQueryable<T, TProperty> Include<[DynamicallyAccessedMembers(EntityMembers.Required)] T, TProperty>(
+        IQueryable<T> source, string navigationName, IncludeFilter filter)
+        where T : class
+    {
+        ArgumentException.ThrowIfNullOrEmpty(navigationName);
+        ArgumentNullException.ThrowIfNull(filter);
+
+        var query = ToSqlQueryable(source);
+        return new IncludableSqlQueryable<T, TProperty>(query.Context, new IncludeNode(query.Tail, [navigationName], filter));
+    }
+
     /// <summary>Appends <c>ThenInclude</c>: continues the path of the <c>Include</c> or <c>ThenInclude</c> before it.</summary>
     /// <param name="source">The query returned by <c>Include</c> or <c>ThenInclude</c>.</param>
     /// <param name="navigationName">The navigation of the previously included entity that the lambda reads.</param>
     /// <exception cref="InvalidOperationException"><paramref name="source"/> does not end with an include.</exception>
     public static IIncludableQueryable<T, TProperty> ThenInclude<[DynamicallyAccessedMembers(EntityMembers.Required)] T, TProperty>(
         IQueryable<T> source, string navigationName)
+        where T : class
+        => ThenIncluded<T, TProperty>(source, navigationName, filter: null);
+
+    /// <summary>Appends <c>ThenInclude</c> of a collection navigation with a filter.</summary>
+    /// <param name="source">The query returned by <c>Include</c> or <c>ThenInclude</c>.</param>
+    /// <param name="navigationName">The collection navigation the filter starts from.</param>
+    /// <param name="filter">The operators on the collection.</param>
+    /// <exception cref="InvalidOperationException"><paramref name="source"/> does not end with an include.</exception>
+    public static IIncludableQueryable<T, TProperty> ThenInclude<[DynamicallyAccessedMembers(EntityMembers.Required)] T, TProperty>(
+        IQueryable<T> source, string navigationName, IncludeFilter filter)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        return ThenIncluded<T, TProperty>(source, navigationName, filter);
+    }
+
+    private static IIncludableQueryable<T, TProperty> ThenIncluded<[DynamicallyAccessedMembers(EntityMembers.Required)] T, TProperty>(
+        IQueryable<T> source, string navigationName, IncludeFilter? filter)
         where T : class
     {
         ArgumentException.ThrowIfNullOrEmpty(navigationName);
@@ -136,7 +169,7 @@ public static class SqlQuery
             throw new InvalidOperationException(ExceptionMessages.ThenIncludeRequiresInclude);
         }
 
-        return new IncludableSqlQueryable<T, TProperty>(query.Context, new IncludeNode(query.Tail, [.. include.Path, navigationName]));
+        return new IncludableSqlQueryable<T, TProperty>(query.Context, new IncludeNode(query.Tail, [.. include.Path, navigationName], filter));
     }
 
     /// <summary>

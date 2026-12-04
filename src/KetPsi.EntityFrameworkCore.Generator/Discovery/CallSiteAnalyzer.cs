@@ -1097,7 +1097,11 @@ internal static partial class CallSiteAnalyzer
                         path!.Navigation,
                         operation.TargetMethod.TypeArguments[operation.TargetMethod.TypeArguments.Length - 1].ToDisplayString(SignatureFormat),
                         EntityShapeBuilder.Build(path.Source, compilation, location),
-                        EntityShapeBuilder.Build(path.Target, compilation, location));
+                        EntityShapeBuilder.Build(path.Target, compilation, location),
+                        path.Filter);
+
+                    // A filter's condition is a template of its own, read once like a Where's.
+                    predicate = path.Filter?.Predicate;
                 }
             }
 

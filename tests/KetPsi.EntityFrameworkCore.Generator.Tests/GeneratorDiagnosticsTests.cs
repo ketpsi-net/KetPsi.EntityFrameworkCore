@@ -85,8 +85,8 @@ public sealed class GeneratorDiagnosticsTests
 
     [Theory]
     [InlineData("var r = db.Blogs.Include(\"Posts\").ToList();", "\"Posts\"", IncludePathTranslator.ReasonStringPath)]
-    [InlineData("var r = db.Blogs.Include(b => b.Posts.Where(p => p.Id > 1)).ToList();", "b => b.Posts.Where(p => p.Id > 1)", IncludePathTranslator.ReasonFiltered)]
-    [InlineData("var r = db.Blogs.Include(b => b.Posts.OrderBy(p => p.Id)).ToList();", "b => b.Posts.OrderBy(p => p.Id)", IncludePathTranslator.ReasonFiltered)]
+    [InlineData("var r = db.Blogs.Include(b => b.Posts.Distinct()).ToList();", "b => b.Posts.Distinct()", IncludePathTranslator.ReasonFiltered)]
+    [InlineData("var r = db.Blogs.Include(b => b.Posts.Take(1).Where(p => p.Id > 1)).ToList();", "b => b.Posts.Take(1).Where(p => p.Id > 1)", IncludePathTranslator.ReasonFiltered)]
     [InlineData("var r = db.Blogs.Include(b => b.Name).ToList();", "b => b.Name", IncludePathTranslator.ReasonNotNavigation)]
     [InlineData("var r = db.Blogs.Include(b => b.Posts).ThenInclude(p => p.BlogId).ToList();", "p => p.BlogId", IncludePathTranslator.ReasonNotNavigation)]
     [InlineData("var r = db.Blogs.Include(b => b).ToList();", "b => b", IncludePathTranslator.ReasonNotNavigation)]
