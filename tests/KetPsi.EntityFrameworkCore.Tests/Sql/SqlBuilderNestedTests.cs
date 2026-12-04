@@ -26,7 +26,7 @@ public sealed class SqlBuilderNestedTests : IDisposable
     [Fact]
     public void JsonObject_IsReadFromItsDocument_AndItsMembersWithJsonValue()
     {
-        Assert.Equal("SELECT [t0].[Id], [t0].[Home], [t0].[Places] FROM [Profile] AS [t0]", Sql(_json, _json.Set<Profile>()));
+        Assert.Equal("SELECT [t0].[Id], [t0].[Tags], [t0].[Home], [t0].[Places] FROM [Profile] AS [t0]", Sql(_json, _json.Set<Profile>()));
         Assert.EndsWith(
             " WHERE JSON_VALUE([t0].[Home], '$.City') = @p0",
             Sql(_json, SqlQuery.Where(SqlQuery.ToSqlQueryable(_json.Set<Profile>()), new ComparisonTemplate("Home.City", ComparisonOperator.Equal, 0), ["Paris"])),
@@ -36,6 +36,16 @@ public sealed class SqlBuilderNestedTests : IDisposable
             Sql(_json, SqlQuery.Where(SqlQuery.ToSqlQueryable(_json.Set<Profile>()), new NullCheckTemplate("Home", isNull: true), [])),
             StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void PrimitiveCollection_IsQueriedAsTheValuesOfItsJsonArray()
+        => Assert.EndsWith(
+            " WHERE EXISTS (SELECT 1 FROM OPENJSON([t0].[Tags], '$') WITH ([value] nvarchar(max) '$') AS [t1] WHERE [t1].[value] = @p0)",
+            Sql(_json, SqlQuery.Where(
+                SqlQuery.ToSqlQueryable(_json.Set<Profile>()),
+                new ExistsTemplate(new CollectionTemplate("Tags", new ValueComparisonTemplate(new PropertyValueTemplate("<value>"), ComparisonOperator.Equal, new SlotValueTemplate(0)))),
+                ["vip"])),
+            StringComparison.Ordinal);
 
     [Fact]
     public void JsonCollection_IsQueriedWithOpenJson()

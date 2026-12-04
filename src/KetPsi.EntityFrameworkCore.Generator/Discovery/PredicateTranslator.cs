@@ -291,7 +291,7 @@ internal sealed class PredicateTranslator
                     } method
                     && EnumerableCall(invocation, method, (invocation.Expression as MemberAccessExpressionSyntax)?.Expression) is var (source, _)
                     && ReadsCollection(source);
-            case MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Count" } count:
+            case MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Count" or "Length" } count:
                 return _model.GetSymbolInfo(count, _cancellationToken).Symbol is IPropertySymbol && CollectionSource(count.Expression) is not null;
             default:
                 return false;
@@ -515,6 +515,15 @@ internal sealed class PredicateTranslator
             return collectionTest;
         }
 
+        // Contains of a primitive collection: whether one of its values is the given one, as EF Core tests it.
+        if (method.Name == ContainsMethod && PrimitiveContains(invocation, method, receiver) is var (containsSource, containsValue)
+            && CollectionSource(containsSource) is var (primitive, primitiveConditions))
+        {
+            primitiveConditions.Add(
+                $"new {Templates}.ValueComparisonTemplate(new {Templates}.PropertyValueTemplate(\"{PrimitiveValue}\"), {Templates}.ComparisonOperator.Equal, {InScopeValue(containsValue)})");
+            return $"new {Templates}.ExistsTemplate({Collection(primitive, primitiveConditions)})";
+        }
+
         // Contains, StartsWith and EndsWith of a string, with a string or a character; not with a StringComparison.
         if (operation is { Instance: { Type.SpecialType: SpecialType.System_String } text, Arguments.Length: 1 } match
             && method.Name is ContainsMethod or "StartsWith" or "EndsWith"
@@ -594,6 +603,39 @@ internal sealed class PredicateTranslator
         return method.Name == "All" ? $"new {Templates}.NotTemplate({exists})" : exists;
     }
 
+    // The name a primitive collection's element has inside its condition, which the runtime reads as its value.
+    private const string PrimitiveValue = "<value>";
+
+    // The primitive collection and the value of x.Tags.Contains(value), as a list's method or Enumerable's; null otherwise.
+    private (ExpressionSyntax Values, ExpressionSyntax Value)? PrimitiveContains(InvocationExpressionSyntax invocation, IMethodSymbol method, ExpressionSyntax? receiver)
+    {
+        var arguments = invocation.ArgumentList.Arguments;
+        var (values, value) = method.IsStatic || method.ReducedFrom is not null
+            ? method.ReducedFrom is not null
+                ? (receiver, arguments.Count == 1 ? arguments[0].Expression : null)
+                : (arguments.Count == 2 ? arguments[0].Expression : null, arguments.Count == 2 ? arguments[1].Expression : null)
+            : (receiver, arguments.Count == 1 ? arguments[0].Expression : null);
+        return values is not null && value is not null && !ReferencesParameter(value)
+            && StripParentheses(values) is MemberAccessExpressionSyntax
+            && _model.GetTypeInfo(values, _cancellationToken).Type is { } type && EntityShapeBuilder.PrimitiveElement(type) is not null
+                ? (values, value)
+                : null;
+    }
+
+    // A value compared inside a collection's condition, computed from the captures like the condition's own.
+    private string InScopeValue(ExpressionSyntax value)
+    {
+        _valueDepth++;
+        try
+        {
+            return TranslateValue(value);
+        }
+        finally
+        {
+            _valueDepth--;
+        }
+    }
+
     /// <summary>
     /// The source and lambda arguments of a call to a method of <see cref="System.Linq.Enumerable"/>, whether called
     /// as an extension or not; null for any other call, or when collections can't be read here.
@@ -659,9 +701,10 @@ internal sealed class PredicateTranslator
             return (ofTypeNavigation, ofTypeConditions);
         }
 
+        // A collection navigation, or a primitive collection, which EF Core queries as the rows of its JSON array.
         if (!_allowNavigations || source is not MemberAccessExpressionSyntax member
             || PropertyPath(member, out var depth, out var cast, out var castFrom) is not { } chain
-            || !EntityShapeBuilder.IsCollectionNavigation(chain[chain.Count - 1].Type))
+            || !EntityShapeBuilder.IsCollectionNavigation(chain[chain.Count - 1].Type) && EntityShapeBuilder.PrimitiveElement(chain[chain.Count - 1].Type) is null)
         {
             return null;
         }
@@ -965,7 +1008,7 @@ internal sealed class PredicateTranslator
                 return collectionValue;
 
             // x.Posts.Count of a list or collection.
-            case IPropertyReferenceOperation { Property.Name: "Count", Instance.Syntax: ExpressionSyntax counted }
+            case IPropertyReferenceOperation { Property.Name: "Count" or "Length", Instance.Syntax: ExpressionSyntax counted }
                 when CollectionSource(counted) is var (navigation, conditions):
                 return $"new {Templates}.CountValueTemplate({Collection(navigation, conditions)})";
 
@@ -1400,6 +1443,13 @@ internal sealed class PredicateTranslator
         if (_operands is not null)
         {
             return _operands(node) ?? throw Fail(DiagnosticDescriptors.ExpressionNotSupported, node);
+        }
+
+        // The element of a primitive collection, inside its condition: its value.
+        if (IsParameter(node) && _scopes.Count > 1 && _model.GetTypeInfo(node, _cancellationToken).Type is { } elementType
+            && EntityShapeBuilder.IsReadableScalar(elementType))
+        {
+            return new PredicateOperand(Outer(_scopes.Count - 1 - ScopeOf(node)) + PrimitiveValue, elementType);
         }
 
         if (node is MemberAccessExpressionSyntax member)

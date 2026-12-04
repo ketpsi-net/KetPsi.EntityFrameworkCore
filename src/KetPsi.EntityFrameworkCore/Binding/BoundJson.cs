@@ -34,6 +34,12 @@ internal sealed record BoundJson(
     /// <summary>The name of the marker a generated reader asks the JSON column's ordinal of, such as <c>Prefs.&lt;json&gt;</c>.</summary>
     public const string JsonName = "<json>";
 
+    /// <summary>The name of a primitive collection's element itself, which a condition such as <c>t =&gt; t == "vip"</c> reads.</summary>
+    public const string ValueName = "<value>";
+
+    /// <summary>The column <c>OPENJSON</c> reads an element's property as: <c>value</c> for a primitive collection's element.</summary>
+    public static string ElementColumn(BoundProperty member) => member.Name == ValueName ? "value" : member.Name;
+
     /// <summary>The name within the owner's path, such as <c>Alerts</c> for <c>Prefs.Alerts</c>.</summary>
     public string Name => Path[(Path.LastIndexOf('.') + 1)..];
 

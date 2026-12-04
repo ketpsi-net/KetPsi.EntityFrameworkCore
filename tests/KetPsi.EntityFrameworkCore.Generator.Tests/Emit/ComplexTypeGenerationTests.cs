@@ -40,6 +40,8 @@ public sealed class ComplexTypeGenerationTests
         {
             public int Id { get; set; }
             public List<Phone> Phones { get; set; } = [];
+            public List<string> Labels { get; set; } = [];
+            public int[] Scores { get; set; } = [];
             public Address Home { get; set; } = new();
             public Money Balance { get; set; }
             public Location? Work { get; set; }
@@ -110,6 +112,8 @@ public sealed class ComplexTypeGenerationTests
         Assert.Contains("entity.Work = KetPsiJson.Read_Shop_Location(reader.GetString(", readers, StringComparison.Ordinal);
         Assert.Contains("var __kp_items = KetPsiJson.ReadList_Shop_Phone(", readers, StringComparison.Ordinal);
         Assert.Contains("case \"Floor\":", readers, StringComparison.Ordinal);
+        Assert.Contains("entity.Labels = reader.IsDBNull(ordinals[", readers, StringComparison.Ordinal);
+        Assert.Contains("KetPsiJson.Values_int(reader.GetString(", readers, StringComparison.Ordinal);
         Assert.Contains("value.Floor = reader.GetInt32();", readers, StringComparison.Ordinal);
     }
 
@@ -129,6 +133,9 @@ public sealed class ComplexTypeGenerationTests
     [InlineData("db.Customers.OrderBy(c => c.Home.City)", "\"Home.City\"")]
     [InlineData("db.Customers.AsNoTracking().Select(c => new { c.Id, c.Balance.Currency })", "\"Balance.Currency\"")]
     [InlineData("db.Shipments.Where(s => s.Customer.Home.City == \"Paris\")", "ComparisonTemplate(\"Customer.Home.City\"")]
+    [InlineData("db.Customers.Where(c => c.Labels.Contains(\"vip\"))", "CollectionTemplate(\"Labels\", new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.ValueComparisonTemplate(new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.PropertyValueTemplate(\"<value>\")")]
+    [InlineData("db.Customers.Where(c => c.Scores.Any(s => s > 5))", "\"<value>\"")]
+    [InlineData("db.Customers.Where(c => c.Scores.Length > 1)", "CountValueTemplate(new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.CollectionTemplate(\"Scores\")")]
     public void MemberPaths_ReadTheNestedColumns(string query, string expected)
     {
         var run = Run(query.Contains(".Select(", StringComparison.Ordinal) ? query + ".ToList()" : query + ".AsNoTracking().ToList()");

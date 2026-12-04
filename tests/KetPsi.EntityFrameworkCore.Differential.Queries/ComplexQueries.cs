@@ -126,6 +126,22 @@ public static partial class Queries
     public static object CustomerGeos(DiffDb db) => db.Customers.AsNoTracking().Select(c => new { c.Id, c.Geo }).ToList();
 #endif
 
+    public static List<int> CustomersLabelled(DiffDb db, string label) => db.Customers.Where(c => c.Labels.Contains(label)).Select(c => c.Id).ToList();
+
+    public static List<int> CustomersWithScoreAbove(DiffDb db, int score) => db.Customers.Where(c => c.Scores.Any(s => s > score)).Select(c => c.Id).ToList();
+
+    public static List<int> CustomersWithAnyLabel(DiffDb db)
+    {
+        var wanted = new[] { "gold", "old" };
+        return db.Customers.Where(c => c.Labels.Any(l => wanted.Contains(l))).Select(c => c.Id).ToList();
+    }
+
+    public static object CustomerLabelCounts(DiffDb db) => db.Customers.Select(c => new { c.Id, Labels = c.Labels.Count, Scores = c.Scores.Length }).ToList();
+
+    public static List<int> CustomersWithoutLabels(DiffDb db) => db.Customers.Where(c => !c.Labels.Any()).Select(c => c.Id).ToList();
+
+    public static object CustomerScoreTotals(DiffDb db) => db.Customers.Where(c => c.Scores.Count(s => s > 3) >= 2).Select(c => c.Id).ToList();
+
     private static object UpdatedCustomers(DiffDb db, Func<int> update)
     {
         using var transaction = db.Database.BeginTransaction();

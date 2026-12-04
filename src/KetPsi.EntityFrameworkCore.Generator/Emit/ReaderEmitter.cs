@@ -39,10 +39,12 @@ internal static class ReaderEmitter
             WriteReader(writer, entity, entitySet, jsonShapes);
         }
 
-        if (jsonShapes.Count > 0)
+        var primitives = entities.SelectMany(static e => e.PrimitiveCollections).Select(static p => p.Element)
+            .GroupBy(static e => e.TypeName, StringComparer.Ordinal).Select(static g => g.First()).ToList();
+        if (jsonShapes.Count > 0 || primitives.Count > 0)
         {
             writer.Line();
-            WriteJsonParsers(writer, jsonShapes);
+            WriteJsonParsers(writer, jsonShapes, primitives);
         }
 
         foreach (var entity in navigationEntities)
@@ -198,6 +200,11 @@ internal static class ReaderEmitter
             writer.Line($"    \"{name}.{JsonName}\",");
         }
 
+        foreach (var primitive in entity.PrimitiveCollections)
+        {
+            writer.Line($"    \"{primitive.Name}\",");
+        }
+
         if (isJsonObject)
         {
             writer.Line($"    \"{JsonName}\",");
@@ -214,7 +221,7 @@ internal static class ReaderEmitter
         var jsonIndex = properties.Count + nested.Sum(static n => NestedNames(n, "").Count());
         if (isJsonObject)
         {
-            var self = Ordinal(jsonIndex + nested.Count + jsonCollections.Count);
+            var self = Ordinal(jsonIndex + nested.Count + jsonCollections.Count + entity.PrimitiveCollections.Count);
             writer.Open($"if ({self} >= 0)").Line($"return {JsonClass}.Read_{JsonId(entity.TypeName)}({Reader}.GetString({self}));").Close();
         }
 
@@ -267,6 +274,28 @@ internal static class ReaderEmitter
                 .Open($"if ({ordinal} >= 0 && !{Reader}.IsDBNull({ordinal}))")
                 .Line($"var __kp_items = {JsonClass}.ReadList_{JsonId(collection.Element.TypeName)}({Reader}.GetString({ordinal}));");
             WriteCollectionAssignment(writer, collection, Entity, "__kp_items", accessors, "SetJsonCollection_");
+            writer.Close();
+        }
+
+        // A primitive collection's column is a JSON array of its values; a database null leaves it null, as in EF Core.
+        foreach (var primitive in entity.PrimitiveCollections)
+        {
+            var ordinal = Ordinal(index++);
+            var list = $"{JsonClass}.Values_{JsonId(primitive.Element.TypeName)}({Reader}.GetString({ordinal}))";
+            var value = primitive.CreateTypeName is { } create ? $"new {create}({list})" : $"{list}.ToArray()";
+            writer.Open($"if ({ordinal} >= 0)");
+            var assigned = $"{Reader}.IsDBNull({ordinal}) ? null! : {value}";
+            if (primitive.Setter == Setter.Accessor)
+            {
+                var name = "SetPrimitive_" + primitive.Name;
+                accessors.Add($"set_{primitive.Name}|private static extern void {name}({primitive.DeclaringTypeName} {Entity}, {primitive.TypeName} value);");
+                writer.Line($"{name}({Entity}, {assigned});");
+            }
+            else
+            {
+                writer.Line($"{Entity}.{primitive.Name} = {assigned};");
+            }
+
             writer.Close();
         }
 
@@ -431,12 +460,37 @@ internal static class ReaderEmitter
     /// Parsers of the objects stored as JSON, as EF Core writes them: an object's properties by name, nested objects, and
     /// arrays of objects. Unknown properties are skipped.
     /// </summary>
-    private static void WriteJsonParsers(CodeWriter writer, Dictionary<string, NestedShape> shapes)
+    private static void WriteJsonParsers(CodeWriter writer, Dictionary<string, NestedShape> shapes, IReadOnlyList<PropertyShape> primitives)
     {
         writer
             .Line("[global::System.CodeDom.Compiler.GeneratedCode(\"KetPsi.EntityFrameworkCore.Generator\", null)]")
             .Open($"file static class {JsonClass}");
         var accessors = new List<string>();
+
+        // A primitive collection's values, as EF Core writes them in its JSON array.
+        foreach (var element in primitives)
+        {
+            var read = JsonValue(element) ?? "default!";
+            if (element.CanBeNull)
+            {
+                read = $"reader.TokenType == {Json}.JsonTokenType.Null ? {(element.TypeName.EndsWith("?", StringComparison.Ordinal) ? "null" : "null!")} : {read}";
+            }
+
+            writer
+                .Open($"public static global::System.Collections.Generic.List<{element.TypeName}> Values_{JsonId(element.TypeName)}(string json)")
+                .Line($"var reader = new {Json}.Utf8JsonReader(global::System.Text.Encoding.UTF8.GetBytes(json));")
+                .Line($"var values = new global::System.Collections.Generic.List<{element.TypeName}>();")
+                .Open($"if (!reader.Read() || reader.TokenType != {Json}.JsonTokenType.StartArray)")
+                .Line("return values;")
+                .Close()
+                .Open($"while (reader.Read() && reader.TokenType != {Json}.JsonTokenType.EndArray)")
+                .Line($"values.Add({read});")
+                .Close()
+                .Line("return values;")
+                .Close()
+                .Line();
+        }
+
         foreach (var shape in shapes.Values.OrderBy(static s => s.TypeName, StringComparer.Ordinal))
         {
             var id = JsonId(shape.TypeName);

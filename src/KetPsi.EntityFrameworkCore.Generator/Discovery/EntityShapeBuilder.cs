@@ -34,6 +34,7 @@ internal static class EntityShapeBuilder
         var nested = new List<NestedShape>();
         var ownedCollections = new List<EntityShape>();
         var nestedCollections = new List<NestedCollectionShape>();
+        var primitives = new List<PrimitiveCollectionShape>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var type = entity; type is not null && type.SpecialType != SpecialType.System_Object; type = type.BaseType)
         {
@@ -45,7 +46,11 @@ internal static class EntityShapeBuilder
                     continue;
                 }
 
-                if (BuildProperty(entity, property, compilation, construction, fallbackLocation, diagnostics) is { } shape)
+                if (BuildPrimitiveCollection(property, compilation) is { } primitive)
+                {
+                    primitives.Add(primitive);
+                }
+                else if (BuildProperty(entity, property, compilation, construction, fallbackLocation, diagnostics) is { } shape)
                 {
                     properties.Add(shape);
                 }
@@ -84,7 +89,49 @@ internal static class EntityShapeBuilder
             entity.IsAbstract,
             nested.ToEquatableArray(),
             ownedCollections.ToEquatableArray(),
-            nestedCollections.ToEquatableArray());
+            nestedCollections.ToEquatableArray(),
+            primitives.ToEquatableArray());
+    }
+
+    /// <summary>A primitive collection property the reader parses from its JSON column; <see langword="null"/> for anything else.</summary>
+    private static PrimitiveCollectionShape? BuildPrimitiveCollection(IPropertySymbol property, Compilation compilation)
+    {
+        if (property.IsStatic || property.IsIndexer || property.SetMethod is not { IsInitOnly: false } setMethod
+            || property.GetAttributes().Any(static a => a.AttributeClass?.ToDisplayString() == NotMappedAttribute)
+            || PrimitiveElement(property.Type) is not { } element
+            || Classify(element) is not { Read: { } read } classified)
+        {
+            return null;
+        }
+
+        var setter = GetSetter(setMethod, compilation);
+        if (setter is not (Setter.Direct or Setter.Accessor))
+        {
+            return null;
+        }
+
+        // An array is made from the list; another collection type is constructed and filled.
+        var type = property.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+        var create = type is IArrayTypeSymbol
+            ? null
+            : type is INamedTypeSymbol named && named.TypeKind == TypeKind.Class && !named.IsAbstract
+                ? EntityDiscovery.TypeName(named)
+                : compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!.Construct(element) is var list
+                    && compilation.ClassifyCommonConversion(list, type).IsImplicit
+                    ? EntityDiscovery.TypeName(list)
+                    : null;
+        if (type is not IArrayTypeSymbol && create is null)
+        {
+            return null;
+        }
+
+        return new PrimitiveCollectionShape(
+            property.Name,
+            EntityDiscovery.TypeName(property.Type),
+            EntityDiscovery.TypeName(setMethod.ContainingType),
+            new PropertyShape("value", EntityDiscovery.TypeName(element), "", read, classified.ValueType, classified.CanBeNull, Setter.Direct),
+            create,
+            setter);
     }
 
     /// <summary>
@@ -244,6 +291,25 @@ internal static class EntityShapeBuilder
         }
 
         return named.TypeKind == TypeKind.Class ? named : null;
+    }
+
+    /// <summary>
+    /// The element type of a primitive collection, such as <c>string</c> for <c>List&lt;string&gt;</c> or <c>int</c> for
+    /// <c>int[]</c>: a collection of scalars, which EF Core stores as a JSON array; <see langword="null"/> otherwise.
+    /// </summary>
+    internal static ITypeSymbol? PrimitiveElement(ITypeSymbol type)
+    {
+        if (type.SpecialType == SpecialType.System_String || Classify(type).IsScalar || type is not INamedTypeSymbol and not IArrayTypeSymbol)
+        {
+            return null;
+        }
+
+        var element = type is IArrayTypeSymbol array
+            ? array.ElementType
+            : (type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
+                ? (INamedTypeSymbol)type
+                : type.AllInterfaces.FirstOrDefault(static i => i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T))?.TypeArguments[0];
+        return element is not null && Classify(element) is { IsScalar: true, Read: not null } && ClassifyNative(element).Read is not null ? element : null;
     }
 
     /// <summary>Whether a property of this type is a collection navigation.</summary>

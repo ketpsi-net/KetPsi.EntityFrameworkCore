@@ -19,6 +19,7 @@ namespace KetPsi.EntityFrameworkCore.Generator.Model;
 /// with their owner, so they need readers without being entities of their own. Elements that are entities are skipped.
 /// </param>
 /// <param name="NestedCollections">The collection navigations whose elements can be stored as a JSON array.</param>
+/// <param name="PrimitiveCollections">The collections of scalars, which EF Core stores as JSON arrays.</param>
 /// <param name="IsAbstract">
 /// Whether the type is abstract: the base of a hierarchy whose derived entities are read instead, or an error when no
 /// entity derives from it.
@@ -33,7 +34,8 @@ internal sealed record EntityShape(
     bool IsAbstract = false,
     EquatableArray<NestedShape> Nested = default,
     EquatableArray<EntityShape> OwnedCollections = default,
-    EquatableArray<NestedCollectionShape> NestedCollections = default)
+    EquatableArray<NestedCollectionShape> NestedCollections = default,
+    EquatableArray<PrimitiveCollectionShape> PrimitiveCollections = default)
 {
     /// <summary>Whether a reader can be generated: the entity can be constructed and every property read.</summary>
     public bool CanRead => Construction != Construction.None && Diagnostics.Count == 0;
@@ -106,6 +108,16 @@ internal sealed record NestedShape(
     EquatableArray<PropertyShape> Properties,
     EquatableArray<NestedShape> Nested,
     EquatableArray<NestedCollectionShape> Collections = default);
+
+/// <summary>A collection of scalars, such as <c>List&lt;string&gt;</c>, which EF Core stores as a JSON array.</summary>
+/// <param name="Name">The property name, which is also its column's.</param>
+/// <param name="TypeName">The fully qualified collection type.</param>
+/// <param name="DeclaringTypeName">The fully qualified type that declares the setter, used by accessor signatures.</param>
+/// <param name="Element">How to read an element, as the property <c>value</c>.</param>
+/// <param name="CreateTypeName">The collection type to construct and fill, or <see langword="null"/> for an array.</param>
+/// <param name="Setter">How the reader assigns the collection.</param>
+internal sealed record PrimitiveCollectionShape(
+    string Name, string TypeName, string DeclaringTypeName, PropertyShape Element, string? CreateTypeName, Setter Setter);
 
 /// <summary>A collection of objects that can be stored as a JSON array: an owned or complex collection.</summary>
 /// <param name="Name">The property name.</param>

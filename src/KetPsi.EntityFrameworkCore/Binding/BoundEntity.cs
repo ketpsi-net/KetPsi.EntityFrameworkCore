@@ -224,7 +224,7 @@ internal sealed class BoundEntity
                     j.ClrType,
                     owner.Table,
                     owner.Schema,
-                    [.. j.Members.Select(static m => m with { ColumnName = m.Name, JsonPath = null })],
+                    [.. j.Members.Select(static m => m with { ColumnName = BoundJson.ElementColumn(m), JsonPath = null })],
                     primaryKey: null,
                     filterKeys: []);
             }

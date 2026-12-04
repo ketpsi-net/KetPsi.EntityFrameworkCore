@@ -123,7 +123,8 @@ them, as in EF Core. Tracking queries track owned objects as entries of their ow
 their own (`OwnsMany`) load with their owner without an `Include`, as in EF Core, and work in conditions, projections
 and `SelectMany` like collection navigations. JSON columns (`ToJson()` on owned types, and on complex types and
 complex collections on EF Core 10 and later) are parsed by generated code, members are queried with `JSON_VALUE` and
-collections with `OPENJSON`, as in EF Core.
+collections with `OPENJSON`, as in EF Core. Primitive collections (`List<string>`, `int[]`) are JSON arrays, queried
+with `OPENJSON` too: `Contains`, `Any`, `Count`.
 
 Not supported yet: converters on class types other than `string` and `byte[]` (KP3002), table-per-type and table-per-concrete-type inheritance,
 and navigations inside query filters. Many-to-many navigations are included, projected and joined through their join

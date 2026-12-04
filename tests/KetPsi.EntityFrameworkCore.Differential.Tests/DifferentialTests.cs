@@ -891,6 +891,13 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("CustomersOrderedBySize", []);
         cases.Add("CustomerPrefs", []);
         cases.Add("CustomersWithPrefsTracked", []);
+        cases.Add("CustomersLabelled", ["vip"]);
+        cases.Add("CustomersLabelled", ["none"]);
+        cases.Add("CustomersWithScoreAbove", [6]);
+        cases.Add("CustomersWithAnyLabel", []);
+        cases.Add("CustomerLabelCounts", []);
+        cases.Add("CustomersWithoutLabels", []);
+        cases.Add("CustomerScoreTotals", []);
 #if NET10_0_OR_GREATER
         // Complex types stored as JSON are EF Core 10's; EF Core 9 words the tracked JSON projection's error its own way.
         cases.Add("CustomerPrefsTracked", []);
@@ -1216,7 +1223,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         Collar c => string.Create(CultureInfo.InvariantCulture, $"{c.Id}|{c.DogId}|{c.Color}"),
         Customer c => string.Create(
             CultureInfo.InvariantCulture,
-            $"{c.Id}|{c.Name}|{AddressValues(c.Home)}|{c.Balance.Amount:0.00} {c.Balance.Currency}|{(c.Work is { } w ? LocationValues(w) : "no work")}|phones {(c.Phones is null ? "null" : c.Phones.GetType().Name + "[" + string.Join(",", c.Phones.Select(PhoneValues)) + "]")}|{PrefsValues(c.Prefs)}|visits {(c.Visits is null ? "null" : c.Visits.GetType().Name + "[" + string.Join(",", c.Visits.Select(VisitValues)) + "]")}{ComplexJsonValues(c)}"),
+            $"{c.Id}|{c.Name}|{AddressValues(c.Home)}|{c.Balance.Amount:0.00} {c.Balance.Currency}|{(c.Work is { } w ? LocationValues(w) : "no work")}|phones {(c.Phones is null ? "null" : c.Phones.GetType().Name + "[" + string.Join(",", c.Phones.Select(PhoneValues)) + "]")}|{PrefsValues(c.Prefs)}|visits {(c.Visits is null ? "null" : c.Visits.GetType().Name + "[" + string.Join(",", c.Visits.Select(VisitValues)) + "]")}|labels {(c.Labels is null ? "null" : string.Join(",", c.Labels))}|scores {(c.Scores is null ? "null" : string.Join(",", c.Scores))}{ComplexJsonValues(c)}"),
         Shipment s => string.Create(CultureInfo.InvariantCulture, $"{s.Id}|{s.CustomerId}|{AddressValues(s.ShipTo)}"),
         Location l => LocationValues(l),
         Phone p => PhoneValues(p),

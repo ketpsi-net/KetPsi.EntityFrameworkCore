@@ -561,6 +561,10 @@ Same behavior as EF Core:
   Tracking queries track owned JSON objects and elements as EF Core does (keyed by the owner, elements numbered from
   1). A JSON object projected on its own works without tracking (`Select(c => c.Prefs)`); with tracking an owned one
   throws EF Core 10's message (EF Core 9 words it differently).
+- Primitive collections (`List<string>`, `int[]`), which EF Core stores as JSON arrays, are read by generated code
+  and queried with `OPENJSON` as in EF Core: `c.Tags.Contains(tag)`, `c.Scores.Any(s => s > 5)`,
+  `c.Tags.Any(t => list.Contains(t))`, `c.Tags.Count`, `c.Scores.Length`, `Count(predicate)`. Not supported yet:
+  indexing (`c.Scores[0]`), `Sum`/`Min`/`Max` of the values, and projecting a filtered primitive collection.
   - Not supported yet: indexing a JSON collection (`c.Visits[0]`), projecting a filtered JSON collection
     (`c.Visits.Where(...).Select(...).ToList()`), querying objects nested in JSON collection elements,
     `ExecuteUpdate` of JSON members, and custom JSON property names (`HasJsonPropertyName`) when reading.

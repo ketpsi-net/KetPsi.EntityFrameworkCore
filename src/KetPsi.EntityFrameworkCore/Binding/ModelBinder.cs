@@ -96,7 +96,33 @@ internal static class ModelBinder
             json.Add(BindJsonComplex(complex, prefix: "", jsonPath: "$", container: null));
         }
 
-        var properties = bound.Values.Concat(nested.SelectMany(static n => n.AllProperties)).Concat(json.Select(static j => j.Container)).ToArray();
+        // A primitive collection, such as List<string>, is a JSON array of values in its column, read by the generated
+        // reader and queried with OPENJSON.
+        foreach (var (property, column) in bound.Where(static p => p.Key.IsPrimitiveCollection && p.Key.DeclaringType == p.Key.DeclaringType.ContainingEntityType).ToList())
+        {
+            var element = property.GetElementType()!;
+            var primitive = column with { Converter = null };
+            bound[property] = primitive;
+            json.Add(new BoundJson(
+                primitive.Name,
+                element.ClrType,
+                IsCollection: true,
+                IsOwned: false,
+                EntityTypeName: null,
+                primitive,
+                "$",
+                [new BoundProperty(BoundJson.ValueName, "value", ((Microsoft.EntityFrameworkCore.Storage.RelationalTypeMapping)element.GetTypeMapping()).StoreType, IsNullable: true, element.ClrType, IsShadow: false, Converter: null, JsonPath: "$")],
+                [],
+                [],
+                null));
+        }
+
+        // A primitive collection's column is its own property; other JSON documents' columns are added once each.
+        var columns = new HashSet<BoundProperty>(bound.Values, ReferenceEqualityComparer.Instance);
+        var properties = bound.Values
+            .Concat(nested.SelectMany(static n => n.AllProperties))
+            .Concat(json.Select(static j => j.Container).Where(columns.Add))
+            .ToArray();
         var hierarchy = isHierarchy ? BindHierarchy(entityType, bound, nested) : null;
 
         return new BoundEntity(

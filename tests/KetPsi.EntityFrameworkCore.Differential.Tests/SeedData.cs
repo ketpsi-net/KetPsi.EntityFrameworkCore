@@ -217,6 +217,20 @@ internal static class SeedData
                 4 => [new Visit { At = new DateTime(2025, 3, 1), Pages = 7 }],
                 _ => [],
             },
+            Labels = id switch
+            {
+                1 => ["vip", "new"],
+                2 => ["new"],
+                3 => ["vip", "gold", "old"],
+                _ => [],
+            },
+            Scores = id switch
+            {
+                1 => [1, 9],
+                2 => [4],
+                3 => [7, 2, 5],
+                _ => [],
+            },
 #if NET10_0_OR_GREATER
             Geo = new Geo { Lat = 40 + (id * 3.5), Lng = id * 1.25 },
             Notes = id switch

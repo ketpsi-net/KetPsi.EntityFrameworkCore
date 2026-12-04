@@ -1364,7 +1364,7 @@ internal sealed class SqlBuilder
     {
         // A type test resolves to new templates, which are bound each time rather than cached by instance.
         var expanded = ExpandNavigationChecks(template);
-        if (ReferenceEquals(expanded, template) && TemplateNames(template).All(_entity.HasProperty))
+        if (ReferenceEquals(expanded, template) && TemplateNames(template).All(n => _entity.HasProperty(n) && _entity.FindJson(n) is null))
         {
             return RenderPredicate(_entity.BindPredicate(template), values, negated: false, State.Alias);
         }
@@ -1387,7 +1387,7 @@ internal sealed class SqlBuilder
     private SqlValue RenderEntityValue(ValueTemplate template, IReadOnlyList<object?> values, BoundProperty? hint = null)
     {
         var expanded = ExpandNavigationChecks(template);
-        if (ReferenceEquals(expanded, template) && ValueNames(template).All(_entity.HasProperty))
+        if (ReferenceEquals(expanded, template) && ValueNames(template).All(n => _entity.HasProperty(n) && _entity.FindJson(n) is null))
         {
             return RenderValue(_entity.BindValue(template), values, ColumnsAt(State.Alias), hint);
         }
@@ -2533,7 +2533,7 @@ internal sealed class SqlBuilder
     {
         var element = owner.Entity.JsonView(json);
         var source = _dialect.JsonRows(
-            Column(json.Container, owner.Alias), json.JsonPath, [.. json.Members.Select(static m => (m.Name, m.StoreType, m.JsonPath!))]);
+            Column(json.Container, owner.Alias), json.JsonPath, [.. json.Members.Select(static m => (BoundJson.ElementColumn(m), m.StoreType, m.JsonPath!))]);
         var inner = new SqlBuilder(this, element);
         var state = inner._state = new SelectState(source, NextAlias());
         if (collection.Predicate is { } predicate)

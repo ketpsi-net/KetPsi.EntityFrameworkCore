@@ -95,6 +95,8 @@ public sealed class Profile
     public Address? Home { get; set; }
 
     public List<Address> Places { get; set; } = [];
+
+    public List<string> Tags { get; set; } = [];
 }
 
 /// <summary>An owned object and an owned collection stored as JSON.</summary>

@@ -372,6 +372,11 @@ public sealed class Customer
     public Prefs? Prefs { get; set; }
 
     public List<Visit> Visits { get; set; } = [];
+
+    /// <summary>Primitive collections, stored as JSON arrays.</summary>
+    public List<string> Labels { get; set; } = [];
+
+    public int[] Scores { get; set; } = [];
 #if NET10_0_OR_GREATER
 
     public Geo Geo { get; set; } = new();
