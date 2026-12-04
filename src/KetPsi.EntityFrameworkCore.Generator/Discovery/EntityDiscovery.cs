@@ -81,6 +81,31 @@ internal static class EntityDiscovery
         return isModelCall ? TypeName(entityType) : null;
     }
 
+    /// <summary>Whether <paramref name="node"/> may be a many-to-many's <c>UsingEntity&lt;TJoin&gt;(...)</c>.</summary>
+    public static bool IsUsingEntityCall(SyntaxNode node, CancellationToken cancellationToken)
+        => node is InvocationExpressionSyntax invocation && GetGenericName(invocation) is
+        {
+            Identifier.ValueText: "UsingEntity",
+            TypeArgumentList.Arguments.Count: 1,
+        };
+
+    /// <summary>
+    /// The join entity class of a many-to-many's <c>UsingEntity&lt;TJoin&gt;</c>, with the shape it is read with: tracking
+    /// queries that include the many-to-many navigation track its rows, so it needs a reader even though no query reads
+    /// it; <see langword="null"/> for any other call.
+    /// </summary>
+    public static EntityShape? GetJoinEntity(GeneratorSyntaxContext context, CancellationToken cancellationToken)
+    {
+        if (context.SemanticModel.GetSymbolInfo(context.Node, cancellationToken).Symbol is not IMethodSymbol { Name: "UsingEntity", TypeArguments.Length: 1 } method
+            || method.TypeArguments[0] is not INamedTypeSymbol { TypeKind: TypeKind.Class } join
+            || !method.ContainingType.ToDisplayString().StartsWith("Microsoft.EntityFrameworkCore.Metadata.Builders.", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return EntityShapeBuilder.Build(join, context.SemanticModel.Compilation, LocationInfo.From(context.Node.GetLocation()));
+    }
+
     /// <summary>Combines the entity types found from symbols and from model calls, sorted and without duplicates.</summary>
     public static EquatableArray<string> Merge(EquatableArray<string> fromSymbols, ImmutableArray<string?> fromModelCalls)
     {

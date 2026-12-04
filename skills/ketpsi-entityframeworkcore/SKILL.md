@@ -131,9 +131,9 @@ on a `DbSet`, but after any KetPsi operator they run the query and finish in mem
   - They work wherever an entity predicate does (`Where`, `WhereIf`, predicate terminals, `ExecuteDelete`, the inner
     query of a `Join`), in computed values (`b.Posts.Count() * 2 > b.Limit`), and as order keys
     (`OrderByDescending(b => b.Posts.Count)`, `OrderBy(b => b.Posts.Any())`), with paging too.
-  - Many-to-many navigations (`p.Tags`) join the join entity to the target, with both their query filters, when
-    the join entity is a class of the model (`UsingEntity<PostTag>(...)`). Without one, EF Core maps a
-    `Dictionary<string, object>` join entity, which throws `NotSupportedException` when the query runs.
+  - Many-to-many navigations (`p.Tags`) join the join entity to the target, with both their query filters, whether
+    the join entity is a class of the model (`UsingEntity<PostTag>(...)`) or the `Dictionary<string, object>` EF Core
+    maps without one.
 - `list.Contains(b.Property)` for arrays and lists (one JSON parameter, `OPENJSON` on SQL Server).
 - A value that doesn't read the row is computed in C# when the query runs and sent as one parameter, as EF Core
   does: `p.Quantity > min + 1`, `p.Sku == new Sku(12)`, `p.CreatedAt > day.AddDays(1)`, `p.Id == ids[0]`,
@@ -227,9 +227,13 @@ var blogs = await db.Blogs
   (`Include(p => p.Blog).ThenInclude(b => b.Posts)` with `AsNoTracking()`): it throws "results in a cycle". Use
   tracking or `AsNoTrackingWithIdentityResolution()`.
 - `Count`, `LongCount` and `Any` ignore includes.
+- Many-to-many navigations (`Include(p => p.Tags)`, `ThenInclude(p => p.Tags)`, either way round) load their targets
+  through the join table, with the target's query filters. Tracking queries track the join rows too, as EF Core does,
+  so changing the collection and calling `SaveChanges` adds and removes them: a join entity class
+  (`UsingEntity<PostTag>(...)`) gets a generated reader in the project that configures it, and a join without a class
+  is tracked as EF Core's `Dictionary<string, object>`.
 - Not supported (KP1002): filtered includes (`Include(b => b.Posts.Where(...))`), chains in one lambda
-  (`Include(p => p.Blog.Owner)`, use `ThenInclude`), and string paths (`Include("Posts")`). Many-to-many navigations
-  without a join entity class throw at runtime; map the join entity and include it with `ThenInclude`.
+  (`Include(p => p.Blog.Owner)`, use `ThenInclude`), and string paths (`Include("Posts")`).
 - `Where` and `OrderBy` through a navigation share the join with an included reference on the same path.
 
 ## Projections
@@ -282,7 +286,9 @@ var rows = await db.Posts
     `new { b, b.Posts }` also fills `b.Posts`.
   - Not supported yet (KP2009): `Skip`, `Take`, `Distinct`, `First` and other operators inside the collection,
     lambdas that read the projected row (`b.Posts.Where(p => p.Rating > b.MinRating)`), collections inside a
-    collection's `Select`, many-to-many navigations, and an ordered collection without `ToList()` or `ToArray()`.
+    collection's `Select`, and an ordered collection without `ToList()` or `ToArray()`. Many-to-many navigations work
+    (`p.Tags.Select(t => t.Name).ToList()`), loaded through the join table; as in EF Core, their join rows aren't
+    tracked.
     `Distinct` after such a `Select` is KP1007, as EF Core throws.
 - Projected entities are tracked, identity-resolved and get the includes below them, as in EF Core:
   `Include(p => p.Blog).ThenInclude(b => b.Posts).Select(p => p.Blog)` loads each blog's posts. Includes of
@@ -419,7 +425,8 @@ var grid = await db.Blogs.SelectMany(b => db.Tags, (b, t) => new { b.Id, Tag = t
 - Of another set of the context (`b => db.Tags`, optionally with `Where`) it is a `CROSS JOIN`.
 - Not supported (KP2012): a `Where` on the collection that reads the outer row (`db.Posts.Where(p => p.BlogId ==
   b.Id)`; use the navigation or `GroupJoin`), `DefaultIfEmpty()` of another set, a collection that is not a navigation
-  or a set (`new[] { ... }`), the indexed overload, and many-to-many navigations (`NotSupportedException`).
+  or a set (`new[] { ... }`), and the indexed overload. Over a many-to-many navigation (`p => p.Tags`) it joins the
+  join table and then the targets; with `DefaultIfEmpty()` it throws `NotSupportedException`.
 
 ## GroupBy
 

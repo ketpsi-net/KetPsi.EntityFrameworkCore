@@ -15,11 +15,16 @@ namespace KetPsi.EntityFrameworkCore.Sql;
 /// <param name="Roots">
 /// The segments of the read entities: the queried entity's for an entity query, or one per entity a projection selects.
 /// </param>
+/// <param name="JoinOffset">
+/// For the targets of a many-to-many navigation, the ordinal of its join entity's first column, whose columns follow the
+/// target's in property order; -1 otherwise.
+/// </param>
 internal sealed record IncludeStatement(
     SqlStatement Statement,
     IReadOnlyList<EntitySegment> Segments,
     IReadOnlyList<CollectionLoad> Collections,
-    IReadOnlyList<int> Roots);
+    IReadOnlyList<int> Roots,
+    int JoinOffset = -1);
 
 /// <summary>The columns of one entity within a row.</summary>
 /// <param name="Entity">The entity, whose <see cref="BoundEntity.Properties"/> are selected in order.</param>

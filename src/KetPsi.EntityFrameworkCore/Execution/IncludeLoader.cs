@@ -35,6 +35,7 @@ internal sealed class IncludeLoader
     private readonly Dictionary<Type, Dictionary<object?[], object>> _identities = [];
     private readonly HashSet<(object Owner, object Item)> _addedToCollections = new(PairComparer.Instance);
     private readonly List<(object Entity, BoundForeignKey ForeignKey, object?[] Values)> _foreignKeys = [];
+    private readonly Dictionary<BoundSkipNavigation, EntityMaterializer> _joinMaterializers = new(ReferenceEqualityComparer.Instance);
 
     public IncludeLoader(
         DbContext context,
@@ -141,12 +142,22 @@ internal sealed class IncludeLoader
             {
                 var statement = SqlBuilder.BuildCollection(load.Branch, [.. keys.Keys], _dialect, _filtersFor);
                 var childPlan = new StatementPlan(statement);
-                var foreignKey = new KeyReader(load.Branch.Target.Entity, ForeignKeyProperties(load.Branch), offset: 0);
+
+                // A many-to-many navigation's targets name their parents through the join entity's columns.
+                var skip = navigation.Skip;
+                var foreignKey = skip is null
+                    ? new KeyReader(load.Branch.Target.Entity, ForeignKeyProperties(load.Branch), offset: 0)
+                    : new KeyReader(skip.Join, [.. skip.JoinSourceKey.Select(skip.Join.GetProperty)], statement.JoinOffset);
                 await ReadAsync(statement.Statement, row =>
                 {
                     var entities = ReadRow(childPlan, row);
                     var child = entities[0]!;
                     childPlan.CollectParents(row, entities);
+                    if (skip is not null && IsTracking)
+                    {
+                        // As EF Core does, the join row is tracked too, which fixes up both sides' collections.
+                        TrackJoinRow(skip, row, statement.JoinOffset);
+                    }
 
                     // SQL Server can match string keys that differ in case; EF Core's fixup compares them exactly.
                     if (keys.TryGetValue(foreignKey.Read(row), out var parents))
@@ -171,6 +182,66 @@ internal sealed class IncludeLoader
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Attaches a many-to-many join row, unless the context already tracks it: an instance of its class, read with its
+    /// generated reader, or a property bag for a shared-type join entity.
+    /// </summary>
+    private void TrackJoinRow(BoundSkipNavigation skip, DbDataReader row, int offset)
+    {
+        var join = skip.Join;
+        var key = new KeyReader(join, offset).Read(row);
+        if (skip.JoinClrType is null)
+        {
+            var set = _context.Set<Dictionary<string, object>>(skip.JoinEntityName);
+            if (set.Local.FindEntryUntyped(key) is not null)
+            {
+                return;
+            }
+
+            var bag = new Dictionary<string, object>(StringComparer.Ordinal);
+            for (var i = 0; i < join.Properties.Count; i++)
+            {
+                var property = join.Properties[i];
+                bag[property.Name] = KeyReader.ToClrValue(row.GetValue(offset + i), property.ClrType)!;
+            }
+
+            set.Attach(bag);
+            return;
+        }
+
+        if (!_joinMaterializers.TryGetValue(skip, out var materializer))
+        {
+            _joinMaterializers.Add(skip, materializer = new EntityMaterializer(join, offset));
+        }
+
+        if (materializer.FindTracked(row, _context, key) is not null)
+        {
+            return;
+        }
+
+        var entity = materializer.Read(row);
+        var entry = _context.Entry(entity);
+        foreach (var shadow in join.ShadowProperties)
+        {
+            entry.Property(shadow.Name).CurrentValue = KeyReader.ToClrValue(row.GetValue(offset + IndexOf(join, shadow)), shadow.ClrType);
+        }
+
+        entry.State = EntityState.Unchanged;
+    }
+
+    private static int IndexOf(BoundEntity entity, BoundProperty property)
+    {
+        for (var i = 0; i < entity.Properties.Count; i++)
+        {
+            if (ReferenceEquals(entity.Properties[i], property))
+            {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     private IReadOnlyList<BoundProperty> ForeignKeyProperties(IncludeBranch branch)

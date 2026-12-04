@@ -45,6 +45,11 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
             .Select(static (pair, ct) => EntityDiscovery.Model(pair.Right, pair.Left, ct));
         var entities = entityModel.Select(static (model, _) => model.Names);
         var derivedEntities = entityModel.Select(static (model, _) => model.Derived);
+        var joinEntities = context.SyntaxProvider
+            .CreateSyntaxProvider(EntityDiscovery.IsUsingEntityCall, EntityDiscovery.GetJoinEntity)
+            .Where(static shape => shape is not null)
+            .Collect()
+            .Select(static (shapes, _) => shapes.Select(static s => s!).ToEquatableArray());
 
         var invocationSites = context.SyntaxProvider
             .CreateSyntaxProvider(CallSiteAnalyzer.IsCandidate, CallSiteAnalyzer.Analyze)
@@ -75,8 +80,8 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
 
         context.RegisterSourceOutput(entitySites.Combine(interceptorsEnabled), static (spc, pair) => Report(spc, pair.Left, pair.Right));
         context.RegisterSourceOutput(
-            entitySites.Combine(derivedEntities).Combine(references),
-            static (spc, pair) => EmitReaders(spc, pair.Left.Left, pair.Left.Right, pair.Right));
+            entitySites.Combine(derivedEntities).Combine(joinEntities).Combine(references),
+            static (spc, pair) => EmitReaders(spc, pair.Left.Left.Left, pair.Left.Left.Right, pair.Left.Right, pair.Right));
         context.RegisterSourceOutput(
             entitySites.Combine(interceptorsEnabled).Combine(references),
             static (spc, pair) => EmitInterceptors(spc, pair.Left.Left, pair.Left.Right, pair.Right));
@@ -188,7 +193,11 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
             HasSqlServer: compilation.GetTypeByMetadataName(SqlServerDialectType) is not null);
 
     private static void EmitReaders(
-        SourceProductionContext context, EquatableArray<CallSite> sites, EquatableArray<DerivedEntity> derived, GenerationReferences references)
+        SourceProductionContext context,
+        EquatableArray<CallSite> sites,
+        EquatableArray<DerivedEntity> derived,
+        EquatableArray<EntityShape> joins,
+        GenerationReferences references)
     {
         var entities = ReadableEntities(sites, derived);
 
@@ -202,7 +211,13 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
             context.ReportDiagnostic(diagnostic.ToDiagnostic());
         }
 
-        var readable = entities.Where(static e => e.CanRead).ToList();
+        // Many-to-many join entities are read when tracking queries track their rows; one that can't be read stays silent.
+        var readable = entities.Where(static e => e.CanRead)
+            .Concat(joins.Where(static j => j.CanRead))
+            .GroupBy(static e => e.TypeName, StringComparer.Ordinal)
+            .Select(static g => g.First())
+            .OrderBy(static e => e.TypeName, StringComparer.Ordinal)
+            .ToList();
         if (!references.HasRuntime || readable.Count == 0)
         {
             return;

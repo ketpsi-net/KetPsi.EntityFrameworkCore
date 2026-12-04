@@ -592,9 +592,33 @@ public static class SqlQuery
         }
 
         var name = names[^1];
-        if (owner.FindSkipNavigation(name) is not null)
+        var prefix = string.Join(".", names[..^1]);
+        if (owner.FindSkipNavigation(name) is { } skip)
         {
-            throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.ManyToManyNotSupported, owner.ClrType, name));
+            // A many-to-many navigation joins its join table, then its targets through it, as EF Core does. A left join
+            // would keep the join rows whose target a filter hides, which EF Core's nested join drops.
+            if (kind == JoinKind.Left)
+            {
+                throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.ManyToManyLeftSelectMany, owner.ClrType, name));
+            }
+
+            var hidden = JoinNode.HiddenPrefix + joins.Count.ToString(CultureInfo.InvariantCulture);
+            var toJoin = new JoinNode(
+                tail,
+                new RootNode(skip.Join.ClrType),
+                [.. skip.SourceKey.Select(key => prefix.Length == 0 ? key.Name : prefix + "." + key.Name)],
+                skip.JoinSourceKey,
+                JoinKind.Inner,
+                skip.Join,
+                hidden);
+            QueryNode targets = new RootNode(skip.TargetClrType);
+            if (predicate is not null)
+            {
+                targets = new WhereNode(targets, predicate, values);
+            }
+
+            var through = new JoinNode(toJoin, targets, [.. skip.JoinTargetKey.Select(key => hidden + "." + key)], skip.TargetKey, JoinKind.Inner);
+            return new ProjectedQueryable<TResult>(context, new ProjectionNode(through, propertyNames, entityPaths), reader);
         }
 
         var navigation = owner.GetNavigation(name);
@@ -603,7 +627,6 @@ public static class SqlQuery
             throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.NavigationNotCollection, owner.ClrType, name));
         }
 
-        var prefix = string.Join(".", names[..^1]);
         var outerKeys = navigation.SourceKey.Select(key => prefix.Length == 0 ? key.Name : prefix + "." + key.Name).ToList();
         QueryNode inner = new RootNode(navigation.TargetClrType);
         if (predicate is not null)

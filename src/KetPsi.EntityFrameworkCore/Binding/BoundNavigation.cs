@@ -18,7 +18,11 @@ namespace KetPsi.EntityFrameworkCore.Binding;
 /// </param>
 /// <param name="InverseName">The navigation on the target that points back, or <see langword="null"/>.</param>
 /// <param name="SourceKey">The properties of this entity that join to <paramref name="TargetKey"/>, in matching order.</param>
-/// <param name="TargetKey">The names of the target's properties that join to <paramref name="SourceKey"/>.</param>
+/// <param name="TargetKey">
+/// The names of the target's properties that join to <paramref name="SourceKey"/>; for a many-to-many navigation, the
+/// paths of the join entity's properties that do, through the join at <c>$0</c>, such as <c>$0.PostId</c>.
+/// </param>
+/// <param name="Skip">For a many-to-many navigation, the join entity it goes through; <see langword="null"/> otherwise.</param>
 internal sealed record BoundNavigation(
     string Name,
     Type ClrType,
@@ -28,4 +32,9 @@ internal sealed record BoundNavigation(
     bool IsRequired,
     string? InverseName,
     IReadOnlyList<BoundProperty> SourceKey,
-    IReadOnlyList<string> TargetKey);
+    IReadOnlyList<string> TargetKey,
+    BoundSkipNavigation? Skip = null)
+{
+    /// <summary>The join path of a many-to-many navigation's join entity, in the statement that loads its targets.</summary>
+    public const string JoinPath = "$0";
+}

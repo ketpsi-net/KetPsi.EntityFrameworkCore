@@ -53,10 +53,6 @@ internal static class ExceptionMessages
     public const string NavigationNotFound =
         "The entity type '{0}' has no navigation '{1}'.";
 
-    public const string ManyToManyNotSupported =
-        "The navigation '{0}.{1}' is many-to-many, which KetPsi.EntityFrameworkCore does not support yet. Map the join " +
-        "entity type and load it with Include(...).ThenInclude(...).";
-
     public const string CollectionLoadRequiresCollection =
         "Only a collection navigation is loaded with its own statement; references are joined.";
 
@@ -208,6 +204,9 @@ internal static class ExceptionMessages
 
     public const string GroupJoinWithoutSelectMany =
         "A GroupJoin runs as a join only when SelectMany over its groups follows it, optionally with DefaultIfEmpty() for a left join.";
+
+    public const string ManyToManyLeftSelectMany =
+        "SelectMany over the many-to-many navigation '{0}.{1}' with DefaultIfEmpty() is not supported yet; use it without DefaultIfEmpty(), or include the navigation.";
 
     public const string CrossJoinWithKeys = "A cross join has no keys; there are {0} outer and {1} inner key parts.";
 

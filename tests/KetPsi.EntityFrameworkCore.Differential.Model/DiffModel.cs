@@ -69,6 +69,19 @@ public sealed class Post
 
     /// <summary>Many-to-many through <see cref="PostTag"/>.</summary>
     public List<Tag> Tags { get; set; } = [];
+
+    /// <summary>Many-to-many through a shared-type join entity: EF Core maps the join without a class.</summary>
+    public List<Label> Labels { get; set; } = [];
+}
+
+/// <summary>A label of posts, related through a join entity EF Core creates as a property bag.</summary>
+public sealed class Label
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public List<Post> Posts { get; set; } = [];
 }
 
 /// <summary>A tag of posts, whose filter hides hidden tags.</summary>
@@ -272,6 +285,8 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
 
     public DbSet<PostTag> PostTags => Set<PostTag>();
 
+    public DbSet<Label> Labels => Set<Label>();
+
     public DbSet<Ticket> Tickets => Set<Ticket>();
 
     public DbSet<TicketNote> TicketNotes => Set<TicketNote>();
@@ -399,6 +414,14 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             g.Property(x => x.Price).HasPrecision(18, 2);
             g.Property(x => x.Cost).HasPrecision(18, 2);
             g.HasOne(x => x.Category).WithMany(c => c.Gadgets).HasForeignKey(x => x.CategoryId);
+        });
+
+        modelBuilder.Entity<Label>(l =>
+        {
+            l.ToTable("Labels", "diff");
+            l.Property(x => x.Id).ValueGeneratedNever();
+            l.Property(x => x.Name).HasMaxLength(20);
+            l.HasMany(x => x.Posts).WithMany(p => p.Labels).UsingEntity(join => join.ToTable("LabelPosts", "diff"));
         });
 
         modelBuilder.Entity<Shelter>(s =>

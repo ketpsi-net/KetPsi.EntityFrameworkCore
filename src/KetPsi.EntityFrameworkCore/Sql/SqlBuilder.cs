@@ -234,6 +234,14 @@ internal sealed class SqlBuilder
         var entity = branch.Target.Entity;
         var builder = new SqlBuilder(entity, dialect, filtersFor(entity), filtersFor, bindEntity: null, branch.Target);
         builder.Apply(new RootNode(entity.ClrType));
+
+        // A many-to-many navigation's targets are matched through its join entity, whose rows are selected after them.
+        var skip = branch.Navigation.Skip;
+        if (skip is not null)
+        {
+            builder.Apply(JoinNode.ToJoinEntity(new RootNode(entity.ClrType), skip));
+        }
+
         builder.State.Predicates.Add(builder.RenderKeyMatch(branch.Navigation.TargetKey, parentKeys));
 
         // Children are grouped by parent in memory; within a parent they come in key order, as with EF Core.
@@ -242,8 +250,10 @@ internal sealed class SqlBuilder
             builder.State.Ordering.Add(new Ordering(builder.RootColumn(key, builder.State.Alias), Descending: false));
         }
 
-        var commandText = builder.FinishRows(rowLimit: null);
-        return builder.ToIncludeStatement(commandText);
+        var joinAlias = skip is null ? null : builder.State.Targets[BoundNavigation.JoinPath].Alias;
+        var commandText = builder.FinishRows(
+            rowLimit: null, trailing: skip is null ? null : [.. skip.Join.Properties.Select(p => builder.RootColumn(p, joinAlias!))]);
+        return builder.ToIncludeStatement(commandText, builder._joinOffset);
     }
 
     /// <summary>
@@ -576,8 +586,11 @@ internal sealed class SqlBuilder
     private void ApplyJoin(JoinNode join)
     {
         var innerNodes = Chain(join.Inner);
-        var inner = Bind(((RootNode)innerNodes[0]).EntityType);
-        var path = JoinNode.PathPrefix + _joined.Count.ToString(CultureInfo.InvariantCulture);
+        var inner = join.InnerEntity ?? Bind(((RootNode)innerNodes[0]).EntityType);
+        // Hidden joins, such as a many-to-many's join table, take no number: the paths the operators read count the others.
+        var path = join.HiddenPath
+            ?? JoinNode.PathPrefix + _joined.Keys.Count(static k => !k.StartsWith(JoinNode.HiddenPrefix, StringComparison.Ordinal))
+                .ToString(CultureInfo.InvariantCulture);
         var isLeft = join.Kind == JoinKind.Left;
         if (isLeft && inner.PrimaryKey is null)
         {
@@ -964,7 +977,10 @@ internal sealed class SqlBuilder
         }
     }
 
-    private string FinishRows(int? rowLimit)
+    // Where a many-to-many load's join entity columns start, after the target's.
+    private int _joinOffset = -1;
+
+    private string FinishRows(int? rowLimit, IReadOnlyList<SqlColumn>? trailing = null)
     {
         EnsureRootComposable();
         if (State.Pending is null && State.Columns is null)
@@ -987,6 +1003,13 @@ internal sealed class SqlBuilder
         }
 
         Materialize();
+        if (trailing is not null)
+        {
+            var columns = State.Columns ?? [.. _entity.Properties.Select(p => RootColumn(p, State.Alias))];
+            _joinOffset = columns.Count;
+            State.Columns = [.. columns, .. trailing];
+        }
+
         ApplyRowLimit(rowLimit);
         _converted = ConvertedColumns(State);
         return RenderSelect(State, SelectList(State), includeOrdering: true);
@@ -1091,8 +1114,8 @@ internal sealed class SqlBuilder
         }
     }
 
-    private IncludeStatement ToIncludeStatement(string commandText)
-        => new(new SqlStatement(commandText, _parameters, ConvertedColumns: _converted), _segments, _collections, _roots);
+    private IncludeStatement ToIncludeStatement(string commandText, int joinOffset = -1)
+        => new(new SqlStatement(commandText, _parameters, ConvertedColumns: _converted), _segments, _collections, _roots, joinOffset);
 
     private void ApplyRowLimit(int? rowLimit)
     {
@@ -1521,20 +1544,24 @@ internal sealed class SqlBuilder
 
     private static string Append(string path, string name) => path.Length == 0 ? name : path + "." + name;
 
+    // The key columns match one of the parents' keys; a key can read through a join, as a many-to-many navigation's does.
     private string RenderKeyMatch(IReadOnlyList<string> keyNames, IReadOnlyCollection<IReadOnlyList<object?>> parentKeys)
     {
-        var columns = keyNames.Select(_entity.GetProperty).ToArray();
+        var resolved = keyNames.Select(name => name.Contains('.', StringComparison.Ordinal)
+            ? ResolvePath(name)
+            : (Column: RootColumn(_entity.GetProperty(name), State.Alias), Property: _entity.GetProperty(name))).ToArray();
+        var columns = resolved.Select(static r => r.Property).ToArray();
         if (columns.Length == 1)
         {
             var list = AddParameter(_dialect.CreateListParameterValue(parentKeys.Select(k => columns[0].ToProvider(k[0]))), property: null);
-            return _dialect.InList(Column(columns[0], State.Alias), list, columns[0].StoreType);
+            return _dialect.InList(resolved[0].Column.Sql, list, columns[0].StoreType);
         }
 
         var converted = columns.Any(static c => c.Converter is not null)
             ? parentKeys.Select(k => (IReadOnlyList<object?>)k.Select((v, i) => columns[i].ToProvider(v)).ToArray())
             : parentKeys;
         var tuples = AddParameter(_dialect.CreateTupleListParameterValue(converted), property: null);
-        return _dialect.InTupleList([.. columns.Select(c => Column(c, State.Alias))], tuples, [.. columns.Select(static c => c.StoreType)]);
+        return _dialect.InTupleList([.. resolved.Select(static r => r.Column.Sql)], tuples, [.. columns.Select(static c => c.StoreType)]);
     }
 
     private void WrapIf(bool condition)
@@ -2209,8 +2236,7 @@ internal sealed class SqlBuilder
         if (skip is not null)
         {
             // The related rows are the targets the join entity pairs with this row.
-            var join = Bind(skip.JoinClrType ?? throw new NotSupportedException(string.Format(
-                CultureInfo.InvariantCulture, ExceptionMessages.ManyToManyNotSupported, parent.Entity.ClrType, name)));
+            var join = skip.Join;
             var joinAlias = NextAlias();
             var conditions = new List<string>();
             for (var i = 0; i < skip.TargetKey.Count; i++)

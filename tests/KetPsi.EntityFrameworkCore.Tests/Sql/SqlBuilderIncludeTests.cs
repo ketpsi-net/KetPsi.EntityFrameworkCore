@@ -253,9 +253,18 @@ public sealed class SqlBuilderIncludeTests : IDisposable
             () => IncludeTree.FromChain(Bind<Book>(), Tail(Include(Query<Book>(), "Missing")), BindType));
 
     [Fact]
-    public void IncludeTree_ManyToMany_Throws()
-        => Assert.Throws<NotSupportedException>(
-            () => IncludeTree.FromChain(Bind<Book>(), Tail(Include(Query<Book>(), nameof(Book.Tags))), BindType));
+    public void IncludeTree_ManyToMany_LoadsItsTargetsThroughTheJoinEntity()
+    {
+        var tree = IncludeTree.FromChain(Bind<Book>(), Tail(Include(Query<Book>(), nameof(Book.Tags))), BindType)!;
+        var branch = Assert.Single(tree.Branches);
+
+        var statement = SqlBuilder.BuildCollection(branch, [[1], [2]], SqlServerDialect.Instance, static _ => []);
+
+        Assert.NotNull(branch.Navigation.Skip);
+        Assert.Contains("INNER JOIN", statement.Statement.CommandText, StringComparison.Ordinal);
+        Assert.Contains("OPENJSON", statement.Statement.CommandText, StringComparison.Ordinal);
+        Assert.Equal(Bind<Tag>().Properties.Count, statement.JoinOffset);
+    }
 
     [Fact]
     public void IncludeTree_NavigationThenItsInverse_IsACycle()

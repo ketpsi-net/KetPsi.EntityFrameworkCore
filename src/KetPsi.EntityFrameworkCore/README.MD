@@ -77,7 +77,7 @@ targets `net9.0`, `net10.0` and `net11.0` with EF Core 9, 10 and 11; EF Core 8 i
 - `list.Contains(b.Property)` over arrays and lists, sent as one JSON parameter through `OPENJSON`.
 - Related collections: `Any` and `All` (`b.Posts.Any(p => p.Rating >= b.MinRating)`), counts (`b.Posts.Count`,
   `Count(...)`, `LongCount`) and `Sum`, `Average`, `Min` and `Max`, after `Where` too, through references, nested,
-  and through many-to-many navigations with a join entity class. Each is a correlated subquery, as in EF Core, and
+  and through many-to-many navigations. Each is a correlated subquery, as in EF Core, and
   the related entity's query filters apply inside it. They work in predicates and order keys.
 - Properties through reference navigations, such as `p.Blog.Name == name`, joined like an included reference
   (`INNER JOIN` when required, `LEFT JOIN` when optional), and `p.Blog == null`, which checks the foreign key.
@@ -116,8 +116,9 @@ built-in and custom converters. Values sent to SQL and columns read back go thro
 own, such as strongly typed keys (`readonly record struct BlogId(int Value)`), work as keys, foreign keys and in every
 operator. Comparisons and ordering use the stored values, as in EF Core.
 
-Not supported yet: converters on class types other than `string` and `byte[]` (KP3002), owned and complex types, JSON columns, table-per-type and table-per-concrete-type inheritance, many-to-many navigations
-without a join entity class, and navigations inside query filters.
+Not supported yet: converters on class types other than `string` and `byte[]` (KP3002), owned and complex types, JSON columns, table-per-type and table-per-concrete-type inheritance,
+and navigations inside query filters. Many-to-many navigations are included, projected and joined through their join
+table, with or without a join entity class; tracking queries track the join rows, as EF Core does.
 
 ### Include
 

@@ -125,6 +125,17 @@ internal static class SeedData
 
     public static DateTime GadgetDay(int day) => new(2026, 1, day);
 
+    // Labels of posts through a join without a class: one on several posts, one on a soft-deleted post only, one on none.
+    public static IEnumerable<Label> Labels() =>
+    [
+        new() { Id = 1, Name = "draft" },
+        new() { Id = 2, Name = "featured" },
+        new() { Id = 3, Name = "archived" },
+        new() { Id = 4, Name = "spare" },
+    ];
+
+    public static IEnumerable<(int PostId, int LabelId)> LabelPosts() => [(101, 1), (101, 2), (102, 2), (104, 3), (301, 1)];
+
     // A shelter without pets.
     public static IEnumerable<Shelter> Shelters() =>
     [

@@ -384,7 +384,15 @@ internal static class ProjectionRunner
         var navigation = collection.Navigation;
         var projected = collection.Projection;
         var target = bind(navigation.TargetClrType);
-        QueryNode chain = new ParentKeysNode(new RootNode(target.ClrType), navigation.TargetKey, [.. keys.Keys]);
+
+        // A many-to-many navigation's elements are matched through its join entity.
+        QueryNode root = new RootNode(target.ClrType);
+        if (navigation.Skip is { } skip)
+        {
+            root = JoinNode.ToJoinEntity(root, skip);
+        }
+
+        QueryNode chain = new ParentKeysNode(root, navigation.TargetKey, [.. keys.Keys]);
         if (projected.Predicate is { } predicate)
         {
             chain = new WhereNode(chain, predicate, projected.SlotValues);
@@ -411,7 +419,7 @@ internal static class ProjectionRunner
         var statement = SqlBuilder.BuildRows(target, element, dialect, includes, filtersFor, rowLimit: null, bind);
         var ordinals = Ordinals(element);
         var foreignKey = new KeyReader([.. navigation.TargetKey.Select((name, k) =>
-            (ordinals[projected.PropertyNames.Count + k], target.GetProperty(name).ClrType))]);
+            (ordinals[projected.PropertyNames.Count + k], KeyType(target, navigation, name)))]);
 
         await loader.LoadAsync(statement, (row, roots) =>
         {
@@ -428,6 +436,12 @@ internal static class ProjectionRunner
             return true;
         }, isAsync, cancellationToken).ConfigureAwait(false);
     }
+
+    // The type of a collection's foreign key part: the target's property, or the join entity's for a many-to-many one.
+    private static Type KeyType(BoundEntity target, BoundNavigation navigation, string name)
+        => navigation.Skip is { } skip
+            ? skip.Join.GetProperty(name[(BoundNavigation.JoinPath.Length + 1)..]).ClrType
+            : target.GetProperty(name).ClrType;
 
     private sealed record PreparedRows<T>(ISqlDialect Dialect, SqlStatement Statement, Func<DbDataReader, T> Materialize);
 

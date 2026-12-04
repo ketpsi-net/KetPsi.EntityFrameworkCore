@@ -110,15 +110,18 @@ public sealed class NavigationBindingTests
     }
 
     [Fact]
-    public void ManyToMany_IsNotBound_AndRequestingItThrows()
+    public void ManyToMany_IsACollectionThroughItsJoinEntity()
     {
         var book = ModelBinderTests.Bind<LibraryContext, Book>();
 
-        var exception = Assert.Throws<NotSupportedException>(() => book.GetNavigation(nameof(Book.Tags)));
+        var tags = book.GetNavigation(nameof(Book.Tags));
 
         Assert.DoesNotContain(book.Navigations, n => n.Name == nameof(Book.Tags));
-        Assert.Contains($"'{typeof(Book)}.{nameof(Book.Tags)}'", exception.Message, StringComparison.Ordinal);
-        Assert.Contains("ThenInclude", exception.Message, StringComparison.Ordinal);
+        Assert.True(tags.IsCollection);
+        Assert.Equal(typeof(Tag), tags.TargetClrType);
+        Assert.NotNull(tags.Skip);
+        Assert.All(tags.TargetKey, key => Assert.StartsWith("$0.", key, StringComparison.Ordinal));
+        Assert.Same(tags, book.GetNavigation(nameof(Book.Tags)));
     }
 
     [Fact]

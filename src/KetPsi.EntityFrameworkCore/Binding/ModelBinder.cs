@@ -33,6 +33,13 @@ internal static class ModelBinder
         // FindEntityType(Type) carries trimming annotations that a runtime Type cannot satisfy.
         var entityType = model.GetEntityTypes().FirstOrDefault(e => e.ClrType == clrType && !e.HasSharedClrType)
             ?? throw new InvalidOperationException(Format(ExceptionMessages.EntityNotInModel, clrType));
+        return Bind(entityType);
+    }
+
+    /// <summary>Binds an entity type of the model, a shared-type one too, such as a many-to-many join's property bag.</summary>
+    private static BoundEntity Bind(IEntityType entityType)
+    {
+        var clrType = entityType.ClrType;
 
         // Table-per-hierarchy maps a hierarchy to one table; table-per-type and table-per-concrete-type are not supported.
         var isHierarchy = entityType.BaseType is not null || entityType.GetDerivedTypes().Any();
@@ -156,7 +163,10 @@ internal static class ModelBinder
             [.. toSource.PrincipalKey.Properties.Select(key => properties.First(p => p.Name == key.Name))],
             [.. toSource.Properties.Select(static key => key.Name)],
             [.. toTarget.Properties.Select(static key => key.Name)],
-            [.. toTarget.PrincipalKey.Properties.Select(static key => key.Name)]);
+            [.. toTarget.PrincipalKey.Properties.Select(static key => key.Name)],
+            Bind(navigation.JoinEntityType),
+            navigation.JoinEntityType.Name,
+            navigation.Inverse?.Name);
     }
 
     // In key order, which is the order EF Core's identity map expects key values in. Keyless types have none.
