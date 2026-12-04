@@ -10,6 +10,10 @@ namespace KetPsi.EntityFrameworkCore.Generator.Model;
 /// The properties that can be navigations: references to classes and collections of them. Which ones EF Core maps
 /// is decided at runtime from the model, so accessors are generated for every candidate of an included entity.
 /// </param>
+/// <param name="Nested">
+/// The properties that can be complex types or owned types stored in the entity's row: classes and structs that are
+/// not scalars or collections. Which ones EF Core maps is decided at runtime from the model.
+/// </param>
 /// <param name="IsAbstract">
 /// Whether the type is abstract: the base of a hierarchy whose derived entities are read instead, or an error when no
 /// entity derives from it.
@@ -21,7 +25,8 @@ internal sealed record EntityShape(
     EquatableArray<PropertyShape> Properties,
     EquatableArray<DiagnosticInfo> Diagnostics,
     EquatableArray<NavigationShape> Navigations = default,
-    bool IsAbstract = false)
+    bool IsAbstract = false,
+    EquatableArray<NestedShape> Nested = default)
 {
     /// <summary>Whether a reader can be generated: the entity can be constructed and every property read.</summary>
     public bool CanRead => Construction != Construction.None && Diagnostics.Count == 0;
@@ -72,6 +77,26 @@ internal sealed record PropertyShape(
     string? ValueTypeName,
     bool CanBeNull,
     Setter Setter);
+
+/// <summary>
+/// A property that can be a complex type or an owned type stored in its owner's row, and how a reader builds it: from
+/// the owner's columns named with its path, such as <c>Home.City</c>.
+/// </summary>
+/// <param name="Name">The property name.</param>
+/// <param name="TypeName">The fully qualified type, without nullable annotation.</param>
+/// <param name="DeclaringTypeName">The fully qualified type that declares the setter, used by accessor signatures.</param>
+/// <param name="IsValueType">Whether the type is a struct, which is built in a local and assigned whole.</param>
+/// <param name="Setter">How the reader assigns the property.</param>
+/// <param name="Properties">Its scalar properties the reader sets.</param>
+/// <param name="Nested">The complex or owned objects nested in it.</param>
+internal sealed record NestedShape(
+    string Name,
+    string TypeName,
+    string DeclaringTypeName,
+    bool IsValueType,
+    Setter Setter,
+    EquatableArray<PropertyShape> Properties,
+    EquatableArray<NestedShape> Nested);
 
 /// <summary>A property that can be a navigation, and how a generated accessor reads and sets it.</summary>
 /// <param name="Name">The property name.</param>

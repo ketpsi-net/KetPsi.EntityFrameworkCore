@@ -1466,6 +1466,12 @@ internal sealed class SqlBuilder
                         string.Format(CultureInfo.InvariantCulture, ExceptionMessages.LeftJoinKeyless, joined.ClrType)))
                     .Select(key => (PredicateTemplate)new NullCheckTemplate(nullCheck.PropertyName + "." + key.Name, nullCheck.IsNull))
                     .Aggregate((left, right) => nullCheck.IsNull ? new OrTemplate(left, right) : new AndTemplate(left, right));
+            case NullCheckTemplate nullCheck when NestedAt(nullCheck.PropertyName) is var (owner, nested):
+                // An optional object is missing when one of its required columns is null, as EF Core tests it.
+                var prefix = owner.Length == 0 ? "" : owner + ".";
+                return (nested.Presence.Count > 0 ? nested.Presence : nested.AllProperties.Take(1))
+                    .Select(PredicateTemplate (p) => new NullCheckTemplate(prefix + p.Name, nullCheck.IsNull))
+                    .Aggregate((left, right) => nullCheck.IsNull ? new OrTemplate(left, right) : new AndTemplate(left, right));
             case NullCheckTemplate nullCheck when NavigationAt(nullCheck.PropertyName) is var (_, navigation):
                 return navigation.TargetKey
                     .Select(key => nullCheck.PropertyName + "." + key)
@@ -1529,6 +1535,77 @@ internal sealed class SqlBuilder
         }
     }
 
+    /// <summary>
+    /// The complex or owned object a path ends with and the navigation path of the entity whose row stores it, such as
+    /// <c>("Customer", Home)</c> for <c>Customer.Home</c>; null for anything else.
+    /// </summary>
+    private (string OwnerPath, BoundNested Nested)? NestedAt(string path)
+    {
+        if (IsOuterName(path) || JoinNode.IsJoinPath(path))
+        {
+            return null;
+        }
+
+        var names = path.Split('.');
+        var entity = _entity;
+        for (var i = 0; i < names.Length; i++)
+        {
+            if (i == 0 && _joined.TryGetValue(names[0], out var joined))
+            {
+                entity = joined;
+                continue;
+            }
+
+            if (entity.FindNested(string.Join(".", names[i..])) is { } nested)
+            {
+                return (string.Join(".", names[..i]), nested);
+            }
+
+            if (entity.FindNested(names[i]) is not null || entity.HasProperty(names[i]))
+            {
+                return null;
+            }
+
+            entity = Bind(entity.GetNavigation(names[i]).TargetClrType);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The navigation path and the property a property path reads, such as <c>("Customer", "Home.City")</c> for
+    /// <c>Customer.Home.City</c>: the property can be a complex or owned object's, named with its path.
+    /// </summary>
+    private (string NavigationPath, string Property) SplitPropertyPath(string path)
+    {
+        var names = path.Split('.');
+        var entity = _entity;
+        for (var i = 0; i < names.Length - 1; i++)
+        {
+            if (i == 0 && _joined.TryGetValue(names[0], out var joined))
+            {
+                entity = joined;
+                continue;
+            }
+
+            var rest = string.Join(".", names[i..]);
+            if (entity.HasProperty(rest))
+            {
+                return (string.Join(".", names[..i]), rest);
+            }
+
+            if (entity.FindNested(names[i]) is not null)
+            {
+                break;
+            }
+
+            entity = Bind(entity.GetNavigation(names[i]).TargetClrType);
+        }
+
+        var dot = path.LastIndexOf('.');
+        return dot < 0 ? (RootPath, path) : (path[..dot], path[(dot + 1)..]);
+    }
+
     /// <summary>The navigation a path ends with and the path of the entity that has it, or null when it ends with a property.</summary>
     private (string ParentPath, BoundNavigation Navigation)? NavigationAt(string path)
     {
@@ -1546,7 +1623,7 @@ internal sealed class SqlBuilder
         var parentPath = dot < 0 ? RootPath : path[..dot];
         var parent = EntityAt(parentPath);
         var name = path[(dot + 1)..];
-        return parent.HasProperty(name) ? null : (parentPath, parent.GetNavigation(name));
+        return parent.HasProperty(name) || parent.FindNested(name) is not null ? null : (parentPath, parent.GetNavigation(name));
     }
 
     /// <summary>The entity a navigation path reaches, without joining it; the path can start at a joined entity.</summary>
@@ -1556,7 +1633,9 @@ internal sealed class SqlBuilder
         var names = path.Length == 0 ? [] : path.Split('.');
         for (var i = 0; i < names.Length; i++)
         {
-            entity = i == 0 && _joined.TryGetValue(names[0], out var joined) ? joined : Bind(entity.GetNavigation(names[i]).TargetClrType);
+            entity = i == 0 && _joined.TryGetValue(names[0], out var joined)
+                ? joined
+                : entity.FindNested(names[i]) is { } nested ? entity.NestedView(nested) : Bind(entity.GetNavigation(names[i]).TargetClrType);
         }
 
         return entity;
@@ -1574,15 +1653,13 @@ internal sealed class SqlBuilder
             return OuterBuilder(path).ResolvePath(path[1..]);
         }
 
-        var dot = path.LastIndexOf('.');
-        if (dot < 0)
+        var (navigationPath, name) = SplitPropertyPath(path);
+        if (navigationPath.Length == 0)
         {
-            var property = _entity.GetProperty(path);
+            var property = _entity.GetProperty(name);
             return (RootColumn(property, State.Alias), property);
         }
 
-        var navigationPath = path[..dot];
-        var name = path[(dot + 1)..];
         if (NavigationAt(navigationPath) is var (parentPath, navigation)
             && navigation is { IsOnDependent: true, IsCollection: false }
             && IndexOf(navigation.TargetKey, name) is >= 0 and var index
@@ -1614,9 +1691,9 @@ internal sealed class SqlBuilder
     /// <summary>The column a property path reads, joining the navigations it goes through.</summary>
     private SqlColumn ResolveColumn(string path)
     {
-        var dot = path.LastIndexOf('.');
-        var target = GetTarget(dot < 0 ? RootPath : path[..dot], entity: null);
-        return RootColumn(target.Entity.GetProperty(path[(dot + 1)..]), target.Alias);
+        var (navigationPath, name) = SplitPropertyPath(path);
+        var target = GetTarget(navigationPath, entity: null);
+        return RootColumn(target.Entity.GetProperty(name), target.Alias);
     }
 
     /// <summary>
@@ -1643,6 +1720,15 @@ internal sealed class SqlBuilder
         var dot = path.LastIndexOf('.');
         var parent = GetTarget(dot < 0 ? RootPath : path[..dot], entity: null);
         var name = path[(dot + 1)..];
+
+        // A complex or owned object is in its owner's row: the owner's table, read as an entity of its own.
+        if (parent.Entity.FindNested(name) is { } nested)
+        {
+            var view = new JoinTarget(parent.Alias, parent.Entity.NestedView(nested), parent.AlwaysExists && nested.Presence.Count == 0);
+            State.Targets.Add(path, view);
+            return view;
+        }
+
         var navigation = parent.Entity.GetNavigation(name);
         if (navigation.IsCollection)
         {

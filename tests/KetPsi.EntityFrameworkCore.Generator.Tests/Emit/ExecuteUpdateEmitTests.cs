@@ -80,7 +80,7 @@ public sealed class ExecuteUpdateEmitTests
     }
 
     [Theory]
-    [InlineData("var r = db.Orders.ExecuteUpdate(s => s.SetProperty(o => o.Customer!.Name, \"z\"));", "KP2013")]
+    [InlineData("var r = db.Orders.ExecuteUpdate(s => s.SetProperty(o => o.Name.Length, 1));", "KP2013")]
     [InlineData("var r = db.Orders.ExecuteUpdate(s => s.SetProperty(o => o.Note, o => Describe(o.Name)));", "KP2003")]
     public void UnsupportedSetters_AreReported(string body, string id)
         => Assert.Contains(GeneratorHost.Run(Source(body)).Diagnostics, d => d.Id == id);

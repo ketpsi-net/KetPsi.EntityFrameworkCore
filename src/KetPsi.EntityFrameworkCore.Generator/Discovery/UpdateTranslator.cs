@@ -23,7 +23,7 @@ internal static class UpdateTranslator
     private const string Templates = "global::KetPsi.EntityFrameworkCore.Infrastructure.Templates";
     private const string ReasonChain = "the setters must be SetProperty calls chained on the lambda's parameter";
     private const string ReasonProperty =
-        "the set property must be a mapped property of the updated entity itself, such as o => o.Name, not one through a navigation";
+        "the set property must be a mapped property of the updated entity itself, such as o => o.Name, or of a complex or owned type in its row, such as o => o.Address.City, not one through a navigation";
     private const string ReasonLambda = "the property must be a lambda written at the call, such as o => o.Name";
 
     /// <summary>The setters of EF Core 9's <c>s =&gt; s.SetProperty(...).SetProperty(...)</c>, in order.</summary>
@@ -131,15 +131,32 @@ internal static class UpdateTranslator
         var parameter = Parameter(lambda, model, cancellationToken);
         if (lambda.Body is not ExpressionSyntax body
             || model.GetOperation(body, cancellationToken) is not { } operation
-            || Unwrapped(operation) is not IPropertyReferenceOperation { Instance: var instance, Property.Name: var name }
-            || Unwrapped(instance!) is not IParameterReferenceOperation { Parameter: var root }
-            || !SymbolEqualityComparer.Default.Equals(root, parameter)
-            || !properties.Any(p => p.Name == name))
+            || Unwrapped(operation) is not IPropertyReferenceOperation { Instance: var instance, Property: var property })
         {
             throw new TranslationException(Diagnostic(lambda, ReasonProperty));
         }
 
-        return name;
+        // A member of a complex or owned object stored in the row, such as o.Address.City, is a column of the entity: the
+        // runtime checks the model stores it there.
+        var names = new List<string> { property.Name };
+        var current = Unwrapped(instance!);
+        while (current is IPropertyReferenceOperation { Instance: { } outer, Property: var nested }
+            && !EntityShapeBuilder.IsCollectionNavigation(nested.Type)
+            && (EntityShapeBuilder.NavigationTarget(nested.Type) is not null || EntityShapeBuilder.IsComplexStructCandidate(nested.Type)))
+        {
+            names.Insert(0, nested.Name);
+            current = Unwrapped(outer);
+        }
+
+        if (current is not IParameterReferenceOperation { Parameter: var root }
+            || !SymbolEqualityComparer.Default.Equals(root, parameter)
+            || names.Count == 1 && !properties.Any(p => p.Name == property.Name)
+            || names.Count > 1 && !EntityShapeBuilder.IsReadableScalar(property.Type))
+        {
+            throw new TranslationException(Diagnostic(lambda, ReasonProperty));
+        }
+
+        return string.Join(".", names);
     }
 
     private static LambdaExpressionSyntax? Lambda(IOperation value)

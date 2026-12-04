@@ -17,6 +17,8 @@ internal sealed class BoundEntity
     private readonly ConcurrentDictionary<ValueTemplate, BoundValue> _values = new();
     private readonly ConcurrentDictionary<IReadOnlyList<string>, int[]> _ordinals = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<(IReadOnlyList<string> Names, BoundConcreteType Type), int[]> _typeOrdinals = new(NamesAndTypeComparer.Instance);
+    private readonly Dictionary<string, BoundNested> _nestedByPath;
+    private readonly ConcurrentDictionary<BoundNested, BoundEntity> _nestedViews = new(ReferenceEqualityComparer.Instance);
 
     public BoundEntity(
         Type clrType,
@@ -28,7 +30,10 @@ internal sealed class BoundEntity
         IReadOnlyList<BoundNavigation>? navigations = null,
         IReadOnlyList<BoundSkipNavigation>? skipNavigations = null,
         IReadOnlyList<BoundForeignKey>? foreignKeys = null,
-        BoundHierarchy? hierarchy = null)
+        BoundHierarchy? hierarchy = null,
+        IReadOnlyList<BoundNested>? nested = null,
+        IReadOnlyList<BoundProperty>? presence = null,
+        bool isOwned = false)
     {
         ClrType = clrType;
         Table = table;
@@ -40,6 +45,10 @@ internal sealed class BoundEntity
         Navigations = navigations ?? [];
         ForeignKeys = foreignKeys ?? [];
         Hierarchy = hierarchy;
+        Nested = nested ?? [];
+        Presence = presence ?? [];
+        IsOwned = isOwned;
+        _nestedByPath = Nested.SelectMany(static n => n.SelfAndDescendants).ToDictionary(static n => n.Path, StringComparer.Ordinal);
 
         // The entity's own properties come first; a derived type's property of the same name is read through its type.
         _propertiesByName = new Dictionary<string, BoundProperty>(StringComparer.Ordinal);
@@ -70,6 +79,18 @@ internal sealed class BoundEntity
     }
 
     public Type ClrType { get; }
+
+    /// <summary>The complex types and owned types stored in the entity's row, whose properties are among <see cref="Properties"/>.</summary>
+    public IReadOnlyList<BoundNested> Nested { get; }
+
+    /// <summary>
+    /// For a complex or owned object read on its own, the columns whose nulls tell that it is missing; empty when it is
+    /// always there.
+    /// </summary>
+    public IReadOnlyList<BoundProperty> Presence { get; }
+
+    /// <summary>Whether this is an owned type read on its own, which a tracking query can't return without its owner.</summary>
+    public bool IsOwned { get; }
 
     public string Table { get; }
 
@@ -142,6 +163,30 @@ internal sealed class BoundEntity
             string.Format(CultureInfo.InvariantCulture, ExceptionMessages.NavigationNotFound, ClrType, navigationName));
     }
 
+    /// <summary>The complex or owned object at <paramref name="path"/> in the entity's row, such as <c>Home</c>, or <see langword="null"/>.</summary>
+    public BoundNested? FindNested(string path) => _nestedByPath.TryGetValue(path, out var nested) ? nested : null;
+
+    /// <summary>
+    /// The complex or owned object <paramref name="nested"/> as an entity of its own, over the same table: its
+    /// properties named from it, such as <c>City</c>, which a projection of the object reads through its reader.
+    /// </summary>
+    public BoundEntity NestedView(BoundNested nested)
+        => _nestedViews.GetOrAdd(nested, static (n, owner) =>
+        {
+            var relative = n.RelativeTo(n.Path);
+            var properties = relative.AllProperties.ToArray();
+            return new BoundEntity(
+                n.ClrType,
+                owner.Table,
+                owner.Schema,
+                properties,
+                primaryKey: null,
+                filterKeys: [],
+                nested: relative.Children,
+                presence: [.. relative.Presence.Select(p => properties.First(q => q.Name == p.Name))],
+                isOwned: n.IsOwned);
+        }, this);
+
     /// <summary>The many-to-many navigation named <paramref name="navigationName"/>, or <see langword="null"/>.</summary>
     public BoundSkipNavigation? FindSkipNavigation(string navigationName)
         => _skipNavigationsByName.TryGetValue(navigationName, out var navigation) ? navigation : null;
@@ -206,12 +251,23 @@ internal sealed class BoundEntity
         return _typeOrdinals.GetOrAdd((propertyNames, type), static (key, entity) => entity.MapOrdinals(key.Names, key.Type.Properties), this);
     }
 
+    // A nested object's presence marker, such as "Home.<present>", maps to the column whose null tells it is missing, or
+    // to AlwaysPresent for a required one; -1 when the model doesn't store the object in the entity's row.
     private int[] MapOrdinals(IReadOnlyList<string> propertyNames, IReadOnlyDictionary<string, BoundProperty> properties)
     {
         var ordinals = new int[propertyNames.Count];
         for (var i = 0; i < ordinals.Length; i++)
         {
-            ordinals[i] = properties.TryGetValue(propertyNames[i], out var property) ? IndexOf(property) : -1;
+            var name = propertyNames[i];
+            if (name.EndsWith("." + BoundNested.PresentName, StringComparison.Ordinal))
+            {
+                ordinals[i] = FindNested(name[..^(BoundNested.PresentName.Length + 1)]) is not { } nested
+                    ? -1
+                    : nested.Presence.Count == 0 ? BoundNested.AlwaysPresent : IndexOf(_propertiesByName[nested.Presence[0].Name]);
+                continue;
+            }
+
+            ordinals[i] = properties.TryGetValue(name, out var property) ? IndexOf(property) : -1;
         }
 
         return ordinals;

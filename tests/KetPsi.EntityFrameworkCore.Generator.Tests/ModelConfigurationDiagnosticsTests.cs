@@ -69,40 +69,29 @@ public sealed class ModelConfigurationDiagnosticsTests
         Assert.DoesNotContain(run.Diagnostics, d => d.Id == "KP3002");
     }
 
+    // Complex types and owned types in the owner's table are read; owned collections and JSON columns not yet.
     [Theory]
-    [InlineData("modelBuilder.Entity<Blog>().OwnsOne(b => b.Author);", "OwnsOne")]
-    [InlineData("modelBuilder.Entity<Blog>().ComplexProperty(b => b.Author);", "ComplexProperty")]
-    public void OwnedOrComplexMapping_ReportsKP3003(string body, string text)
-    {
-        var run = GeneratorHost.Run(Source(body));
-
-        var diagnostic = Assert.Single(run.Diagnostics);
-        Assert.Equal("KP3003", diagnostic.Id);
-        Assert.Equal(text, run.TextAt(diagnostic));
-    }
+    [InlineData("modelBuilder.Entity<Blog>().OwnsOne(b => b.Author);")]
+    [InlineData("modelBuilder.Entity<Blog>().ComplexProperty(b => b.Author);")]
+    public void OwnedOrComplexInTheRow_ReportsNothing(string body)
+        => Assert.Empty(GeneratorHost.Run(Source(body)).Diagnostics);
 
     [Fact]
-    public void JsonColumn_ReportsKP3003ForOwnsAndToJson()
+    public void JsonColumn_ReportsKP3003AtToJson()
     {
         var run = GeneratorHost.Run(Source("modelBuilder.Entity<Blog>().OwnsOne(b => b.Author, a => a.ToJson());"));
 
-        Assert.Equal(["OwnsOne", "ToJson"], run.Diagnostics.Select(run.TextAt).Order(StringComparer.Ordinal));
-        Assert.All(run.Diagnostics, d => Assert.Equal("KP3003", d.Id));
+        var diagnostic = Assert.Single(run.Diagnostics);
+        Assert.Equal("KP3003", diagnostic.Id);
+        Assert.Equal("ToJson", run.TextAt(diagnostic));
     }
 
     [Fact]
-    public void OwnedAttribute_ReportsKP3003AtClass()
+    public void OwnedCollection_ReportsKP3003()
     {
-        var run = GeneratorHost.Run(Source("") + """
+        var run = GeneratorHost.Run(Source("modelBuilder.Entity<Blog>().OwnsMany(b => b.Posts);"));
 
-            [Owned]
-            public sealed class Address
-            {
-                public string City { get; set; } = "";
-            }
-            """);
-
-        Assert.Equal("Address", run.TextAt(Assert.Single(run.Diagnostics)));
+        Assert.Equal("OwnsMany", run.TextAt(Assert.Single(run.Diagnostics)));
     }
 
     [Fact]

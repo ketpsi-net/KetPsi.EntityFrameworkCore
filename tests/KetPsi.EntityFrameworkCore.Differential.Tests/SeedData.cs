@@ -172,6 +172,28 @@ internal static class SeedData
         new() { Id = 3, DogId = 3, Color = "red" },
     ];
 
+    // Two customers in one city, a nested country shared by two, an optional owned work place missing for one.
+    public static IEnumerable<Customer> Customers() =>
+    [
+        Customer(1, "Ann", "Rue 1", "Paris", "FR", "France", 12.5m, "EUR", new Location { City = "Lyon", Floor = 3 }),
+        Customer(2, "Bob", "Main 2", "Berlin", "DE", "Germany", 3m, "EUR", null),
+        Customer(3, "Cid", "Rue 3", "Paris", "FR", "France", 30m, "USD", new Location { City = "Paris", Floor = 1 }),
+        Customer(4, "Dee", "Elm 4", "Bonn", "DE", "Germany", 0m, "EUR", new Location { City = "Bonn", Floor = 0 }),
+    ];
+
+    public static IEnumerable<Shipment> Shipments() =>
+    [
+        new() { Id = 1, CustomerId = 1, ShipTo = Address("Rue 1", "Paris", "FR", "France") },
+        new() { Id = 2, CustomerId = 2, ShipTo = Address("Elm 9", "Bonn", "DE", "Germany") },
+        new() { Id = 3, CustomerId = 1, ShipTo = Address("Quai 5", "Lyon", "FR", "France") },
+    ];
+
+    private static Customer Customer(int id, string name, string street, string city, string code, string country, decimal amount, string currency, Location? work)
+        => new() { Id = id, Name = name, Home = Address(street, city, code, country), Balance = new Money { Amount = amount, Currency = currency }, Work = work };
+
+    private static Address Address(string street, string city, string code, string country)
+        => new() { Street = street, City = city, Country = new Country { Code = code, Name = country } };
+
     public static Guid ExternalId(int id) => new($"00000000-0000-0000-0000-{id:D12}");
 
     public static int Revision(int id) => id * 10;

@@ -294,6 +294,12 @@ internal sealed class IncludeLoader
     {
         if (segment.Key is not { } keyReader)
         {
+            // A complex object is part of its owner; an owned one can't be tracked without it, as EF Core says.
+            if (segment.Entity.IsOwned && IsTracking)
+            {
+                throw new InvalidOperationException(ExceptionMessages.OwnedProjectedWhenTracking);
+            }
+
             return segment.Materialize(row);
         }
 
@@ -319,6 +325,8 @@ internal sealed class IncludeLoader
             }
 
             entry.State = EntityState.Unchanged;
+            EntityTracker.AttachOwned(entry, segment.Entity);
+
             return entity;
         }
 
@@ -548,8 +556,14 @@ internal sealed class IncludeLoader
         /// <summary>The entity's foreign keys, each with the reader of its values.</summary>
         public IReadOnlyList<(BoundForeignKey ForeignKey, KeyReader Reader)> ForeignKeys { get; }
 
-        /// <summary>Whether a left join found the entity: a missing one has null key columns.</summary>
-        public bool IsPresent(DbDataReader row) => Key is null || !row.IsDBNull(Key.FirstOrdinal);
+        /// <summary>
+        /// Whether a left join found the entity: a missing one has null key columns. A complex or owned object read on its
+        /// own is missing when its presence column is null.
+        /// </summary>
+        public bool IsPresent(DbDataReader row)
+            => Key is not null
+                ? !row.IsDBNull(Key.FirstOrdinal)
+                : Entity.Presence.Count == 0 || !row.IsDBNull(Offset + KeyReader.Ordinal(Entity, Entity.Presence[0]));
 
         public object Materialize(DbDataReader row) => _materializer.Read(row);
 

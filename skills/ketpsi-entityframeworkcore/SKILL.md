@@ -537,10 +537,23 @@ Same behavior as EF Core:
   Cat)!.Toy)`, `((Dog)a).Collars.Select(...).ToList()`) and `SelectMany(a => ((Dog)a).Collars, ...)`. Rows of other
   types get no related entities, a reference read through it is null for them, and a collection is empty. A
   derived reference is joined with `LEFT JOIN` even when it is required, as rows of other types have none.
+- Complex types (`ComplexProperty`, classes and structs, nested too) and owned types in the owner's table
+  (`OwnsOne` without `ToJson`) work as in EF Core: their members are columns of the owner's row, named with their
+  path (`Home_City`, `Home_Country_Code`). Filter, order, group by, project and `ExecuteUpdate` through them
+  (`c.Home.Country.Code == "FR"`, `c.Balance.Amount`, `Select(c => c.Home)`, `SetProperty(c => c.Home.City, ...)`),
+  through navigations too (`s.Customer.Home.City`). An optional owned object is null when one of its required
+  columns is (`c.Work == null`). Tracking queries track owned objects as entries of their own and mark the navigation
+  loaded; complex values are part of their owner. Projecting an owned object on its own in a tracking query throws
+  EF Core's "owned entities cannot be tracked without their owner"; use `AsNoTracking()`.
+  - A tracking query of complex members (`Select(c => c.Home)`) tracks nothing, as on EF Core 10 and later; EF Core 9
+    tracks the whole owner.
+  - Not supported yet: a whole complex struct as a projected value (`Select(c => c.Balance)`; select its members),
+    aggregates of complex members inside `GroupBy` (`g.Sum(c => c.Balance.Amount)`, KP2011), complex equality
+    (`c.Home == address`, KP2002), and complex types of derived types of a hierarchy.
 - Not supported yet: converters on class types other than `string` and `byte[]`, on a non-generic
-  `Property("Name")`, and in `DefaultTypeMapping` for `SqlQuery` (KP3002); owned/complex types and JSON columns
-  (KP3003), table-per-type and table-per-concrete-type inheritance, entities not mapped to a table (views count as
-  unsupported). `SqlQuery<T>` applies no
+  `Property("Name")`, and in `DefaultTypeMapping` for `SqlQuery` (KP3002); owned collections (`OwnsMany`), JSON
+  columns (`ToJson`) and complex collections (KP3003); table-per-type and table-per-concrete-type inheritance,
+  entities not mapped to a table (views count as unsupported). `SqlQuery<T>` applies no
   converters, so a result or property only a converter can store is KP1004.
 - Query filters (`HasQueryFilter`) are translated at build time with the same predicate rules (KP3005 otherwise) and
   always apply unless `IgnoreQueryFilters()` is used. Values read from the context (for example a tenant id field)

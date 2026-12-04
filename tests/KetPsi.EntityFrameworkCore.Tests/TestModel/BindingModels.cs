@@ -81,6 +81,20 @@ public sealed class OwnedContext : BindingContext
         => modelBuilder.Entity<Order>().OwnsOne(o => o.ShippingAddress);
 }
 
+public sealed class Contact
+{
+    public int Id { get; set; }
+
+    public List<Address> Addresses { get; set; } = [];
+}
+
+/// <summary>An owned collection, which KetPsi does not read yet.</summary>
+public sealed class OwnedCollectionContext : BindingContext
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+        => modelBuilder.Entity<Contact>().OwnsMany(x => x.Addresses);
+}
+
 public sealed class ComplexContext : BindingContext
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder)

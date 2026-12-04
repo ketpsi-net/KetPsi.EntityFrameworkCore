@@ -80,7 +80,7 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
 
         context.RegisterSourceOutput(entitySites.Combine(interceptorsEnabled), static (spc, pair) => Report(spc, pair.Left, pair.Right));
         context.RegisterSourceOutput(
-            entitySites.Combine(derivedEntities).Combine(joinEntities).Combine(references),
+            entitySites.Combine(entityModel).Combine(joinEntities).Combine(references),
             static (spc, pair) => EmitReaders(spc, pair.Left.Left.Left, pair.Left.Left.Right, pair.Left.Right, pair.Right));
         context.RegisterSourceOutput(
             entitySites.Combine(interceptorsEnabled).Combine(references),
@@ -195,10 +195,11 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
     private static void EmitReaders(
         SourceProductionContext context,
         EquatableArray<CallSite> sites,
-        EquatableArray<DerivedEntity> derived,
+        EntityModel model,
         EquatableArray<EntityShape> joins,
         GenerationReferences references)
     {
+        var derived = model.Derived;
         var entities = ReadableEntities(sites, derived);
 
         // An abstract base with derived entities is read as them, which report their own problems; an inferred derived
@@ -223,7 +224,7 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
             return;
         }
 
-        context.AddSource(ReaderEmitter.HintName, ReaderEmitter.Emit(readable, references.HasSqlServer, NavigationEntities(sites, derived)));
+        context.AddSource(ReaderEmitter.HintName, ReaderEmitter.Emit(readable, references.HasSqlServer, NavigationEntities(sites, derived), model.Names));
     }
 
     /// <summary>

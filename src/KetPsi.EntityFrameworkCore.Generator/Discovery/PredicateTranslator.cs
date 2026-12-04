@@ -1264,6 +1264,11 @@ internal sealed class PredicateTranslator
 
         for (var i = 0; i < chain.Count - 1; i++)
         {
+            if (EntityShapeBuilder.IsComplexStructCandidate(chain[i].Type))
+            {
+                continue;
+            }
+
             if (EntityShapeBuilder.IsReadableScalar(chain[i].Type)
                 || EntityShapeBuilder.IsCollectionNavigation(chain[i].Type)
                 || EntityShapeBuilder.NavigationTarget(chain[i].Type) is null)
@@ -1497,6 +1502,12 @@ internal sealed class PredicateTranslator
         for (var i = 0; i < chain.Count - 1; i++)
         {
             var type = chain[i].Type;
+            if (EntityShapeBuilder.IsComplexStructCandidate(type))
+            {
+                // x.Balance.Amount: a member of a complex struct, a column of its owner.
+                continue;
+            }
+
             if (EntityShapeBuilder.IsReadableScalar(type))
             {
                 // x.Name.Length, or x.Blog.Name.Length: a member of a scalar.

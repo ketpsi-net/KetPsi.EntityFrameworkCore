@@ -628,6 +628,12 @@ internal sealed partial class ProjectionTranslator
             var isLast = i == rest.Count - 1;
             if (EntityShapeBuilder.NavigationTarget(type) is null)
             {
+                // A member of a complex struct is a column of its owner.
+                if (!isLast && EntityShapeBuilder.IsComplexStructCandidate(type))
+                {
+                    continue;
+                }
+
                 return isLast && EntityShapeBuilder.IsReadableScalar(type);
             }
 
@@ -798,6 +804,7 @@ internal sealed partial class ProjectionTranslator
             }
 
             entity = EntityShapeBuilder.NavigationTarget(property.Type)
+                ?? (EntityShapeBuilder.IsComplexStructCandidate(property.Type) ? (INamedTypeSymbol)property.Type : null)
                 ?? throw Fail(syntax, $"'{property.Name}' is neither a column nor a navigation that KetPsi.EntityFrameworkCore can read");
         }
 

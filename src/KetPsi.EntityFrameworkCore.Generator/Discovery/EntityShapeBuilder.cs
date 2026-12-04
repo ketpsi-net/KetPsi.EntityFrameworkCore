@@ -28,6 +28,7 @@ internal static class EntityShapeBuilder
 
         var properties = new List<PropertyShape>();
         var navigations = new List<NavigationShape>();
+        var nested = new List<NestedShape>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var type = entity; type is not null && type.SpecialType != SpecialType.System_Object; type = type.BaseType)
         {
@@ -47,6 +48,13 @@ internal static class EntityShapeBuilder
                 {
                     navigations.Add(navigation);
                 }
+
+                // A class can be a navigation or a complex or owned type, and a struct a converted scalar or a complex
+                // type: the model decides at runtime, and the reader handles each.
+                if (BuildNested(property, compilation, [entity], depth: 0) is { } nestedShape)
+                {
+                    nested.Add(nestedShape);
+                }
             }
         }
 
@@ -57,7 +65,95 @@ internal static class EntityShapeBuilder
             properties.ToEquatableArray(),
             diagnostics.ToEquatableArray(),
             navigations.ToEquatableArray(),
-            entity.IsAbstract);
+            entity.IsAbstract,
+            nested.ToEquatableArray());
+    }
+
+    // Nesting deeper than this is not followed; it is also where a cycle of references ends.
+    private const int MaxNestedDepth = 3;
+
+    /// <summary>
+    /// The shape of a property that can be a complex or owned type: a settable class with a parameterless constructor,
+    /// or a struct, with scalar properties or nested objects of its own; <see langword="null"/> otherwise.
+    /// </summary>
+    private static NestedShape? BuildNested(IPropertySymbol property, Compilation compilation, HashSet<ITypeSymbol> visited, int depth)
+    {
+        if (depth >= MaxNestedDepth || property.IsStatic || property.IsIndexer
+            || property.SetMethod is not { IsInitOnly: false } setMethod
+            || property.GetAttributes().Any(static a => a.AttributeClass?.ToDisplayString() == NotMappedAttribute)
+            || property.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated) is not INamedTypeSymbol type
+            || type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+            || visited.Contains(type))
+        {
+            return null;
+        }
+
+        var isClass = type.TypeKind == TypeKind.Class && !type.IsAbstract && type.SpecialType != SpecialType.System_String
+            && CollectionElement(type) is null && !Classify(type).IsScalar
+            && type.InstanceConstructors.Any(c => c.Parameters.Length == 0 && compilation.IsSymbolAccessibleWithin(c, compilation.Assembly));
+        var isStruct = type.TypeKind == TypeKind.Struct && ClassifyNative(type).Read is null && !type.IsRefLikeType
+            && type.OriginalDefinition.SpecialType == SpecialType.None;
+        if (!isClass && !isStruct)
+        {
+            return null;
+        }
+
+        var setter = GetSetter(setMethod, compilation);
+        if (setter is not (Setter.Direct or Setter.Accessor) || isStruct && setter != Setter.Direct)
+        {
+            return null;
+        }
+
+        var inner = new HashSet<ITypeSymbol>(visited, SymbolEqualityComparer.Default) { type };
+        var properties = new List<PropertyShape>();
+        var children = new List<NestedShape>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var current = type; current is not null && current.SpecialType is not (SpecialType.System_Object or SpecialType.System_ValueType); current = current.BaseType)
+        {
+            foreach (var member in current.GetMembers())
+            {
+                if (member is not IPropertySymbol nestedProperty || !seen.Add(nestedProperty.Name)
+                    || nestedProperty.IsStatic || nestedProperty.IsIndexer
+                    || nestedProperty.SetMethod is not { IsInitOnly: false } nestedSetter
+                    || nestedProperty.GetAttributes().Any(static a => a.AttributeClass?.ToDisplayString() == NotMappedAttribute))
+                {
+                    continue;
+                }
+
+                if (Classify(nestedProperty.Type) is { IsScalar: true, Read: { } read } classified)
+                {
+                    // A struct's members are set on a local copy, so only direct setters.
+                    var nestedSetterKind = GetSetter(nestedSetter, compilation);
+                    if (nestedSetterKind == Setter.Direct || nestedSetterKind == Setter.Accessor && !isStruct)
+                    {
+                        properties.Add(new PropertyShape(
+                            nestedProperty.Name,
+                            EntityDiscovery.TypeName(nestedProperty.Type),
+                            EntityDiscovery.TypeName(nestedSetter.ContainingType),
+                            read,
+                            classified.ValueType,
+                            classified.CanBeNull,
+                            nestedSetterKind));
+                    }
+                }
+
+                if (BuildNested(nestedProperty, compilation, inner, depth + 1) is { } child)
+                {
+                    children.Add(child);
+                }
+            }
+        }
+
+        return properties.Count == 0 && children.Count == 0
+            ? null
+            : new NestedShape(
+                property.Name,
+                EntityDiscovery.TypeName(type),
+                EntityDiscovery.TypeName(setMethod.ContainingType),
+                isStruct,
+                setter,
+                properties.ToEquatableArray(),
+                children.ToEquatableArray());
     }
 
     /// <summary>
@@ -233,6 +329,15 @@ internal static class EntityShapeBuilder
     /// <c>GetFieldValue&lt;T&gt;</c>, and the runtime converts the column's value through the property's converter.
     /// </summary>
     internal static bool NeedsConverter(ITypeSymbol type) => ClassifyNative(type).Read is null && Classify(type).Read is not null;
+
+    /// <summary>
+    /// Whether a member of the type can be read through it as a column of its owner: a mutable struct with a settable
+    /// property, which can be a complex type, such as <c>x.Balance.Amount</c>. A read-only struct, such as a strongly
+    /// typed key, is a converted scalar whose members EF Core can't read either.
+    /// </summary>
+    internal static bool IsComplexStructCandidate(ITypeSymbol type)
+        => type is INamedTypeSymbol { TypeKind: TypeKind.Struct, IsReadOnly: false } named && NeedsConverter(type)
+            && named.GetMembers().OfType<IPropertySymbol>().Any(static p => !p.IsStatic && p.SetMethod is { IsInitOnly: false });
 
     private static Setter GetSetter(IMethodSymbol setMethod, Compilation compilation)
     {
