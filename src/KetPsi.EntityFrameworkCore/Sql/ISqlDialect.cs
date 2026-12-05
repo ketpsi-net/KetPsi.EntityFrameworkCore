@@ -29,6 +29,12 @@ public interface ISqlDialect
     /// <summary>Returns the placeholder for the parameter at <paramref name="index"/>.</summary>
     string ParameterName(int index);
 
+    /// <summary>
+    /// The most parameters one command can send. A batch of queries is split into several commands to stay within it;
+    /// SQL Server's limit, 2,100, by default.
+    /// </summary>
+    int MaxParameters => 2100;
+
     /// <summary>Returns the concatenation of two strings, neither of them null.</summary>
     string Concat(string left, string right);
 

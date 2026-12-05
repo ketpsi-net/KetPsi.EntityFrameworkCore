@@ -47,6 +47,15 @@ internal static class ExceptionMessages
     public const string UpdateOfOwnedJson =
         "ExecuteUpdate can't set '{0}', a property of an owned type stored as JSON, which EF Core can't update either; load the entities and save them, or map the type as a complex type.";
 
+    public const string BatchMissingResult =
+        "A batched statement returned no result set; the statements of a query batch must each return one.";
+
+    public const string BatchNotExecuted =
+        "The query batch hasn't run yet; call Execute or ExecuteAsync on it before reading its results.";
+
+    public const string BatchAlreadyExecuted =
+        "The query batch has already run; create another batch to run more queries.";
+
     public const string OwnedProjectedWhenTracking =
         "A tracking query is attempting to project an owned entity without a corresponding owner in its result, but owned entities cannot be tracked without their owner. Either include the owner entity in the result or make the query non-tracking using 'AsNoTracking'.";
 

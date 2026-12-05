@@ -152,44 +152,31 @@ internal static class ProjectionRunner
     private static ProjectedQueryable<T> Reversed<T>(ProjectedQueryable<T> query, string method)
         => query.WithTail(new ReverseOrderNode(query.Tail, method));
 
-    private static List<T> ReadRows<T>(ProjectedQueryable<T> query, int? rowLimit)
-    {
-        if (HasCollections(query))
-        {
-            return ReadWithCollectionsAsync(query, rowLimit, isAsync: false, CancellationToken.None).AsTask().GetAwaiter().GetResult();
-        }
-
-        if (PrepareEntities(query, rowLimit) is { } entities)
-        {
-            return entities.Loader.Load(entities.Statement, entities.Read);
-        }
-
-        var rows = Prepare(query, rowLimit);
-        return [.. QueryExecutor.Stream(query.Context, rows.Dialect, rows.Statement, rows.Materialize)];
-    }
+    private static List<T> ReadRows<T>(ProjectedQueryable<T> query, int? rowLimit) => PrepareList(query, rowLimit).Run();
 
     private static async Task<List<T>> ReadRowsAsync<T>(ProjectedQueryable<T> query, int? rowLimit, CancellationToken cancellationToken)
+        => await PrepareList(query, rowLimit).RunAsync(isAsync: true, cancellationToken).ConfigureAwait(false);
+
+    /// <summary>Prepares reading the query's results, at most <paramref name="rowLimit"/> of them, with their entities and collections.</summary>
+    internal static PreparedQuery<List<T>> PrepareList<T>(ProjectedQueryable<T> query, int? rowLimit)
     {
         if (HasCollections(query))
         {
-            return await ReadWithCollectionsAsync(query, rowLimit, isAsync: true, cancellationToken).ConfigureAwait(false);
+            return PrepareWithCollections(query, rowLimit);
         }
 
         if (PrepareEntities(query, rowLimit) is { } entities)
         {
-            return await entities.Loader.LoadAsync(entities.Statement, entities.Read, cancellationToken).ConfigureAwait(false);
+            return new PreparedQuery<List<T>>(
+                entities.Statement.Statement,
+                (isAsync, cancellationToken) => entities.Loader.LoadAsync(entities.Statement, entities.Read, isAsync, cancellationToken));
         }
 
         var rows = Prepare(query, rowLimit);
-        var result = new List<T>();
-        await foreach (var row in QueryExecutor
-            .StreamAsync(query.Context, rows.Dialect, rows.Statement, rows.Materialize, cancellationToken)
-            .ConfigureAwait(false))
-        {
-            result.Add(row);
-        }
-
-        return result;
+        var context = query.Context;
+        return new PreparedQuery<List<T>>(
+            rows.Statement,
+            (isAsync, cancellationToken) => QueryExecutor.ReadAllAsync(context, rows.Dialect, rows.Statement, rows.Materialize, isAsync, cancellationToken));
     }
 
     private static object? ExecuteScalar<T>(ProjectedQueryable<T> query, QueryTerminal terminal)
@@ -287,8 +274,7 @@ internal static class ProjectionRunner
     /// statement that matches the keys of the rows' parents, as an included collection is loaded. Each result is built
     /// once its collections are loaded, so a collection can be an array or a set.
     /// </summary>
-    private static async ValueTask<List<T>> ReadWithCollectionsAsync<T>(
-        ProjectedQueryable<T> query, int? rowLimit, bool isAsync, CancellationToken cancellationToken)
+    private static PreparedQuery<List<T>> PrepareWithCollections<T>(ProjectedQueryable<T> query, int? rowLimit)
     {
         var projection = (ProjectionNode)query.Projection;
         var context = query.Context;
@@ -312,12 +298,23 @@ internal static class ProjectionRunner
         var reader = (ProjectionReader<Func<T>>)projection.CollectionReader!;
         var collections = projection.Collections;
         var parentKeys = new KeyReader[collections.Count];
-        var parents = new List<(object?[] Key, IList Items)>[collections.Count];
         for (var i = 0; i < collections.Count; i++)
         {
             var collection = collections[i];
             parentKeys[i] = new KeyReader([.. collection.KeyPaths.Select((path, k) =>
                 (IndexOf(projection.Columns, path), collection.Navigation.SourceKey[k].ClrType))]);
+        }
+
+        var plan = new CollectionPlan<T>(statement, loader, includes, dialect, filtersFor, bind, ordinals, reader, collections, parentKeys);
+        return new PreparedQuery<List<T>>(statement.Statement, (isAsync, cancellationToken) => ReadWithCollectionsAsync(plan, isAsync, cancellationToken));
+    }
+
+    private static async ValueTask<List<T>> ReadWithCollectionsAsync<T>(CollectionPlan<T> plan, bool isAsync, CancellationToken cancellationToken)
+    {
+        var (statement, loader, includes, dialect, filtersFor, bind, ordinals, reader, collections, parentKeys) = plan;
+        var parents = new List<(object?[] Key, IList Items)>[collections.Count];
+        for (var i = 0; i < collections.Count; i++)
+        {
             parents[i] = [];
         }
 
@@ -450,6 +447,18 @@ internal static class ProjectionRunner
             : target.GetProperty(name).ClrType;
 
     private sealed record PreparedRows<T>(ISqlDialect Dialect, SqlStatement Statement, Func<DbDataReader, T> Materialize);
+
+    private sealed record CollectionPlan<T>(
+        IncludeStatement Statement,
+        IncludeLoader Loader,
+        IncludeTree? Includes,
+        ISqlDialect Dialect,
+        Func<BoundEntity, IReadOnlyList<ResolvedQueryFilter>> FiltersFor,
+        Func<Type, BoundEntity> Bind,
+        int[] Ordinals,
+        ProjectionReader<Func<T>> Reader,
+        IReadOnlyList<ProjectedCollection> Collections,
+        KeyReader[] ParentKeys);
 
     private sealed record ProjectedEntities<T>(IncludeStatement Statement, IncludeLoader Loader, Func<DbDataReader, object?[], T> Read);
 }
