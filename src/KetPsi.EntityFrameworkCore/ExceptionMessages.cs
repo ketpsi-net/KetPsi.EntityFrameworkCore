@@ -53,6 +53,12 @@ internal static class ExceptionMessages
     public const string BatchNotExecuted =
         "The query batch hasn't run yet; call Execute or ExecuteAsync on it before reading its results.";
 
+    public const string BatchOtherContext =
+        "The query belongs to another DbContext than the query batch; a batch runs the queries of the context it was created from.";
+
+    public const string PageOutOfRange =
+        "The page starts after the last row a query can skip to; pageNumber times pageSize must fit in an int.";
+
     public const string BatchAlreadyExecuted =
         "The query batch has already run; create another batch to run more queries.";
 
