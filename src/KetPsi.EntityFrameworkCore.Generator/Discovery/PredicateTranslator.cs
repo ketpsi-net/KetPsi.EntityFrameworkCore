@@ -261,6 +261,24 @@ internal sealed class PredicateTranslator
         return translator.TranslatePredicate(body, BodyVariable);
     }
 
+    /// <summary>
+    /// Translates the condition of a <c>Where</c> on the collection of a correlated <c>SelectMany</c>, such as
+    /// <c>p =&gt; p.Views &gt; b.Rating</c>, which reads <paramref name="outer"/>, the row the collection is selected
+    /// from: the related entity's names are its own, and the row's are one level out, such as <c>"^Rating"</c>, as in a
+    /// collection's condition. Its values are computed from the captured variables and appended to <paramref name="valueSlots"/>.
+    /// </summary>
+    /// <exception cref="TranslationException">The condition cannot be translated.</exception>
+    public static string TranslateCorrelatedPredicate(
+        LambdaExpressionSyntax lambda, IParameterSymbol outer, SemanticModel model, List<string> valueSlots, CancellationToken cancellationToken)
+    {
+        var translator = new PredicateTranslator(
+            model, outer, readValue: null, operands: null, valueSlots, allowNavigations: true, cancellationToken)
+        {
+            _valuesFromCaptures = true,
+        };
+        return translator.InScope(lambda, body => translator.TranslatePredicate(body, path: ""));
+    }
+
     // Any, All, Count, LongCount or an aggregate of a source that reads a collection navigation, or its Count property.
     private bool IsCollectionValue(ExpressionSyntax node)
     {
@@ -641,8 +659,9 @@ internal sealed class PredicateTranslator
             return (ofTypeNavigation, ofTypeConditions);
         }
 
-        if (!_allowNavigations || source is not MemberAccessExpressionSyntax member || PropertyPath(member, out var depth, out var cast) is not { } chain
-            || cast is not null || !EntityShapeBuilder.IsCollectionNavigation(chain[chain.Count - 1].Type))
+        if (!_allowNavigations || source is not MemberAccessExpressionSyntax member
+            || PropertyPath(member, out var depth, out var cast, out var castFrom) is not { } chain
+            || !EntityShapeBuilder.IsCollectionNavigation(chain[chain.Count - 1].Type))
         {
             return null;
         }
@@ -658,7 +677,7 @@ internal sealed class PredicateTranslator
 
         // A collection of an outer row inside a collection's condition is not queried yet.
         return depth == 0
-            ? (string.Join(".", chain.Select(static p => p.Name)), new List<string>())
+            ? (Names(chain, cast, castFrom), new List<string>())
             : throw Fail(DiagnosticDescriptors.CollectionNotSupported, source);
     }
 
@@ -1380,9 +1399,9 @@ internal sealed class PredicateTranslator
 
         if (node is MemberAccessExpressionSyntax member)
         {
-            if (_allowNavigations && PropertyPath(member, out var depth, out var cast) is { } chain)
+            if (_allowNavigations && PropertyPath(member, out var depth, out var cast, out var castFrom) is { } chain)
             {
-                return ThroughNavigations(chain, node, depth, cast);
+                return ThroughNavigations(chain, node, depth, cast, castFrom);
             }
 
             if (Downcast(member.Expression) is var (castOperand, castType) && IsParameter(castOperand))
@@ -1464,12 +1483,13 @@ internal sealed class PredicateTranslator
     /// The property path a chain of reference navigations ends with, such as <c>Blog.Name</c> for <c>x.Blog.Name</c>.
     /// A collection on the way, a member of a scalar, or a chain that ends with a navigation is a diagnostic.
     /// </summary>
-    private PredicateOperand ThroughNavigations(IReadOnlyList<IPropertySymbol> chain, ExpressionSyntax node, int depth, INamedTypeSymbol? cast = null)
+    private PredicateOperand ThroughNavigations(
+        IReadOnlyList<IPropertySymbol> chain, ExpressionSyntax node, int depth, INamedTypeSymbol? cast = null, INamedTypeSymbol? castFrom = null)
     {
-        // A derived type's property through a cast; its navigations are not read through one.
-        if (cast is not null)
+        // A derived type's property through a cast.
+        if (cast is not null && chain.Count == 1)
         {
-            return chain.Count == 1 && EntityShapeBuilder.IsReadableScalar(chain[0].Type)
+            return EntityShapeBuilder.IsReadableScalar(chain[0].Type)
                 ? new PredicateOperand(Outer(depth) + QualifiedName(cast, chain[0]), chain[0].Type)
                 : throw Fail(DiagnosticDescriptors.NavigationNotSupported, node);
         }
@@ -1491,7 +1511,7 @@ internal sealed class PredicateTranslator
 
         var last = chain[chain.Count - 1];
         return EntityShapeBuilder.IsReadableScalar(last.Type)
-            ? new PredicateOperand(Outer(depth) + string.Join(".", chain.Select(static p => p.Name)), last.Type)
+            ? new PredicateOperand(Outer(depth) + Names(chain, cast, castFrom), last.Type)
             : throw Fail(
                 EntityShapeBuilder.IsCollectionNavigation(last.Type) ? DiagnosticDescriptors.CollectionNotSupported : DiagnosticDescriptors.NavigationNotSupported,
                 node);
@@ -1501,24 +1521,36 @@ internal sealed class PredicateTranslator
     private string? NavigationPath(ExpressionSyntax node)
     {
         if (!_allowNavigations || _operands is not null || StripParentheses(node) is not MemberAccessExpressionSyntax member
-            || PropertyPath(member, out var depth, out var cast) is not { } chain || cast is not null)
+            || PropertyPath(member, out var depth, out var cast, out var castFrom) is not { } chain)
         {
             return null;
         }
 
         return chain.All(static p => !EntityShapeBuilder.IsCollectionNavigation(p.Type) && EntityShapeBuilder.NavigationTarget(p.Type) is not null)
-            ? Outer(depth) + string.Join(".", chain.Select(static p => p.Name))
+            ? Outer(depth) + Names(chain, cast, castFrom)
             : null;
     }
+
+    /// <summary>
+    /// The path of a chain of navigations: their names, the first one read through a cast named with the type that
+    /// declares it when that is a derived type, such as <c>Cat:Toy.Name</c> for <c>((Cat)x).Toy.Name</c>.
+    /// </summary>
+    private static string Names(IReadOnlyList<IPropertySymbol> chain, INamedTypeSymbol? cast, INamedTypeSymbol? castFrom)
+        => string.Join(".", chain.Select((p, i) => i == 0 && cast is not null && castFrom is not null ? IncludePathTranslator.NavigationName(p, castFrom) : p.Name));
 
     /// <summary>
     /// The properties a member chain reads from a lambda parameter, outermost first, and how many collection conditions
     /// out that parameter's row is; null for anything else.
     /// </summary>
     private List<IPropertySymbol>? PropertyPath(MemberAccessExpressionSyntax member, out int depth, out INamedTypeSymbol? cast)
+        => PropertyPath(member, out depth, out cast, out _);
+
+    // castFrom is the type of the parameter a cast converts.
+    private List<IPropertySymbol>? PropertyPath(MemberAccessExpressionSyntax member, out int depth, out INamedTypeSymbol? cast, out INamedTypeSymbol? castFrom)
     {
         depth = 0;
         cast = null;
+        castFrom = null;
         var chain = new List<IPropertySymbol>();
         ExpressionSyntax current = member;
         while (StripParentheses(current) is MemberAccessExpressionSyntax access)
@@ -1535,6 +1567,7 @@ internal sealed class PredicateTranslator
         if (Downcast(current) is var (operand, type))
         {
             cast = type;
+            castFrom = _model.GetTypeInfo(operand, _cancellationToken).Type as INamedTypeSymbol;
             current = operand;
         }
 

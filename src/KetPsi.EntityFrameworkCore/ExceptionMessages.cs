@@ -53,10 +53,6 @@ internal static class ExceptionMessages
     public const string NavigationNotFound =
         "The entity type '{0}' has no navigation '{1}'.";
 
-    public const string ManyToManyNotSupported =
-        "The navigation '{0}.{1}' is many-to-many, which KetPsi.EntityFrameworkCore does not support yet. Map the join " +
-        "entity type and load it with Include(...).ThenInclude(...).";
-
     public const string CollectionLoadRequiresCollection =
         "Only a collection navigation is loaded with its own statement; references are joined.";
 
@@ -156,6 +152,11 @@ internal static class ExceptionMessages
         "The group predicate reads operand '{0}', but there are {1} operand(s).";
 
     // EF Core's own message, so no-tracking queries with a cycle fail the same way.
+    public const string MultipleIncludeFilters =
+        "The filters '{0}' and '{1}' have both been configured on the same included navigation. Only one unique filter per navigation is allowed. For more information on including related data, see https://go.microsoft.com/fwlink/?LinkID=746393.";
+
+    public const string IncludeFilterOnReference = "The navigation '{0}.{1}' is a reference; only a collection navigation can be filtered in an include.";
+
     public const string IncludeWithCycle =
         "The Include path '{0}->{1}' results in a cycle. Cycles are not allowed in no-tracking queries; either use a " +
         "tracking query or remove the cycle.";
@@ -208,6 +209,12 @@ internal static class ExceptionMessages
 
     public const string GroupJoinWithoutSelectMany =
         "A GroupJoin runs as a join only when SelectMany over its groups follows it, optionally with DefaultIfEmpty() for a left join.";
+
+    public const string ManyToManyLeftSelectMany =
+        "SelectMany over the many-to-many navigation '{0}.{1}' with DefaultIfEmpty() is not supported yet; use it without DefaultIfEmpty(), or include the navigation.";
+
+    public const string RightJoinOuter =
+        "The outer query of a RightJoin is joined to the inner one, so it can only be a set with Where, the tracking operators and IgnoreQueryFilters; it has '{0}'.";
 
     public const string CrossJoinWithKeys = "A cross join has no keys; there are {0} outer and {1} inner key parts.";
 

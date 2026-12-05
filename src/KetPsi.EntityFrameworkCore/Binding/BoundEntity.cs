@@ -10,6 +10,7 @@ internal sealed class BoundEntity
 {
     private readonly Dictionary<string, BoundProperty> _propertiesByName;
     private readonly HashSet<string> _ambiguousNames;
+    private readonly ConcurrentDictionary<BoundSkipNavigation, BoundNavigation> _skipCollections = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, BoundNavigation> _navigationsByName;
     private readonly Dictionary<string, BoundSkipNavigation> _skipNavigationsByName;
     private readonly ConcurrentDictionary<PredicateTemplate, BoundPredicate> _predicates = new();
@@ -63,7 +64,8 @@ internal sealed class BoundEntity
             }
         }
 
-        _navigationsByName = Navigations.ToDictionary(static n => n.Name, StringComparer.Ordinal);
+        // A derived type's navigation is named with the type that declares it, as a query reads it through a cast.
+        _navigationsByName = Navigations.ToDictionary(static n => n.PathName, StringComparer.Ordinal);
         _skipNavigationsByName = (skipNavigations ?? []).ToDictionary(static n => n.Name, StringComparer.Ordinal);
     }
 
@@ -97,7 +99,10 @@ internal sealed class BoundEntity
     /// <summary>The keys of the query filters the model declares for the entity; <see langword="null"/> for an unnamed filter.</summary>
     public IReadOnlyList<string?> FilterKeys { get; }
 
-    /// <summary>The navigations to other entity types, in model order. Many-to-many navigations are not included.</summary>
+    /// <summary>
+    /// The navigations to other entity types, in model order: the entity's own and inherited ones, then those of the
+    /// types derived from it, named with their type, such as <c>Cat:Toy</c>. Many-to-many navigations are not included.
+    /// </summary>
     public IReadOnlyList<BoundNavigation> Navigations { get; }
 
     /// <summary>
@@ -105,8 +110,12 @@ internal sealed class BoundEntity
     /// </summary>
     public IReadOnlyList<BoundForeignKey> ForeignKeys { get; }
 
+    /// <summary>
+    /// The navigation named <paramref name="navigationName"/>, or one of a derived type named with that type, such as
+    /// <c>Cat:Toy</c>; a many-to-many one is a collection whose target key reads through its join entity at
+    /// <see cref="BoundNavigation.JoinPath"/>.
+    /// </summary>
     /// <exception cref="InvalidOperationException">The entity has no navigation named <paramref name="navigationName"/>.</exception>
-    /// <exception cref="NotSupportedException">The navigation is many-to-many.</exception>
     public BoundNavigation GetNavigation(string navigationName)
     {
         if (_navigationsByName.TryGetValue(navigationName, out var navigation))
@@ -114,11 +123,23 @@ internal sealed class BoundEntity
             return navigation;
         }
 
-        throw _skipNavigationsByName.ContainsKey(navigationName)
-            ? new NotSupportedException(
-                string.Format(CultureInfo.InvariantCulture, ExceptionMessages.ManyToManyNotSupported, ClrType, navigationName))
-            : new InvalidOperationException(
-                string.Format(CultureInfo.InvariantCulture, ExceptionMessages.NavigationNotFound, ClrType, navigationName));
+        if (_skipNavigationsByName.TryGetValue(navigationName, out var skip))
+        {
+            return _skipCollections.GetOrAdd(skip, static s => new BoundNavigation(
+                s.Name,
+                s.TargetClrType,
+                s.TargetClrType,
+                IsCollection: true,
+                IsOnDependent: false,
+                IsRequired: false,
+                s.InverseName,
+                s.SourceKey,
+                [.. s.JoinSourceKey.Select(static key => BoundNavigation.JoinPath + "." + key)],
+                s));
+        }
+
+        throw new InvalidOperationException(
+            string.Format(CultureInfo.InvariantCulture, ExceptionMessages.NavigationNotFound, ClrType, navigationName));
     }
 
     /// <summary>The many-to-many navigation named <paramref name="navigationName"/>, or <see langword="null"/>.</summary>

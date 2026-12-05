@@ -33,4 +33,7 @@ public static class ProductUnsafeAccessors
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Reviews>k__BackingField")]
     public static extern ref List<Review> Reviews(Product @this);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Tags>k__BackingField")]
+    public static extern ref List<Tag> Tags(Product @this);
 }

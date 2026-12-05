@@ -1,4 +1,4 @@
-extern alias Intercepted;
+﻿extern alias Intercepted;
 extern alias Stock;
 
 using System.Collections;
@@ -792,6 +792,79 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("UpdateGadgetsConditionally", [false]);
 #endif
 
+        cases.Add("IncludePostTags", []);
+        cases.Add("IncludePostTagsNoTracking", []);
+        cases.Add("IncludePostTagsIdentityResolution", []);
+        cases.Add("IncludeTagPosts", []);
+        cases.Add("IncludeBlogPostsThenTags", []);
+        cases.Add("IncludePostTagsPaged", []);
+        cases.Add("IncludePostLabels", []);
+        cases.Add("IncludePostLabelsNoTracking", []);
+        cases.Add("IncludeLabelPosts", []);
+        cases.Add("SelectPostTagNames", []);
+        cases.Add("SelectPostTagsFiltered", ["news"]);
+        cases.Add("SelectPostTagEntities", []);
+        cases.Add("SelectPostLabelNames", []);
+        cases.Add("SelectManyPostTags", []);
+        cases.Add("SelectManyPostTagsFiltered", ["news"]);
+        cases.Add("SelectManyPostLabelIds", []);
+        cases.Add("PostsWithLabel", ["featured"]);
+        cases.Add("IncludeFilteredPosts", ["p101"]);
+        cases.Add("IncludeFilteredPostsNoTracking", ["p101"]);
+        cases.Add("IncludeLastPost", []);
+        cases.Add("IncludeSecondPost", []);
+        cases.Add("IncludePostsAfterFirst", [1]);
+        cases.Add("IncludeFilteredPostsThenComments", [101]);
+        cases.Add("IncludePostsThenFilteredComments", ["c1"]);
+        cases.Add("IncludeFilteredTags", ["news"]);
+        cases.Add("IncludeSameFilterTwice", []);
+        cases.Add("IncludeFilterAfterTracking", []);
+        cases.Add("IncludeCatToy", []);
+        cases.Add("IncludeCatToyNoTracking", []);
+        cases.Add("IncludeDogCollars", []);
+        cases.Add("IncludeDogCollarsNoTracking", []);
+        cases.Add("IncludeDogCollarsIdentityResolution", []);
+        cases.Add("IncludePuppyCollars", []);
+        cases.Add("IncludeShelterPetsThenToy", []);
+        cases.Add("IncludeShelterPetsThenCollars", []);
+        cases.Add("IncludeFilteredDogCollars", ["red"]);
+        cases.Add("CollarsIncludeDogThenShelter", []);
+        cases.Add("DogsIncludeCollars", []);
+        cases.Add("CatsOfTypeIncludeToy", []);
+        cases.Add("CollarsIncludeDog", []);
+        cases.Add("PetsWithToyNamed", ["ball"]);
+        cases.Add("PetsWithToyAs", ["ball"]);
+        cases.Add("PetsWithoutToy", []);
+        cases.Add("PetsOrderedByToy", []);
+        cases.Add("PetToyNames", []);
+        cases.Add("PetsWithCollar", ["red"]);
+        cases.Add("PuppiesWithCollars", []);
+        cases.Add("PetCollarCounts", []);
+        cases.Add("CollarsOfDogsNamed", ["Rex"]);
+        cases.Add("PetToys", []);
+        cases.Add("PetCollarColors", []);
+        cases.Add("SelectManyDogCollars", []);
+        cases.Add("CorrelatedPosts", []);
+        cases.Add("CorrelatedPostsDefault", []);
+        cases.Add("CorrelatedBelowRating", []);
+        cases.Add("CorrelatedBelowRatingDefault", []);
+        cases.Add("CorrelatedCaptured", [101]);
+        cases.Add("CorrelatedEntities", []);
+        cases.Add("CorrelatedWithoutResultSelector", []);
+        cases.Add("CorrelatedReadsOuterNavigation", []);
+        cases.Add("UncorrelatedDefault", ["news"]);
+        cases.Add("UncorrelatedDefault", ["none"]);
+        cases.Add("NavigationReadsOuter", []);
+        cases.Add("NavigationReadsOuterDefault", []);
+        cases.Add("NavigationLastPost", []);
+        cases.Add("NavigationLastPostDefault", []);
+        cases.Add("NavigationSkipTake", [1, 2]);
+        cases.Add("NavigationFilteredSkip", ["p102"]);
+        cases.Add("NavigationFirstPosts", []);
+        cases.Add("SetFirstPostPerBlog", []);
+        cases.Add("ManyToManyFirstTag", []);
+        cases.Add("ManyToManyFirstTagDefault", []);
+
 #if NET10_0_OR_GREATER
         // .NET 10 added LeftJoin.
         cases.Add("LeftJoinOperator", []);
@@ -799,6 +872,14 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
 #endif
 
 #if NET11_0_OR_GREATER
+        // RightJoin follows EF Core 11, which filters the outer side before the join; EF Core 10 filters after it.
+        cases.Add("RightJoinPosts", []);
+        cases.Add("RightJoinEntities", []);
+        cases.Add("RightJoinEntitiesNoTracking", []);
+        cases.Add("RightJoinMissing", []);
+        cases.Add("RightJoinFilteredOuter", ["p101"]);
+        cases.Add("RightJoinFilteredInner", [3]);
+        cases.Add("RightJoinNonNullable", []);
         cases.Add("GadgetSigns", []);
 #endif
         return cases;
@@ -839,12 +920,16 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "TicketsTracked()", "FindTicket(2)", "FindTicketTwice(3)", "TicketsWithNotesTracked()", "LoadModifySaveTicket(3)",
         "BlogsWithPostsTracked()", "BlogsAndPostsTracked()", "UpdateTrackedGadget()",
         "PetsTracked()", "PetsAsCatsTracked()", "SheltersWithPetsTracked()", "LeftJoinEntitiesTracked()", "SelectManyPosts()", "SelectManyTracked()",
+        "IncludePostTags()", "IncludeTagPosts()", "IncludeBlogPostsThenTags()", "IncludePostTagsPaged()", "IncludePostLabels()",
+        "IncludeLabelPosts()", "SelectPostTagEntities()", "IncludeFilteredPosts(p101)", "IncludeSecondPost()", "IncludeFilteredTags(news)",
+        "IncludeFilterAfterTracking()", "IncludeCatToy()", "IncludeDogCollars()", "IncludeShelterPetsThenToy()", "CollarsIncludeDogThenShelter()",
+        "CatsOfTypeIncludeToy()", "PetToys()", "CorrelatedEntities()", "NavigationFirstPosts()", "RightJoinEntities()",
     };
 
     // Queries whose results have a defined order; other results are compared sorted by Id.
     private static readonly HashSet<string> OrderedQueries = new(StringComparer.Ordinal)
     {
-        "Composed", "OrderByName", "OrderByRatingDescending", "OrderByNullableViews", "OrderByStatusThenNameDescending",
+        "Composed", "PetsOrderedByToy", "OrderByName", "OrderByRatingDescending", "OrderByNullableViews", "OrderByStatusThenNameDescending",
         "SecondOrderByReplaces", "Page", "SkipOnly", "TakeOnly", "TakeThenWhere", "TakeThenTake", "SkipThenSkip",
         "TakeThenOrderBy", "TakeThenSkip", "AllAsArray", "ToListAsync", "ToArrayAsync", "IgnoringFilters",
         "DeletedIgnoringFilters", "IgnoringTenantFilter", "IncludePostsPaged", "IncludePostsUnordered",
@@ -858,7 +943,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "GadgetsOrderedByLowerName", "GadgetsOrderedByDiscount", "GadgetsOrderedByCategoryAndName", "GadgetsOrderedByVariable",
         "GadgetsPagedByTotal", "AuthorsOrderedByBlogCount", "BlogsOrderedByPostCount", "BlogsPagedByPostCount",
         "CategoriesOrderedByAverageRating", "BlogCountsPaged", "BlogPostsPaged", "GadgetMonthsPaged", "GadgetsOrderedByMonthAndDay", "GadgetsOrderedByDistanceFromTen",
-        "CatsOrderedByLives", "PetsOrderedByLives", "LeftJoinPaged", "SelectManyThenOrder",
+        "CatsOrderedByLives", "PetsOrderedByLives", "LeftJoinPaged", "SelectManyThenOrder", "IncludePostTagsPaged",
     };
 
     private static string Key(string query, object?[] arguments)
@@ -888,6 +973,10 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         var uncovered = StockQueries.GetMethods(BindingFlags.Public | BindingFlags.Static)
             .Select(m => m.Name)
             .Where(q => !covered.Contains(q))
+#if !NET11_0_OR_GREATER
+            // RightJoin follows EF Core 11, which EF Core 10 differs from; the generator still translates it here.
+            .Where(static q => !q.StartsWith("RightJoin", StringComparison.Ordinal))
+#endif
             .ToList();
 
         Assert.True(uncovered.Count == 0, "Queries without a differential case: " + string.Join(", ", uncovered));
@@ -918,7 +1007,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         if (value is IEnumerable rows and not string && !OrderedQueries.Contains(query))
         {
             var items = rows.Cast<object?>().ToList();
-            value = items.TrueForAll(static r => r is Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet)
+            value = items.TrueForAll(static r => r is Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar)
                 ? items.OrderBy(r => KeyOf(r!)).ToList()
                 : items.OrderBy(SortKey, StringComparer.Ordinal).ToList();
         }
@@ -932,7 +1021,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
     private static string DescribeTracking(DiffDb db, CommandCounter counter)
     {
         var entries = db.ChangeTracker.Entries()
-            .OrderBy(e => e.Metadata.ClrType.Name, StringComparer.Ordinal)
+            .OrderBy(e => e.Metadata.Name, StringComparer.Ordinal)
             .ThenBy(e => KeyOf(e.Entity))
             .Select(e =>
             {
@@ -941,7 +1030,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
                 var revision = e.Entity is Blog
                     ? string.Create(CultureInfo.InvariantCulture, $"|revision {e.Property(DiffDb.Revision).OriginalValue}->{e.Property(DiffDb.Revision).CurrentValue}")
                     : "";
-                return $"{e.Metadata.ClrType.Name}|{e.State}{revision}|modified {modified}|loaded {loaded}|{Values(e.Entity)}";
+                return $"{e.Metadata.Name.Split('.')[^1]}|{e.State}{revision}|modified {modified}|loaded {loaded}|{Values(e.Entity)}";
             });
 
         return "tracked:\n" + string.Join("\n", entries) + "\nwritten:\n" + string.Join("\n", counter.Writes);
@@ -954,7 +1043,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
     private static string SortKey(object? value) => value switch
     {
         null => "",
-        Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet => value.GetType().Name + "#" + KeyOf(value).ToString("D6", CultureInfo.InvariantCulture),
+        Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar => value.GetType().Name + "#" + KeyOf(value).ToString("D6", CultureInfo.InvariantCulture),
         _ when IsScalar(value) => Scalar(value),
         System.Runtime.CompilerServices.ITuple tuple => string.Join("|", Enumerable.Range(0, tuple.Length).Select(i => SortKey(tuple[i]))),
         _ when GroupingKey(value) is { } grouping => "group|" + SortKey(grouping.Key),
@@ -1003,7 +1092,13 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         Gadget gadget => gadget.Id,
         GadgetCategory category => category.Id,
         Shelter shelter => shelter.Id,
+        Tag tag => tag.Id,
+        Label label => label.Id,
+        PostTag join => join.PostId * 1000 + join.TagId,
+        Dictionary<string, object> bag => string.Join("|", bag.OrderBy(static p => p.Key, StringComparer.Ordinal).Select(static p => p.Value)).GetHashCode(StringComparison.Ordinal),
         Pet pet => pet.Id,
+        Toy toy => toy.Id,
+        Collar collar => collar.Id,
         _ => throw new ArgumentException(entity.GetType().Name, nameof(entity)),
     };
 
@@ -1012,7 +1107,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
     // point at each other, which collection types hold them, and in what order.
     private static string Describe(object? value)
     {
-        if (value is null or Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet)
+        if (value is null or Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar)
         {
             return value is null ? "null" : new Graph().Describe([value]);
         }
@@ -1044,9 +1139,15 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             $"{g.Id}|{g.Name}|{g.Code ?? "null"}|{g.Note ?? "null"}|{g.Price:0.00}|{g.Cost?.ToString("0.00", CultureInfo.InvariantCulture) ?? "null"}|{g.Quantity}|{g.Discount?.ToString(CultureInfo.InvariantCulture) ?? "null"}|{g.Stock}|{g.Views}|{g.Rating:R}|{g.CreatedAt:O}|{g.ShippedAt?.ToString("O", CultureInfo.InvariantCulture) ?? "null"}|{g.IsActive}|{g.IsFeatured?.ToString() ?? "null"}|{g.Shade}|{g.CategoryId}"),
         GadgetCategory c => string.Create(CultureInfo.InvariantCulture, $"{c.Id}|{c.Name}|{c.Prefix ?? "null"}"),
         Shelter s => string.Create(CultureInfo.InvariantCulture, $"{s.Id}|{s.Name}"),
-        Cat c => string.Create(CultureInfo.InvariantCulture, $"{c.Id}|{c.Name}|{c.ShelterId?.ToString(CultureInfo.InvariantCulture) ?? "null"}|{c.Lives}|{c.Color ?? "null"}"),
+        Tag t => string.Create(CultureInfo.InvariantCulture, $"{t.Id}|{t.Name}|{t.IsHidden}"),
+        Label l => string.Create(CultureInfo.InvariantCulture, $"{l.Id}|{l.Name}"),
+        PostTag j => string.Create(CultureInfo.InvariantCulture, $"{j.PostId}|{j.TagId}"),
+        Dictionary<string, object> bag => string.Join("|", bag.OrderBy(static p => p.Key, StringComparer.Ordinal).Select(static p => p.Key + "=" + Convert.ToString(p.Value, CultureInfo.InvariantCulture))),
+        Cat c => string.Create(CultureInfo.InvariantCulture, $"{c.Id}|{c.Name}|{c.ShelterId?.ToString(CultureInfo.InvariantCulture) ?? "null"}|{c.Lives}|{c.Color ?? "null"}|{c.ToyId?.ToString(CultureInfo.InvariantCulture) ?? "null"}"),
         Puppy p => string.Create(CultureInfo.InvariantCulture, $"{p.Id}|{p.Name}|{p.ShelterId?.ToString(CultureInfo.InvariantCulture) ?? "null"}|{p.Breed}|{p.Color ?? "null"}|{p.AgeWeeks}"),
         Dog d => string.Create(CultureInfo.InvariantCulture, $"{d.Id}|{d.Name}|{d.ShelterId?.ToString(CultureInfo.InvariantCulture) ?? "null"}|{d.Breed}|{d.Color ?? "null"}"),
+        Toy t => string.Create(CultureInfo.InvariantCulture, $"{t.Id}|{t.Name}"),
+        Collar c => string.Create(CultureInfo.InvariantCulture, $"{c.Id}|{c.DogId}|{c.Color}"),
         _ => throw new ArgumentException(entity.GetType().Name, nameof(entity)),
     };
 
@@ -1071,14 +1172,19 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         {
             Blog blog => $"|author={Ref(blog.Author)}|posts={Collection(blog.Posts)}",
             Author author => $"|blogs={Collection(author.Blogs)}",
-            Post post => $"|blog={Ref(post.Blog)}|comments={Collection(post.Comments)}",
+            Post post => $"|blog={Ref(post.Blog)}|comments={Collection(post.Comments)}|tags={Collection(post.Tags)}|labels={Collection(post.Labels)}",
+            Tag tag => $"|posts={Collection(tag.Posts)}",
+            Label label => $"|posts={Collection(label.Posts)}",
             Comment comment => $"|post={Ref(comment.Post)}",
             Ticket ticket => $"|notes={Collection(ticket.Notes)}",
             TicketNote note => $"|ticket={Ref(note.Ticket)}",
             Gadget gadget => $"|category={Ref(gadget.Category)}",
             GadgetCategory category => $"|gadgets={Collection(category.Gadgets)}",
             Shelter shelter => $"|pets={Collection(shelter.Pets)}",
+            Cat cat => $"|shelter={Ref(cat.Shelter)}|toy={Ref(cat.Toy)}",
+            Dog dog => $"|shelter={Ref(dog.Shelter)}|collars={Collection(dog.Collars)}",
             Pet pet => $"|shelter={Ref(pet.Shelter)}",
+            Collar collar => $"|dog={Ref(collar.Dog)}",
             _ => "",
         };
 
@@ -1087,7 +1193,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         private string Value(object? value) => value switch
         {
             null => "null",
-            Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet => Ref(value),
+            Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar => Ref(value),
             _ when IsScalar(value) => Scalar(value),
             System.Runtime.CompilerServices.ITuple tuple => "(" + string.Join(",", Enumerable.Range(0, tuple.Length).Select(i => Value(tuple[i]))) + ")",
             _ when GroupingKey(value) is { } grouping => "group " + Value(grouping.Key) + "[" + string.Join(",", grouping.Elements.Select(Value)) + "]",

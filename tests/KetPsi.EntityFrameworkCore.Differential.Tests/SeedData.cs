@@ -125,6 +125,17 @@ internal static class SeedData
 
     public static DateTime GadgetDay(int day) => new(2026, 1, day);
 
+    // Labels of posts through a join without a class: one on several posts, one on a soft-deleted post only, one on none.
+    public static IEnumerable<Label> Labels() =>
+    [
+        new() { Id = 1, Name = "draft" },
+        new() { Id = 2, Name = "featured" },
+        new() { Id = 3, Name = "archived" },
+        new() { Id = 4, Name = "spare" },
+    ];
+
+    public static IEnumerable<(int PostId, int LabelId)> LabelPosts() => [(101, 1), (101, 2), (102, 2), (104, 3), (301, 1)];
+
     // A shelter without pets.
     public static IEnumerable<Shelter> Shelters() =>
     [
@@ -134,15 +145,31 @@ internal static class SeedData
     ];
 
     // Each type of the hierarchy, a dog and a cat of the same color (stored in different columns), a pet without a
-    // shelter, null colors, and a pet the root's filter hides.
+    // shelter, null colors, and a pet the root's filter hides. A cat with a toy and one without, two dogs with collars
+    // and one without.
     public static IEnumerable<Pet> Pets() =>
     [
-        new Cat { Id = 1, Name = "Tom", Lives = 9, Color = "black", ShelterId = 1 },
+        new Cat { Id = 1, Name = "Tom", Lives = 9, Color = "black", ShelterId = 1, ToyId = 1 },
         new Dog { Id = 2, Name = "Rex", Breed = "Lab", Color = "brown", ShelterId = 1 },
         new Puppy { Id = 3, Name = "Bit", Breed = "Pug", Color = "black", AgeWeeks = 8, ShelterId = 2 },
         new Cat { Id = 4, Name = "Kit", Lives = 3, Color = null, ShelterId = 2 },
         new Dog { Id = 5, Name = "Ace", Breed = "Pug", Color = null, ShelterId = null },
-        new Cat { Id = 6, Name = "_Ghost", Lives = 7, Color = "white", ShelterId = 1 },
+        new Cat { Id = 6, Name = "_Ghost", Lives = 7, Color = "white", ShelterId = 1, ToyId = 2 },
+    ];
+
+    // A toy no cat has.
+    public static IEnumerable<Toy> Toys() =>
+    [
+        new() { Id = 1, Name = "ball" },
+        new() { Id = 2, Name = "mouse" },
+        new() { Id = 3, Name = "bell" },
+    ];
+
+    public static IEnumerable<Collar> Collars() =>
+    [
+        new() { Id = 1, DogId = 2, Color = "red" },
+        new() { Id = 2, DogId = 2, Color = "blue" },
+        new() { Id = 3, DogId = 3, Color = "red" },
     ];
 
     public static Guid ExternalId(int id) => new($"00000000-0000-0000-0000-{id:D12}");

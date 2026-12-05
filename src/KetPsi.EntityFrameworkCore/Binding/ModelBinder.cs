@@ -33,6 +33,13 @@ internal static class ModelBinder
         // FindEntityType(Type) carries trimming annotations that a runtime Type cannot satisfy.
         var entityType = model.GetEntityTypes().FirstOrDefault(e => e.ClrType == clrType && !e.HasSharedClrType)
             ?? throw new InvalidOperationException(Format(ExceptionMessages.EntityNotInModel, clrType));
+        return Bind(entityType);
+    }
+
+    /// <summary>Binds an entity type of the model, a shared-type one too, such as a many-to-many join's property bag.</summary>
+    private static BoundEntity Bind(IEntityType entityType)
+    {
+        var clrType = entityType.ClrType;
 
         // Table-per-hierarchy maps a hierarchy to one table; table-per-type and table-per-concrete-type are not supported.
         var isHierarchy = entityType.BaseType is not null || entityType.GetDerivedTypes().Any();
@@ -74,11 +81,12 @@ internal static class ModelBinder
             properties,
             GetPrimaryKey(entityType, properties),
             GetFilterKeys(entityType.GetRootType()),
-            [.. entityType.GetNavigations().Select(navigation => BindNavigation(navigation, properties))],
+            [.. entityType.GetNavigations().Select(navigation => BindNavigation(navigation, bound, derived: false)),
+                .. entityType.GetDerivedTypes().SelectMany(static t => t.GetDeclaredNavigations()).Select(navigation => BindNavigation(navigation, bound, derived: true))],
             [.. entityType.GetSkipNavigations().Select(navigation => BindSkipNavigation(navigation, properties))],
-            [.. entityType.GetForeignKeys()
+            [.. entityType.GetForeignKeys().Concat(entityType.GetDerivedTypes().SelectMany(static t => t.GetDeclaredForeignKeys()))
                 .Where(static fk => fk.PrincipalKey.IsPrimaryKey() && (fk.DependentToPrincipal ?? fk.PrincipalToDependent) is not null)
-                .Select(fk => BindForeignKey(fk, properties))],
+                .Select(fk => BindForeignKey(fk, bound))],
             hierarchy);
     }
 
@@ -113,15 +121,17 @@ internal static class ModelBinder
         return new BoundHierarchy(root.ClrType, bound[discriminator], types, filter);
     }
 
-    private static BoundForeignKey BindForeignKey(IForeignKey foreignKey, BoundProperty[] properties)
+    private static BoundForeignKey BindForeignKey(IForeignKey foreignKey, Dictionary<IProperty, BoundProperty> bound)
         => new(
-            [.. foreignKey.Properties.Select(key => properties.First(p => p.Name == key.Name))],
+            [.. foreignKey.Properties.Select(key => bound[key])],
             foreignKey.PrincipalEntityType.GetRootType().ClrType,
             foreignKey.DependentToPrincipal?.Name,
             foreignKey.PrincipalToDependent?.Name,
             foreignKey.IsUnique);
 
-    private static BoundNavigation BindNavigation(INavigation navigation, BoundProperty[] properties)
+    // A navigation of a derived type is optional from the base: a row of another type has no related entity, so it is
+    // joined with LEFT JOIN, as EF Core does.
+    private static BoundNavigation BindNavigation(INavigation navigation, Dictionary<IProperty, BoundProperty> bound, bool derived)
     {
         var foreignKey = navigation.ForeignKey;
         var (sourceKey, targetKey) = navigation.IsOnDependent
@@ -130,7 +140,7 @@ internal static class ModelBinder
 
         // A reference from the dependent is required when the foreign key is; one from the principal of a one-to-one
         // is required only when the dependent is configured as required.
-        var isRequired = !navigation.IsCollection && (navigation.IsOnDependent ? foreignKey.IsRequired : foreignKey.IsRequiredDependent);
+        var isRequired = !derived && !navigation.IsCollection && (navigation.IsOnDependent ? foreignKey.IsRequired : foreignKey.IsRequiredDependent);
 
         return new BoundNavigation(
             navigation.Name,
@@ -140,8 +150,9 @@ internal static class ModelBinder
             navigation.IsOnDependent,
             isRequired,
             navigation.Inverse?.Name,
-            [.. sourceKey.Select(key => properties.First(p => p.Name == key.Name))],
-            [.. targetKey.Select(static key => key.Name)]);
+            [.. sourceKey.Select(key => bound[key])],
+            [.. targetKey.Select(static key => key.Name)],
+            DeclaringClrType: derived ? navigation.DeclaringEntityType.ClrType : null);
     }
 
     private static BoundSkipNavigation BindSkipNavigation(ISkipNavigation navigation, BoundProperty[] properties)
@@ -156,7 +167,10 @@ internal static class ModelBinder
             [.. toSource.PrincipalKey.Properties.Select(key => properties.First(p => p.Name == key.Name))],
             [.. toSource.Properties.Select(static key => key.Name)],
             [.. toTarget.Properties.Select(static key => key.Name)],
-            [.. toTarget.PrincipalKey.Properties.Select(static key => key.Name)]);
+            [.. toTarget.PrincipalKey.Properties.Select(static key => key.Name)],
+            Bind(navigation.JoinEntityType),
+            navigation.JoinEntityType.Name,
+            navigation.Inverse?.Name);
     }
 
     // In key order, which is the order EF Core's identity map expects key values in. Keyless types have none.

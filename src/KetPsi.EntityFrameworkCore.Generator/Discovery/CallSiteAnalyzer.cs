@@ -157,6 +157,15 @@ internal static partial class CallSiteAnalyzer
             HasPredicate: false,
             DiagnosticInfo.Create(DiagnosticDescriptors.InternalError, LocationInfo.From(invocation.GetLocation()), exception.Message));
 
+    // Whether a lambda the node is in is converted to an expression tree.
+    private static bool IsInExpressionTree(SyntaxNode node, SemanticModel semanticModel, CancellationToken cancellationToken)
+        => node.Ancestors().OfType<LambdaExpressionSyntax>().Any(lambda =>
+            semanticModel.GetTypeInfo(lambda, cancellationToken).ConvertedType is INamedTypeSymbol
+            {
+                Name: "Expression",
+                ContainingNamespace: { Name: "Expressions", ContainingNamespace: { Name: "Linq", ContainingNamespace.Name: "System" } },
+            });
+
     private static CallSite? Classify(InvocationExpressionSyntax invocation, SemanticModel semanticModel, CancellationToken cancellationToken)
     {
         if (semanticModel.GetOperation(invocation, cancellationToken) is not IInvocationOperation operation)
@@ -174,6 +183,13 @@ internal static partial class CallSiteAnalyzer
 
         var family = GetFamily(method.ContainingType);
         if (family == Family.None)
+        {
+            return null;
+        }
+
+        // A call inside an expression tree, such as the set of a SelectMany's collection selector, is never run: the
+        // operator whose lambda it is in translates it, and nothing can intercept it.
+        if (IsInExpressionTree(invocation, semanticModel, cancellationToken))
         {
             return null;
         }
@@ -270,7 +286,7 @@ internal static partial class CallSiteAnalyzer
                 return method.TypeArguments[0] is INamedTypeSymbol { TypeKind: TypeKind.Class } ? site.Supported(OperatorKind.OfType) : site.Unsupported();
             case "GroupBy":
                 return parameters.Skip(1).All(static p => IsLambdaParameter(p.Type)) ? site.GroupBy() : site.Overload(ReasonComparer);
-            case "Join" or "LeftJoin":
+            case "Join" or "LeftJoin" or "RightJoin":
                 return parameters.Length == 5 ? site.JoinOnEntity() : site.Overload(ReasonComparer);
             case "GroupJoin":
                 return parameters.Length == 5 ? site.GroupJoinOnEntity() : site.Overload(ReasonComparer);
@@ -550,7 +566,7 @@ internal static partial class CallSiteAnalyzer
                         return new ProjectionSource(rowEntity, row?.Projection, isPaged, row?.Aliases, rowIndex + 1);
                     }
 
-                    if (family == Family.Queryable && name is "Join" or "LeftJoin" or "GroupJoin" && invocation.TargetMethod.Parameters.Length == 5)
+                    if (family == Family.Queryable && name is "Join" or "LeftJoin" or "RightJoin" or "GroupJoin" && invocation.TargetMethod.Parameters.Length == 5)
                     {
                         // A join of the entity query, or of a projection whose members the outer key and result read through.
                         var outerSource = GetSource(invocation);
@@ -1097,7 +1113,11 @@ internal static partial class CallSiteAnalyzer
                         path!.Navigation,
                         operation.TargetMethod.TypeArguments[operation.TargetMethod.TypeArguments.Length - 1].ToDisplayString(SignatureFormat),
                         EntityShapeBuilder.Build(path.Source, compilation, location),
-                        EntityShapeBuilder.Build(path.Target, compilation, location));
+                        EntityShapeBuilder.Build(path.Target, compilation, location),
+                        path.Filter);
+
+                    // A filter's condition is a template of its own, read once like a Where's.
+                    predicate = path.Filter?.Predicate;
                 }
             }
 

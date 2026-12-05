@@ -149,8 +149,8 @@ public sealed class SqlBuilderCollectionTests : IDisposable
             StringComparison.Ordinal);
 
     [Fact]
-    public void ManyToManyWithoutAJoinEntityClass_IsNotSupported()
-        => Assert.Throws<NotSupportedException>(() => WhereSql(Exists(nameof(Forum.Admins))));
+    public void ManyToManyWithoutAJoinEntityClass_JoinsItsSharedJoinTable()
+        => Assert.Contains("INNER JOIN [ForumMember] AS ", WhereSql(Exists(nameof(Forum.Admins))), StringComparison.Ordinal);
 
     [Fact]
     public void NestedCollections_NestTheirSubqueries()

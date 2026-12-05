@@ -218,14 +218,13 @@ public sealed class ProjectedCollectionTests
     }
 
     [Fact]
-    public void ManyToManyCollection_IsNotSupported()
+    public void ManyToManyCollection_IsBoundThroughItsJoinEntity()
     {
         using var db = Context(QueryTrackingBehavior.NoTracking);
         var collection = new CollectionProjection<int>(
             nameof(Book.Tags), null, [], [], [nameof(Tag.Id)], [], static (reader, ordinals, _) => reader.GetInt32(ordinals[0]));
 
-        Assert.Throws<NotSupportedException>(() => SqlQuery.Select<Book, int>(
-            db.Books, [], [], [], [], [collection], static (_, _, _) => () => 0));
+        Assert.NotNull(SqlQuery.Select<Book, int>(db.Books, [], [], [], [], [collection], static (_, _, _) => () => 0));
     }
 
     [Fact]

@@ -120,12 +120,45 @@ public static class SqlQuery
         return new IncludableSqlQueryable<T, TProperty>(query.Context, new IncludeNode(query.Tail, [navigationName]));
     }
 
+    /// <summary>Appends <c>Include</c> of a collection navigation with a filter, such as <c>b =&gt; b.Posts.Where(...).Take(3)</c>.</summary>
+    /// <param name="source">The query.</param>
+    /// <param name="navigationName">The collection navigation the filter starts from.</param>
+    /// <param name="filter">The operators on the collection.</param>
+    public static IIncludableQueryable<T, TProperty> Include<[DynamicallyAccessedMembers(EntityMembers.Required)] T, TProperty>(
+        IQueryable<T> source, string navigationName, IncludeFilter filter)
+        where T : class
+    {
+        ArgumentException.ThrowIfNullOrEmpty(navigationName);
+        ArgumentNullException.ThrowIfNull(filter);
+
+        var query = ToSqlQueryable(source);
+        return new IncludableSqlQueryable<T, TProperty>(query.Context, new IncludeNode(query.Tail, [navigationName], filter));
+    }
+
     /// <summary>Appends <c>ThenInclude</c>: continues the path of the <c>Include</c> or <c>ThenInclude</c> before it.</summary>
     /// <param name="source">The query returned by <c>Include</c> or <c>ThenInclude</c>.</param>
     /// <param name="navigationName">The navigation of the previously included entity that the lambda reads.</param>
     /// <exception cref="InvalidOperationException"><paramref name="source"/> does not end with an include.</exception>
     public static IIncludableQueryable<T, TProperty> ThenInclude<[DynamicallyAccessedMembers(EntityMembers.Required)] T, TProperty>(
         IQueryable<T> source, string navigationName)
+        where T : class
+        => ThenIncluded<T, TProperty>(source, navigationName, filter: null);
+
+    /// <summary>Appends <c>ThenInclude</c> of a collection navigation with a filter.</summary>
+    /// <param name="source">The query returned by <c>Include</c> or <c>ThenInclude</c>.</param>
+    /// <param name="navigationName">The collection navigation the filter starts from.</param>
+    /// <param name="filter">The operators on the collection.</param>
+    /// <exception cref="InvalidOperationException"><paramref name="source"/> does not end with an include.</exception>
+    public static IIncludableQueryable<T, TProperty> ThenInclude<[DynamicallyAccessedMembers(EntityMembers.Required)] T, TProperty>(
+        IQueryable<T> source, string navigationName, IncludeFilter filter)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        return ThenIncluded<T, TProperty>(source, navigationName, filter);
+    }
+
+    private static IIncludableQueryable<T, TProperty> ThenIncluded<[DynamicallyAccessedMembers(EntityMembers.Required)] T, TProperty>(
+        IQueryable<T> source, string navigationName, IncludeFilter? filter)
         where T : class
     {
         ArgumentException.ThrowIfNullOrEmpty(navigationName);
@@ -136,7 +169,7 @@ public static class SqlQuery
             throw new InvalidOperationException(ExceptionMessages.ThenIncludeRequiresInclude);
         }
 
-        return new IncludableSqlQueryable<T, TProperty>(query.Context, new IncludeNode(query.Tail, [.. include.Path, navigationName]));
+        return new IncludableSqlQueryable<T, TProperty>(query.Context, new IncludeNode(query.Tail, [.. include.Path, navigationName], filter));
     }
 
     /// <summary>
@@ -552,6 +585,41 @@ public static class SqlQuery
         return Navigated(query.Context, query.Tail, navigationPath, kind, predicate, values, propertyNames, entityPaths, reader);
     }
 
+    /// <summary>
+    /// Appends <c>SelectMany</c> over a collection navigation with <c>Where</c>, then <c>OrderBy</c> and <c>ThenBy</c>, then
+    /// <c>Skip</c> and <c>Take</c> on it: the first rows of each outer row's collection, as EF Core keeps them.
+    /// </summary>
+    /// <param name="source">The entity query.</param>
+    /// <param name="navigationPath">The collection navigation.</param>
+    /// <param name="kind">How the rows combine.</param>
+    /// <param name="predicate">The condition of the <c>Where</c> calls on the collection, or <see langword="null"/>.</param>
+    /// <param name="values">The predicate's value slots.</param>
+    /// <param name="orderings">The orderings of the collection, in order.</param>
+    /// <param name="skip">The count of <c>Skip</c>, or <see langword="null"/>.</param>
+    /// <param name="take">The count of <c>Take</c>, or <see langword="null"/>.</param>
+    /// <param name="propertyNames">The property paths the reader reads; those of the joined entity start with its join path.</param>
+    /// <param name="entityPaths">The paths of the entities the reader uses.</param>
+    /// <param name="reader">Builds each result.</param>
+    public static IQueryable<TResult> SelectMany<[DynamicallyAccessedMembers(EntityMembers.Required)] TSource, TResult>(
+        IQueryable<TSource> source,
+        string navigationPath,
+        JoinKind kind,
+        PredicateTemplate? predicate,
+        object?[] values,
+        IReadOnlyList<CollectionOrdering> orderings,
+        int? skip,
+        int? take,
+        IReadOnlyList<string> propertyNames,
+        IReadOnlyList<string> entityPaths,
+        ProjectionReader<TResult> reader)
+        where TSource : class
+    {
+        ArgumentNullException.ThrowIfNull(orderings);
+
+        var query = ToSqlQueryable(source);
+        return Navigated(query.Context, query.Tail, navigationPath, kind, predicate, values, propertyNames, entityPaths, reader, orderings, skip, take);
+    }
+
     internal static ProjectedQueryable<TResult> Navigated<TResult>(
         DbContext context,
         QueryNode tail,
@@ -561,7 +629,10 @@ public static class SqlQuery
         object?[] values,
         IReadOnlyList<string> propertyNames,
         IReadOnlyList<string> entityPaths,
-        ProjectionReader<TResult> reader)
+        ProjectionReader<TResult> reader,
+        IReadOnlyList<CollectionOrdering>? orderings = null,
+        int? skip = null,
+        int? take = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(navigationPath);
         ArgumentNullException.ThrowIfNull(values);
@@ -592,9 +663,37 @@ public static class SqlQuery
         }
 
         var name = names[^1];
-        if (owner.FindSkipNavigation(name) is not null)
+        var prefix = string.Join(".", names[..^1]);
+        if (owner.FindSkipNavigation(name) is { } manyToMany)
         {
-            throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.ManyToManyNotSupported, owner.ClrType, name));
+            var targets = Paged(new RootNode(manyToMany.TargetClrType), predicate, values, orderings, skip, take);
+            var sourceKeys = manyToMany.SourceKey.Select(key => prefix.Length == 0 ? key.Name : prefix + "." + key.Name).ToList();
+            if (!ReferenceEquals(targets, Unpaged(targets)))
+            {
+                // Paged, each outer row's targets are numbered among themselves: the join table goes inside the derived
+                // table, whose missing rows a left join keeps the outer row for.
+                var paged = new JoinNode(tail, targets, sourceKeys, manyToMany.JoinSourceKey, kind, through: manyToMany);
+                return new ProjectedQueryable<TResult>(context, new ProjectionNode(paged, propertyNames, entityPaths), reader);
+            }
+
+            // A many-to-many navigation joins its join table, then its targets through it, as EF Core does. A left join
+            // would keep the join rows whose target a filter hides, which EF Core's nested join drops.
+            if (kind == JoinKind.Left)
+            {
+                throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.ManyToManyLeftSelectMany, owner.ClrType, name));
+            }
+
+            var hidden = JoinNode.HiddenPrefix + joins.Count.ToString(CultureInfo.InvariantCulture);
+            var toJoin = new JoinNode(
+                tail,
+                new RootNode(manyToMany.Join.ClrType),
+                sourceKeys,
+                manyToMany.JoinSourceKey,
+                JoinKind.Inner,
+                manyToMany.Join,
+                hidden);
+            var through = new JoinNode(toJoin, targets, [.. manyToMany.JoinTargetKey.Select(key => hidden + "." + key)], manyToMany.TargetKey, JoinKind.Inner);
+            return new ProjectedQueryable<TResult>(context, new ProjectionNode(through, propertyNames, entityPaths), reader);
         }
 
         var navigation = owner.GetNavigation(name);
@@ -603,16 +702,39 @@ public static class SqlQuery
             throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.NavigationNotCollection, owner.ClrType, name));
         }
 
-        var prefix = string.Join(".", names[..^1]);
         var outerKeys = navigation.SourceKey.Select(key => prefix.Length == 0 ? key.Name : prefix + "." + key.Name).ToList();
-        QueryNode inner = new RootNode(navigation.TargetClrType);
-        if (predicate is not null)
-        {
-            inner = new WhereNode(inner, predicate, values);
-        }
-
+        var inner = Paged(new RootNode(navigation.TargetClrType), predicate, values, orderings, skip, take);
         var joined = new JoinNode(tail, inner, outerKeys, navigation.TargetKey, kind);
         return new ProjectedQueryable<TResult>(context, new ProjectionNode(joined, propertyNames, entityPaths), reader);
+    }
+
+    // The node below a collection's orderings and paging.
+    private static QueryNode Unpaged(QueryNode node)
+    {
+        while (node is OrderNode or SkipNode or TakeNode)
+        {
+            node = node.Parent!;
+        }
+
+        return node;
+    }
+
+    // The collection's Where, orderings and paging, in that order.
+    private static QueryNode Paged(
+        QueryNode root, PredicateTemplate? predicate, object?[] values, IReadOnlyList<CollectionOrdering>? orderings, int? skip, int? take)
+    {
+        var node = predicate is null ? root : new WhereNode(root, predicate, values);
+        for (var i = 0; i < (orderings?.Count ?? 0); i++)
+        {
+            node = new OrderNode(node, orderings![i].PropertyPath, orderings[i].Descending, isThenBy: i > 0);
+        }
+
+        if (skip is { } skipCount)
+        {
+            node = new SkipNode(node, skipCount);
+        }
+
+        return take is { } takeCount ? new TakeNode(node, takeCount) : node;
     }
 
     private static List<QueryNode> Chain(QueryNode tail)
@@ -644,7 +766,8 @@ public static class SqlQuery
         ArgumentNullException.ThrowIfNull(propertyNames);
         ArgumentNullException.ThrowIfNull(entityPaths);
         ArgumentNullException.ThrowIfNull(reader);
-        if (kind == JoinKind.Cross ? outerKeys.Count + innerKeys.Count != 0 : outerKeys.Count == 0 || outerKeys.Count != innerKeys.Count)
+        var keyless = kind == JoinKind.Cross || kind == JoinKind.Left && outerKeys.Count + innerKeys.Count == 0;
+        if (keyless ? outerKeys.Count + innerKeys.Count != 0 : outerKeys.Count == 0 || outerKeys.Count != innerKeys.Count)
         {
             throw new ArgumentException(
                 string.Format(
@@ -668,8 +791,32 @@ public static class SqlQuery
             throw new InvalidOperationException(ExceptionMessages.MultipleContexts);
         }
 
-        var joined = new JoinNode(tail, innerQuery.Tail, outerKeys, innerKeys, kind);
+        var joined = kind == JoinKind.Right
+            ? RightJoined(tail, innerQuery.Tail, outerKeys, innerKeys)
+            : new JoinNode(tail, innerQuery.Tail, outerKeys, innerKeys, kind);
         return new ProjectedQueryable<TResult>(context, new ProjectionNode(joined, propertyNames, entityPaths), reader);
+    }
+
+    /// <summary>
+    /// A right join as the left join of the inner query to the outer one, whose rows are the same: the inner query is the
+    /// root, and the outer one is joined at the first join path, filtered in <c>ON</c> as EF Core 11 filters it in a
+    /// derived table. Its tracking and query filter operators apply to the whole query, as in EF Core.
+    /// </summary>
+    private static JoinNode RightJoined(QueryNode outer, QueryNode inner, IReadOnlyList<string> outerKeys, IReadOnlyList<string> innerKeys)
+    {
+        var root = inner;
+        foreach (var node in Chain(outer).Skip(1))
+        {
+            root = node switch
+            {
+                WhereNode => root,
+                TrackingNode tracking => new TrackingNode(root, tracking.Behavior),
+                IgnoreQueryFiltersNode ignore => new IgnoreQueryFiltersNode(root, ignore.FilterKeys),
+                _ => throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.RightJoinOuter, node.GetType().Name)),
+            };
+        }
+
+        return new JoinNode(root, outer, innerKeys, outerKeys, JoinKind.Left);
     }
 
     /// <summary>Computes <c>Sum</c>, <c>Average</c>, <c>Min</c> or <c>Max</c> of an entity property.</summary>

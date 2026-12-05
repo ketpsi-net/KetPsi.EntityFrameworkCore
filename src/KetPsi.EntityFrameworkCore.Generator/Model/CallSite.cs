@@ -67,4 +67,13 @@ internal sealed record AggregateModel(string ValueType, string? PropertyPath, st
 /// <param name="PropertyTypeName">The fully qualified type of the navigation property, the operator's <c>TProperty</c>.</param>
 /// <param name="Source">The entity that declares the navigation.</param>
 /// <param name="Target">The included entity: the navigation's type, or a collection's element type.</param>
-internal sealed record IncludeModel(string Navigation, string PropertyTypeName, EntityShape Source, EntityShape Target);
+/// <param name="Filter">The operators on an included collection, or <see langword="null"/> for a plain include.</param>
+internal sealed record IncludeModel(string Navigation, string PropertyTypeName, EntityShape Source, EntityShape Target, IncludeFilterModel? Filter = null);
+
+/// <summary>A filtered include's operators, as the runtime's <c>IncludeFilter</c> takes them.</summary>
+/// <param name="Text">The filter as written, with its whitespace collapsed, which tells two filters apart.</param>
+/// <param name="Predicate">The condition of its <c>Where</c> calls, with its value slots computed from the lambda's captures; or null.</param>
+/// <param name="Orderings">C# that constructs each <c>CollectionOrdering</c>, in order.</param>
+/// <param name="Skip">C# that computes the <c>Skip</c> count from the captures, or null.</param>
+/// <param name="Take">C# that computes the <c>Take</c> count from the captures, or null.</param>
+internal sealed record IncludeFilterModel(string Text, PredicateModel? Predicate, EquatableArray<string> Orderings, string? Skip, string? Take);

@@ -59,6 +59,24 @@ public sealed class HierarchyTests : IDisposable
     }
 
     [Fact]
+    public void NavigationOfADerivedType_IsNamedWithTheType_AndOptional()
+    {
+        var animal = Bind<Animal>();
+
+        var toy = animal.GetNavigation("Cat:Toy");
+
+        Assert.Equal("Toy", toy.Name);
+        Assert.Equal("Cat:Toy", toy.PathName);
+        Assert.Equal(typeof(Cat), toy.DeclaringClrType);
+        Assert.False(toy.IsRequired);
+        Assert.True(toy.IsDeclaredBy(new Cat()));
+        Assert.False(toy.IsDeclaredBy(new Dog()));
+        Assert.Null(animal.GetNavigation(nameof(Animal.Keeper)).DeclaringClrType);
+        Assert.Throws<InvalidOperationException>(() => animal.GetNavigation("Toy"));
+        Assert.Null(Bind<Cat>().GetNavigation(nameof(Cat.Toy)).DeclaringClrType);
+    }
+
+    [Fact]
     public void IncompleteRoot_FiltersByItsValues()
     {
         var vehicle = Bind<Vehicle>();
@@ -173,6 +191,15 @@ public sealed class HierarchyTests : IDisposable
     }
 
     [Fact]
+    public void NavigationThroughACast_JoinsItsTarget()
+    {
+        var sql = Sql(Where(_zoo.Animals, new ComparisonTemplate("Cat:Toy.Name", ComparisonOperator.Equal, 0), "ball"));
+
+        Assert.EndsWith(
+            " FROM [Animals] AS [t0] LEFT JOIN [Toy] AS [t1] ON [t0].[ToyId] = [t1].[Id] WHERE [t1].[Name] = @p0", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void PropertyOfTwoSiblings_ReadThroughTheirBase_Throws()
     {
         var exception = Assert.Throws<NotSupportedException>(
@@ -272,6 +299,36 @@ public sealed class HierarchyTests : IDisposable
 
         Assert.Equal([typeof(Cat), typeof(Dog)], keeper.Animals.Select(a => a.GetType()));
         Assert.All(keeper.Animals, a => Assert.Same(keeper, a.Keeper));
+    }
+
+    [Theory]
+    [InlineData(QueryTrackingBehavior.NoTracking)]
+    [InlineData(QueryTrackingBehavior.TrackAll)]
+    public void IncludedNavigationOfADerivedType_IsSetOnTheEntitiesOfThatType(QueryTrackingBehavior tracking)
+    {
+        using var db = new FakeZooContext(_connection, tracking);
+        var animal = ModelBinder.GetEntity(db.Model, typeof(Animal));
+        var toy = ModelBinder.GetEntity(db.Model, typeof(Toy));
+        var rows = new DataTable();
+        foreach (var _ in animal.Properties.Concat(toy.Properties))
+        {
+            rows.Columns.Add("c" + rows.Columns.Count, typeof(object)).AllowDBNull = true;
+        }
+
+        rows.Rows.Add([.. animal.Properties.Select(p => p.ColumnName switch { "Id" => 1, "Discriminator" => "Cat", "Name" => "Tom", "ToyId" => 7, _ => (object)DBNull.Value }), 7, "ball"]);
+        rows.Rows.Add([.. animal.Properties.Select(p => p.ColumnName switch { "Id" => 2, "Discriminator" => "Dog", "Name" => "Rex", _ => (object)DBNull.Value }), DBNull.Value, DBNull.Value]);
+        _connection.RowSets.Enqueue(rows);
+        var query = (SqlQueryable<Animal>)SqlQuery.ToSqlQueryable(db.Animals);
+
+        var animals = SqlQuery.ToList(query.WithTail(new IncludeNode(query.Tail, ["Cat:Toy"])));
+
+        Assert.Equal("ball", Assert.IsType<Cat>(animals[0]).Toy!.Name);
+        Assert.IsType<Dog>(animals[1]);
+        Assert.Contains(" LEFT JOIN [Toy] AS [t1] ON [t0].[ToyId] = [t1].[Id]", _connection.Commands[^1].CommandText, StringComparison.Ordinal);
+        if (tracking == QueryTrackingBehavior.TrackAll)
+        {
+            Assert.True(db.Entry(animals[0]).Navigation(nameof(Cat.Toy)).IsLoaded);
+        }
     }
 
     private BoundEntity Bind<T>() => ModelBinder.GetEntity(_zoo.Model, typeof(T));

@@ -253,9 +253,54 @@ public sealed class SqlBuilderIncludeTests : IDisposable
             () => IncludeTree.FromChain(Bind<Book>(), Tail(Include(Query<Book>(), "Missing")), BindType));
 
     [Fact]
-    public void IncludeTree_ManyToMany_Throws()
-        => Assert.Throws<NotSupportedException>(
-            () => IncludeTree.FromChain(Bind<Book>(), Tail(Include(Query<Book>(), nameof(Book.Tags))), BindType));
+    public void FilteredInclude_FiltersAndOrdersTheChildrenBeforeTheirKey()
+    {
+        var filter = new IncludeFilter(
+            "b.Reviews.Where(r => r.Id > 5).OrderByDescending(r => r.Id)",
+            new ComparisonTemplate(nameof(Review.Id), ComparisonOperator.GreaterThan, 0),
+            [5],
+            [new CollectionOrdering(nameof(Review.Id), Descending: true)],
+            skip: null,
+            take: 2);
+        var tree = IncludeTree.FromChain(Bind<Book>(), Tail(Include(Query<Book>(), filter, nameof(Book.Reviews))), BindType)!;
+
+        var statement = SqlBuilder.BuildCollection(Assert.Single(tree.Branches), [[1]], SqlServerDialect.Instance, static _ => []);
+
+        Assert.Same(filter, tree.Branches[0].Filter);
+        Assert.Contains("AND [t0].[Id] > @p1", statement.Statement.CommandText, StringComparison.Ordinal);
+        Assert.EndsWith(" ORDER BY [t0].[Id] DESC", statement.Statement.CommandText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FilteredInclude_SameFilterTwice_IsOneFilter_AndAnotherOneThrows()
+    {
+        static IncludeFilter Filter(int skip) => new("b.Reviews.Skip(n)", null, [], [], skip, take: null);
+        var twice = Include(Include(Query<Book>(), Filter(1), nameof(Book.Reviews)), Filter(1), nameof(Book.Reviews));
+        var other = Include(Include(Query<Book>(), Filter(1), nameof(Book.Reviews)), Filter(2), nameof(Book.Reviews));
+
+        Assert.Single(IncludeTree.FromChain(Bind<Book>(), Tail(twice), BindType)!.Branches);
+        var exception = Assert.Throws<InvalidOperationException>(() => IncludeTree.FromChain(Bind<Book>(), Tail(other), BindType));
+        Assert.Contains("Only one unique filter per navigation is allowed.", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FilteredInclude_OfAReference_Throws()
+        => Assert.Throws<InvalidOperationException>(() => IncludeTree.FromChain(
+            Bind<Book>(), Tail(Include(Query<Book>(), new IncludeFilter("b.Writer", null, [], [], null, null), nameof(Book.Writer))), BindType));
+
+    [Fact]
+    public void IncludeTree_ManyToMany_LoadsItsTargetsThroughTheJoinEntity()
+    {
+        var tree = IncludeTree.FromChain(Bind<Book>(), Tail(Include(Query<Book>(), nameof(Book.Tags))), BindType)!;
+        var branch = Assert.Single(tree.Branches);
+
+        var statement = SqlBuilder.BuildCollection(branch, [[1], [2]], SqlServerDialect.Instance, static _ => []);
+
+        Assert.NotNull(branch.Navigation.Skip);
+        Assert.Contains("INNER JOIN", statement.Statement.CommandText, StringComparison.Ordinal);
+        Assert.Contains("OPENJSON", statement.Statement.CommandText, StringComparison.Ordinal);
+        Assert.Equal(Bind<Tag>().Properties.Count, statement.JoinOffset);
+    }
 
     [Fact]
     public void IncludeTree_NavigationThenItsInverse_IsACycle()
@@ -288,6 +333,13 @@ public sealed class SqlBuilderIncludeTests : IDisposable
     {
         var sql = (SqlQueryable<T>)query;
         return sql.WithTail(new IncludeNode(sql.Tail, path));
+    }
+
+    private static IQueryable<T> Include<T>(IQueryable<T> query, IncludeFilter filter, params string[] path)
+        where T : class
+    {
+        var sql = (SqlQueryable<T>)query;
+        return sql.WithTail(new IncludeNode(sql.Tail, path, filter));
     }
 
     private static QueryNode Tail<T>(IQueryable<T> query)

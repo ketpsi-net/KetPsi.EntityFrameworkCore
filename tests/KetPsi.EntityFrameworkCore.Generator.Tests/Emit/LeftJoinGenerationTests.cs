@@ -31,6 +31,12 @@ public sealed class LeftJoinGenerationTests
     [InlineData("db.Blogs.SelectMany(b => db.Posts, (b, p) => new { B = b.Id, P = p.Id })", "JoinKind.Cross")]
     [InlineData("db.Blogs.SelectMany(b => b.Posts).SelectMany(p => p.Blog.Posts).Select(p => p.Id)", "\"$0.Blog.Posts\"")]
     [InlineData("db.Blogs.LeftJoin(db.Posts, b => b.Id, p => p.BlogId, (b, p) => new { b.Id, Post = (int?)p!.Id })", "JoinKind.Left")]
+    [InlineData("db.Blogs.SelectMany(b => db.Posts.Where(p => p.Id > b.Id), (b, p) => new { B = b.Id, P = p.Id })", "PropertyValueTemplate(\"^Id\")")]
+    [InlineData("db.Blogs.SelectMany(b => b.Posts.Where(p => p.Id > b.Id), (b, p) => new { B = b.Id, P = p.Id })", "PropertyValueTemplate(\"^Id\")")]
+    [InlineData("db.Blogs.SelectMany(b => db.Posts.Where(p => p.BlogId == b.Id).DefaultIfEmpty(), (b, p) => new { b.Id, P = (int?)p!.Id })", "JoinKind.Left")]
+    [InlineData("db.Blogs.SelectMany(b => b.Posts.OrderByDescending(p => p.Id).Skip(1).Take(2), (b, p) => new { b.Id, P = p.Id })", "CollectionOrdering(\"Id\", true) },")]
+    [InlineData("db.Blogs.SelectMany(b => db.Posts.Where(p => p.BlogId == b.Id).OrderBy(p => p.Id).Take(1), (b, p) => new { b.Id, P = p.Id })", "WriteRowSelectManyTake(collectionSelector)")]
+    [InlineData("db.Posts.RightJoin(db.Blogs, p => p.BlogId, b => b.Id, (p, b) => new { b.Id, P = (int?)p!.Id })", "JoinKind.Right")]
     public void SelectManyAndLeftJoin_AreJoins(string query, string expected)
     {
         var run = GeneratorHost.Run(TestSources.WithBody($"var r = {query}.ToList();"));
@@ -41,8 +47,9 @@ public sealed class LeftJoinGenerationTests
     }
 
     [Theory]
-    [InlineData("db.Blogs.SelectMany(b => db.Posts.Where(p => p.BlogId == b.Id), (b, p) => p.Id)", "db.Posts.Where(p => p.BlogId == b.Id)")]
-    [InlineData("db.Blogs.SelectMany(b => db.Posts.DefaultIfEmpty(), (b, p) => b.Id)", "db.Posts.DefaultIfEmpty()")]
+    [InlineData("db.Blogs.Select(b => new { b }).SelectMany(x => db.Posts.Where(p => p.BlogId == x.b.Id), (x, p) => p.Id)", "db.Posts.Where(p => p.BlogId == x.b.Id)")]
+    [InlineData("db.Blogs.SelectMany(b => b.Posts.Take(2).OrderBy(p => p.Id), (b, p) => p.Id)", "b.Posts.Take(2).OrderBy(p => p.Id)")]
+    [InlineData("db.Posts.OrderBy(p => p.Id).RightJoin(db.Blogs, p => p.BlogId, b => b.Id, (p, b) => b.Id)", "db.Posts.OrderBy(p => p.Id).RightJoin(db.Blogs, p => p.BlogId, b => b.Id, (p, b) => b.Id)")]
     [InlineData("db.Blogs.SelectMany(b => new[] { b.Id }, (b, i) => i)", "new[] { b.Id }")]
     public void UnsupportedSelectMany_IsKP2012(string query, string text)
     {

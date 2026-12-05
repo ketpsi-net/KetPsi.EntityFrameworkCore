@@ -37,7 +37,16 @@ public sealed class SqlServerFixture : IAsyncLifetime
         db.GadgetCategories.AddRange(SeedData.GadgetCategories());
         db.Gadgets.AddRange(SeedData.Gadgets());
         db.Shelters.AddRange(SeedData.Shelters());
+        var labels = SeedData.Labels().ToDictionary(static l => l.Id);
+        db.Labels.AddRange(labels.Values);
+        foreach (var (postId, labelId) in SeedData.LabelPosts())
+        {
+            db.Posts.Local.First(p => p.Id == postId).Labels.Add(labels[labelId]);
+        }
+
+        db.Toys.AddRange(SeedData.Toys());
         db.Pets.AddRange(SeedData.Pets());
+        db.Collars.AddRange(SeedData.Collars());
 
         await db.SaveChangesAsync();
     }

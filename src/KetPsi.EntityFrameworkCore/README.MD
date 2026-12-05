@@ -77,7 +77,7 @@ targets `net9.0`, `net10.0` and `net11.0` with EF Core 9, 10 and 11; EF Core 8 i
 - `list.Contains(b.Property)` over arrays and lists, sent as one JSON parameter through `OPENJSON`.
 - Related collections: `Any` and `All` (`b.Posts.Any(p => p.Rating >= b.MinRating)`), counts (`b.Posts.Count`,
   `Count(...)`, `LongCount`) and `Sum`, `Average`, `Min` and `Max`, after `Where` too, through references, nested,
-  and through many-to-many navigations with a join entity class. Each is a correlated subquery, as in EF Core, and
+  and through many-to-many navigations. Each is a correlated subquery, as in EF Core, and
   the related entity's query filters apply inside it. They work in predicates and order keys.
 - Properties through reference navigations, such as `p.Blog.Name == name`, joined like an included reference
   (`INNER JOIN` when required, `LEFT JOIN` when optional), and `p.Blog == null`, which checks the foreign key.
@@ -108,16 +108,18 @@ the type its discriminator names, querying a derived type adds the discriminator
 filters, `ExecuteDelete` and `ExecuteUpdate` work across the hierarchy. Type tests read the discriminator: `a is Cat`,
 `a.GetType() == typeof(Dog)`, `OfType<Cat>()` on queries and collection navigations, and `EF.Property<string>(a,
 "Discriminator")`; a derived type's property is read through a cast, such as `((Cat)a).Lives`, in predicates and
-orderings and projections, and `Select(a => a as Cat)` is null for other types. Navigations through a cast and
-`ThenInclude` through `as` are not supported yet.
+orderings and projections, and `Select(a => a as Cat)` is null for other types. A derived type's navigation works
+through a cast too, as in EF Core: `Include(a => (a as Cat)!.Toy)`, `ThenInclude(a => ((Dog)a).Collars)`, and in
+predicates, orderings, projections and `SelectMany`; rows of other types have no related entities.
 
 Value converters work as in EF Core, under Native AOT too: `HasConversion`, `HaveConversion` in `ConfigureConventions`,
 built-in and custom converters. Values sent to SQL and columns read back go through the converter, and structs of your
 own, such as strongly typed keys (`readonly record struct BlogId(int Value)`), work as keys, foreign keys and in every
 operator. Comparisons and ordering use the stored values, as in EF Core.
 
-Not supported yet: converters on class types other than `string` and `byte[]` (KP3002), owned and complex types, JSON columns, table-per-type and table-per-concrete-type inheritance, many-to-many navigations
-without a join entity class, and navigations inside query filters.
+Not supported yet: converters on class types other than `string` and `byte[]` (KP3002), owned and complex types, JSON columns, table-per-type and table-per-concrete-type inheritance,
+and navigations inside query filters. Many-to-many navigations are included, projected and joined through their join
+table, with or without a join entity class; tracking queries track the join rows, as EF Core does.
 
 ### Include
 
@@ -125,6 +127,8 @@ References are joined into the query (`INNER JOIN` when required, `LEFT JOIN` wh
 is loaded with one more statement that matches the keys of the parents already read, so paging and filters on the
 parent apply exactly. A collection `Include` appends the key to the ordering, as EF Core does. Tracking, no-tracking
 and identity-resolution queries connect the entities the way EF Core does, and included collections are never null.
+Filtered includes (`Include(b => b.Posts.Where(...).OrderBy(...).Take(3))`) filter, order and page each parent's
+children, as EF Core does.
 
 ### Projection
 
@@ -185,7 +189,13 @@ var rows = db.Blogs
 
 `SelectMany` over a collection navigation joins on its keys (`LEFT JOIN` with `DefaultIfEmpty()`), with `Where` on the
 collection filtering the joined rows; `SelectMany` of another set is a `CROSS JOIN`; and .NET 10's `LeftJoin` is a left
-join on EF Core 10 and later.
+join on EF Core 10 and later. The collection's `Where` can read the outer row (a correlated `SelectMany`, EF Core's
+`CROSS APPLY` or `OUTER APPLY`), and `OrderBy`, `ThenBy`, `Skip` and `Take` on it keep each outer row's first rows.
+
+.NET 10's `RightJoin` keeps every inner row, with the outer entity null when nothing matches. It follows EF Core 11
+on every version, which filters the outer query before the join; EF Core 10 filters after it, which drops the inner
+rows without a match. The outer query must be a `DbSet` with `Where`, the tracking operators or
+`IgnoreQueryFilters`.
 
 ### Aggregates
 
@@ -234,7 +244,7 @@ KetPsi itself produces no trim or AOT warnings. EF Core still needs a few things
 | KP0001 | The generator failed on a call (please report it) |
 | KP0002 | Interceptors are not enabled for `KetPsi.EntityFrameworkCore.Generated` |
 | KP1001 | Query operator not supported |
-| KP1002 | Include path not supported: filtered include, a chain in one lambda, or a string path |
+| KP1002 | Include path not supported: a filter with other operators than Where, OrderBy, ThenBy, Skip and Take in that order, a chain in one lambda, or a string path |
 | KP1004 | `SqlQuery<T>` result type not supported: navigations, a collection, or no constructor generated code can use |
 | KP1005 | A lambda must be written at the call site |
 | KP1006 | Operator overload not supported |
@@ -245,7 +255,7 @@ KetPsi itself produces no trim or AOT warnings. EF Core still needs a few things
 | KP2009 | Projection not supported: a projected collection with other operators or reading the projected row, a `Min` or `Max` of an enum or converted type, an instance method or `this`, a computed aggregate selector, or a type the generated code cannot reach |
 | KP2010 | `GroupBy` key not supported: a constant, entity, enum or converted computed, or `ValueTuple.Create` key |
 | KP2011 | Group expression not supported: the group's rows (`g.First()`, `g.ToList()`), an aggregate through a navigation or with a computed selector |
-| KP2012 | Join not supported: an inner sequence that is not a filtered `DbSet`, an inner key through a navigation, or a computed key |
+| KP2012 | Join not supported: an inner sequence that is not a filtered `DbSet`, an inner key through a navigation, a computed key, a `RightJoin` whose outer query is not a filtered `DbSet`, or a `SelectMany` collection with other operators than `Where`, `OrderBy`, `ThenBy`, `Skip` and `Take` in that order |
 | KP2013 | `ExecuteUpdate` setter not supported: a property through a navigation or not mapped |
 | KP3001–KP3005 | Property type, value converter, owned/complex/JSON mapping, entity construction or query filter not supported |
 

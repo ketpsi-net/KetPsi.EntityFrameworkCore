@@ -28,6 +28,7 @@ namespace AotSample.CompiledModel
                 baseEntityType,
                 propertyCount: 8,
                 navigationCount: 1,
+                skipNavigationCount: 1,
                 keyCount: 1);
 
             var id = runtimeEntityType.AddProperty(
@@ -384,6 +385,58 @@ namespace AotSample.CompiledModel
             return runtimeEntityType;
         }
 
+        public static RuntimeSkipNavigation CreateSkipNavigation1(RuntimeEntityType declaringEntityType, RuntimeEntityType targetEntityType, RuntimeEntityType joinEntityType)
+        {
+            var skipNavigation = declaringEntityType.AddSkipNavigation(
+                "Tags",
+                targetEntityType,
+                joinEntityType.FindForeignKey(
+                    new[] { joinEntityType.FindProperty("ProductsId") },
+                    declaringEntityType.FindKey(new[] { declaringEntityType.FindProperty("Id") }),
+                    declaringEntityType),
+                true,
+                false,
+                typeof(List<Tag>),
+                propertyInfo: typeof(Product).GetProperty("Tags", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly),
+                fieldInfo: typeof(Product).GetField("<Tags>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly));
+
+            var inverse = targetEntityType.FindSkipNavigation("Products");
+            if (inverse != null)
+            {
+                skipNavigation.Inverse = inverse;
+                inverse.Inverse = skipNavigation;
+            }
+
+            skipNavigation.SetGetter(
+                List<Tag> (Product entity) => ProductUnsafeAccessors.Tags(entity),
+                bool (Product entity) => ProductUnsafeAccessors.Tags(entity) == null,
+                List<Tag> (Product instance) => ProductUnsafeAccessors.Tags(instance),
+                bool (Product instance) => ProductUnsafeAccessors.Tags(instance) == null);
+            skipNavigation.SetSetter(
+                (Product entity, List<Tag> value) => ProductUnsafeAccessors.Tags(entity) = value);
+            skipNavigation.SetMaterializationSetter(
+                (Product entity, List<Tag> value) => ProductUnsafeAccessors.Tags(entity) = value);
+            skipNavigation.SetAccessors(
+                List<Tag> (InternalEntityEntry entry) => ProductUnsafeAccessors.Tags(((Product)(entry.Entity))),
+                List<Tag> (InternalEntityEntry entry) => ProductUnsafeAccessors.Tags(((Product)(entry.Entity))),
+                null,
+                List<Tag> (InternalEntityEntry entry) => entry.GetCurrentValue<List<Tag>>(skipNavigation),
+                null);
+            skipNavigation.SetPropertyIndexes(
+                index: 1,
+                originalValueIndex: -1,
+                shadowIndex: -1,
+                relationshipIndex: 2,
+                storeGenerationIndex: -1);
+            skipNavigation.SetCollectionAccessor<Product, List<Tag>, Tag>(
+                List<Tag> (Product entity) => ProductUnsafeAccessors.Tags(entity),
+                (Product entity, List<Tag> collection) => ProductUnsafeAccessors.Tags(entity) = ((List<Tag>)(collection)),
+                (Product entity, List<Tag> collection) => ProductUnsafeAccessors.Tags(entity) = ((List<Tag>)(collection)),
+                List<Tag> (Product entity, Action<Product, List<Tag>> setter) => ClrCollectionAccessorFactory.CreateAndSet<Product, List<Tag>, List<Tag>>(entity, setter),
+                List<Tag> () => new List<Tag>());
+            return skipNavigation;
+        }
+
         public static void CreateAnnotations(RuntimeEntityType runtimeEntityType)
         {
             var id = runtimeEntityType.FindProperty("Id");
@@ -416,15 +469,15 @@ namespace AotSample.CompiledModel
                 ISnapshot (InternalEntityEntry source) =>
                 {
                     var entity = ((Product)(source.Entity));
-                    return ((ISnapshot)(new Snapshot<int, object>(((ValueComparer<int>)(((IProperty)id).GetKeyValueComparer())).Snapshot(source.GetCurrentValue<int>(id)), SnapshotFactoryFactory.SnapshotCollection(ProductUnsafeAccessors.Reviews(entity)))));
+                    return ((ISnapshot)(new Snapshot<int, object, object>(((ValueComparer<int>)(((IProperty)id).GetKeyValueComparer())).Snapshot(source.GetCurrentValue<int>(id)), SnapshotFactoryFactory.SnapshotCollection(ProductUnsafeAccessors.Reviews(entity)), (object)(null))));
                 });
             runtimeEntityType.Counts = new PropertyCounts(
                 propertyCount: 8,
-                navigationCount: 1,
+                navigationCount: 2,
                 complexPropertyCount: 0,
                 originalValueCount: 8,
                 shadowCount: 1,
-                relationshipCount: 2,
+                relationshipCount: 3,
                 storeGeneratedCount: 0);
             runtimeEntityType.AddAnnotation("Relational:FunctionName", null);
             runtimeEntityType.AddAnnotation("Relational:Schema", "shop");

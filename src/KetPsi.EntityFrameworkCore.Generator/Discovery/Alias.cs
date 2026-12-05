@@ -40,6 +40,16 @@ internal sealed record Alias(
             operation = instance;
         }
 
+        // A navigation of a derived type read through a cast of an entity parameter, ((Dog)x).Collars or (x as Cat).Toy:
+        // the navigation is named with the type that declares it, such as Cat:Toy.
+        if (operation is IConversionOperation { Operand: IParameterReferenceOperation { Parameter: var castParameter, Type: INamedTypeSymbol castFrom }, Type: INamedTypeSymbol { TypeKind: TypeKind.Class } }
+            && chain.Count > 0 && EntityShapeBuilder.NavigationTarget(chain[0].Type) is not null
+            && parameters.TryGetValue(castParameter, out var castAliases)
+            && castAliases.FirstOrDefault(static a => a.MemberPath.Length == 0) is { IsEntity: true } castAlias)
+        {
+            return new AliasedPath(castAlias.Path, castAlias.Entity, chain, Column: null, FirstName: IncludePathTranslator.NavigationName(chain[0], castFrom));
+        }
+
         if (operation is not IParameterReferenceOperation { Parameter: var parameter } || !parameters.TryGetValue(parameter, out var aliases))
         {
             return null;
@@ -82,14 +92,28 @@ internal sealed record Alias(
 /// <param name="Rest">The entity properties read after an aliased entity; empty for a column.</param>
 /// <param name="Column">The aliased column's property, or <see langword="null"/> for an entity or a scalar result's column.</param>
 /// <param name="ScalarType">For the column of a scalar result, its type.</param>
+/// <param name="FirstName">
+/// The name of the first of <paramref name="Rest"/> when it is not its own: a derived type's navigation read through a
+/// cast, named with its type, such as <c>Cat:Toy</c>.
+/// </param>
 internal readonly record struct AliasedPath(
-    string Prefix, INamedTypeSymbol Owner, List<IPropertySymbol> Rest, IPropertySymbol? Column, ITypeSymbol? ScalarType = null)
+    string Prefix, INamedTypeSymbol Owner, List<IPropertySymbol> Rest, IPropertySymbol? Column, ITypeSymbol? ScalarType = null, string? FirstName = null)
 {
     /// <summary>Whether the alias is a column, of an entity or of a scalar result.</summary>
     public bool IsColumn => Column is not null || ScalarType is not null;
 
+    /// <summary>The names <see cref="Rest"/> reads, in the query path.</summary>
+    public IEnumerable<string> RestNames
+    {
+        get
+        {
+            var first = FirstName;
+            return Rest.Select((p, i) => i == 0 && first is not null ? first : p.Name);
+        }
+    }
+
     /// <summary>The query path the chain reads, such as <c>"$0.Name"</c>.</summary>
-    public string Path => Alias.Combine(Prefix, Rest.Select(static p => p.Name));
+    public string Path => Alias.Combine(Prefix, RestNames);
 
     /// <summary>Whether the alias is a joined entity of <c>Join</c>, whose path starts with <c>$</c>.</summary>
     public bool IsThroughJoin => Prefix.Length > 0 && Prefix[0] == '$';

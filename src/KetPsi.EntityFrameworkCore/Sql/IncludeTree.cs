@@ -1,4 +1,5 @@
 using KetPsi.EntityFrameworkCore.Binding;
+using KetPsi.EntityFrameworkCore.Infrastructure;
 using KetPsi.EntityFrameworkCore.Query;
 
 namespace KetPsi.EntityFrameworkCore.Sql;
@@ -31,7 +32,7 @@ internal sealed class IncludeTree(BoundEntity entity)
 
         foreach (var name in path.Split('.'))
         {
-            if (tree._branches.Find(b => b.Navigation.Name == name) is not { } branch)
+            if (tree._branches.Find(b => b.Navigation.PathName == name) is not { } branch)
             {
                 return null;
             }
@@ -58,12 +59,12 @@ internal sealed class IncludeTree(BoundEntity entity)
         ArgumentNullException.ThrowIfNull(tail);
         ArgumentNullException.ThrowIfNull(bindEntity);
 
-        var paths = new List<IReadOnlyList<string>>();
+        var paths = new List<(IReadOnlyList<string> Path, IncludeFilter? Filter)>();
         for (var node = tail; node is not null; node = node.Parent)
         {
             if (node is IncludeNode include)
             {
-                paths.Add(include.Path);
+                paths.Add((include.Path, include.Filter));
             }
         }
 
@@ -74,12 +75,12 @@ internal sealed class IncludeTree(BoundEntity entity)
 
         paths.Reverse();
         var tree = new IncludeTree(root);
-        foreach (var path in paths)
+        foreach (var (path, filter) in paths)
         {
             var current = tree;
-            foreach (var name in path)
+            for (var i = 0; i < path.Count; i++)
             {
-                current = current.GetOrAdd(name, bindEntity);
+                current = current.GetOrAdd(path[i], bindEntity, i == path.Count - 1 ? filter : null);
             }
         }
 
@@ -105,20 +106,39 @@ internal sealed class IncludeTree(BoundEntity entity)
         }
     }
 
-    private IncludeTree GetOrAdd(string navigationName, Func<Type, BoundEntity> bindEntity)
+    // A navigation's filter is set by the first include that has one; another one must be the same, as in EF Core.
+    private IncludeTree GetOrAdd(string navigationName, Func<Type, BoundEntity> bindEntity, IncludeFilter? filter)
     {
-        var existing = _branches.Find(b => b.Navigation.Name == navigationName);
-        if (existing is not null)
+        var navigation = Entity.GetNavigation(navigationName);
+        var index = _branches.FindIndex(b => ReferenceEquals(b.Navigation, navigation));
+        if (index >= 0)
         {
+            var existing = _branches[index];
+            if (filter is not null)
+            {
+                if (existing.Filter is { } current && !current.IsSameAs(filter))
+                {
+                    throw new InvalidOperationException(string.Format(
+                        System.Globalization.CultureInfo.InvariantCulture, ExceptionMessages.MultipleIncludeFilters, filter.Text, current.Text));
+                }
+
+                _branches[index] = existing with { Filter = filter };
+            }
+
             return existing.Target;
         }
 
-        var navigation = Entity.GetNavigation(navigationName);
-        var branch = new IncludeBranch(navigation, new IncludeTree(bindEntity(navigation.TargetClrType)));
+        if (filter is not null && !navigation.IsCollection)
+        {
+            throw new InvalidOperationException(string.Format(
+                System.Globalization.CultureInfo.InvariantCulture, ExceptionMessages.IncludeFilterOnReference, Entity.ClrType, navigationName));
+        }
+
+        var branch = new IncludeBranch(navigation, new IncludeTree(bindEntity(navigation.TargetClrType)), filter);
         _branches.Add(branch);
         return branch.Target;
     }
 }
 
-/// <summary>An included navigation and the tree of the entity it leads to.</summary>
-internal sealed record IncludeBranch(BoundNavigation Navigation, IncludeTree Target);
+/// <summary>An included navigation, the tree of the entity it leads to, and its filter, if any.</summary>
+internal sealed record IncludeBranch(BoundNavigation Navigation, IncludeTree Target, IncludeFilter? Filter = null);

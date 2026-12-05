@@ -602,6 +602,72 @@ await CheckAsync(
     5);
 #endif
 
+// The join rows of the included tags are tracked as property bags of the shared-type join entity.
+await CheckAsync(
+    "Many-to-many: include, filtered include, projection and paged SelectMany",
+    db =>
+    {
+        var included = string.Join("|", db.Products.Include(p => p.Tags).Where(p => p.Id <= 3).OrderBy(p => p.Id).ToList()
+            .Select(p => Invariant($"{p.Id}:{string.Join(",", p.Tags.Select(t => t.Name).Order())}")));
+        var joinRows = db.ChangeTracker.Entries<Dictionary<string, object>>().Count();
+        var filtered = string.Join("|", db.Tags.AsNoTracking()
+            .Include(t => t.Products.Where(p => p.IsActive).OrderByDescending(p => p.Id).Take(2))
+            .OrderBy(t => t.Id)
+            .ToList()
+            .Select(t => Invariant($"{t.Id}:{string.Join(",", t.Products.Select(p => p.Id))}")));
+        var names = string.Join(",", db.Products.Where(p => p.Id == 5).Select(p => p.Tags.Select(t => t.Name).ToList()).Single().Order());
+        var firstTags = string.Join(",", db.Products
+            .SelectMany(p => p.Tags.OrderBy(t => t.Name).Take(1), (p, t) => new { p.Id, t.Name })
+            .ToList()
+            .OrderBy(x => x.Id)
+            .Select(x => Invariant($"{x.Id}:{x.Name}")));
+        return Task.FromResult(Invariant($"{included};{joinRows};{filtered};{names};{firstTags}"));
+    },
+    "1:fiction,scifi|2:game|3:;3;1:5,1|2:8,5|3:4,2|4:;fiction,scifi;1:fiction,2:game,4:game,5:fiction,7:game,8:scifi");
+
+await CheckAsync(
+    "Navigations of derived types through a cast",
+    db =>
+    {
+        var included = string.Join(",", db.Pets.AsNoTracking().Include(p => ((Dog)p).Collars).OrderBy(p => p.Id).ToList()
+            .Select(p => Invariant($"{p.Id}:{(p is Dog dog ? string.Join("+", dog.Collars.Select(c => c.Id).Order()) : "-")}")));
+        var red = string.Join(",", db.Pets.Where(p => ((Dog)p).Collars.Any(c => c.Color == "red")).Select(p => p.Id).ToList().Order());
+        var counts = string.Join(",", db.Pets.Select(p => new { p.Id, Count = ((Dog)p).Collars.Count() }).ToList()
+            .OrderBy(x => x.Id).Select(x => Invariant($"{x.Id}:{x.Count}")));
+        return Task.FromResult($"{included}|{red}|{counts}");
+    },
+    "1:-,2:1+2,3:3,4:-|2,3|1:0,2:2,3:1,4:0");
+
+// Review 11 has one star since the tracked edit above.
+await CheckAsync(
+    "Correlated SelectMany: a paged navigation, and a set whose condition reads the row",
+    db =>
+    {
+        var best = string.Join(",", db.Products
+            .SelectMany(p => p.Reviews.OrderByDescending(r => r.Stars).ThenBy(r => r.Id).Take(1), (p, r) => new { p.Id, Review = r.Id })
+            .ToList()
+            .OrderBy(x => x.Id)
+            .Select(x => Invariant($"{x.Id}:{x.Review}")));
+        var above = db.Products.SelectMany(p => db.Reviews.Where(r => r.Stars > p.Id), (p, r) => new { p.Id, Review = r.Id }).ToList().Count;
+        var aboveOrNone = db.Products
+            .SelectMany(p => db.Reviews.Where(r => r.Stars > p.Id).DefaultIfEmpty(), (p, r) => new { p.Id, Review = (int?)r!.Id })
+            .ToList()
+            .Count;
+        return Task.FromResult(Invariant($"{best}|{above}|{aboveOrNone}"));
+    },
+    "1:12,2:21,6:61|10|14");
+
+#if NET10_0_OR_GREATER
+await CheckAsync(
+    ".NET 10's RightJoin",
+    db =>
+    {
+        var rows = db.Reviews.RightJoin(db.Products, r => r.ProductId, p => p.Id, (r, p) => new { p.Id, Review = (int?)r!.Id }).ToList();
+        return Task.FromResult(Invariant($"{rows.Count(x => x.Review == null)}/{rows.Count}"));
+    },
+    "5/9");
+#endif
+
 var title = "dune";
 var cheapest = 10m;
 await CheckAsync(

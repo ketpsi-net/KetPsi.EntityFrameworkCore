@@ -27,7 +27,8 @@ public partial class DogEntityType
             discriminatorProperty: "Discriminator",
             discriminatorValue: "Dog",
             derivedTypesCount: 1,
-            propertyCount: 2);
+            propertyCount: 2,
+            navigationCount: 1);
 
         var breed = runtimeEntityType.AddProperty(
             "Breed",
@@ -120,6 +121,7 @@ public partial class DogEntityType
         var name = runtimeEntityType.FindProperty("Name");
         var breed = runtimeEntityType.FindProperty("Breed");
         var color = runtimeEntityType.FindProperty("Color");
+        var collars = runtimeEntityType.FindNavigation("Collars");
         runtimeEntityType.SetOriginalValuesFactory(
             ISnapshot (IInternalEntry source) =>
             {
@@ -138,16 +140,16 @@ public partial class DogEntityType
             ISnapshot (IInternalEntry source) =>
             {
                 var structuralType = ((Dog)(source.Entity));
-                return ((ISnapshot)(new Snapshot<int>(((ValueComparer<int>)(((IProperty)id).GetKeyValueComparer())).Snapshot(source.GetCurrentValue<int>(id)))));
+                return ((ISnapshot)(new Snapshot<int, object>(((ValueComparer<int>)(((IProperty)id).GetKeyValueComparer())).Snapshot(source.GetCurrentValue<int>(id)), SnapshotFactoryFactory.SnapshotCollection(source.GetCurrentValue<List<Collar>>(collars)))));
             });
         runtimeEntityType.SetCounts(new PropertyCounts(
             propertyCount: 5,
-            navigationCount: 0,
+            navigationCount: 1,
             complexPropertyCount: 0,
             complexCollectionCount: 0,
             originalValueCount: 5,
             shadowCount: 1,
-            relationshipCount: 1,
+            relationshipCount: 2,
             storeGeneratedCount: 0));
         runtimeEntityType.AddAnnotation("Relational:FunctionName", null);
         runtimeEntityType.AddAnnotation("Relational:Schema", "shop");

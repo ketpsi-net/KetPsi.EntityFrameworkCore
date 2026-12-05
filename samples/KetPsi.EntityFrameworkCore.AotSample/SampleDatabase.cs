@@ -15,6 +15,9 @@ internal static class SampleDatabase
     // created with other columns would fail before the drop runs.
     private const string DropTables = """
         IF SCHEMA_ID('shop') IS NULL EXEC('CREATE SCHEMA shop');
+        IF OBJECT_ID('shop.Collars') IS NOT NULL DROP TABLE shop.Collars;
+        IF OBJECT_ID('shop.ProductTags') IS NOT NULL DROP TABLE shop.ProductTags;
+        IF OBJECT_ID('shop.Tags') IS NOT NULL DROP TABLE shop.Tags;
         IF OBJECT_ID('shop.Pets') IS NOT NULL DROP TABLE shop.Pets;
         IF OBJECT_ID('shop.Coupons') IS NOT NULL DROP TABLE shop.Coupons;
         IF OBJECT_ID('shop.Reviews') IS NOT NULL DROP TABLE shop.Reviews;
@@ -74,6 +77,28 @@ internal static class SampleDatabase
             (2, N'Dog', N'Rex', NULL, NULL, N'Lab', N'brown', NULL),
             (3, N'Puppy', N'Bit', NULL, NULL, N'Pug', N'black', 8),
             (4, N'Cat', N'Kit', 3, NULL, NULL, NULL, NULL);
+        CREATE TABLE shop.Collars (
+            Id int NOT NULL PRIMARY KEY,
+            DogId int NOT NULL REFERENCES shop.Pets (Id),
+            Color nvarchar(10) NOT NULL);
+        INSERT INTO shop.Collars (Id, DogId, Color) VALUES
+            (1, 2, N'red'),
+            (2, 2, N'blue'),
+            (3, 3, N'red');
+        CREATE TABLE shop.Tags (
+            Id int NOT NULL PRIMARY KEY,
+            Name nvarchar(20) NOT NULL);
+        INSERT INTO shop.Tags (Id, Name) VALUES
+            (1, N'fiction'),
+            (2, N'scifi'),
+            (3, N'game'),
+            (4, N'music');
+        CREATE TABLE shop.ProductTags (
+            ProductsId int NOT NULL REFERENCES shop.Products (Id),
+            TagsId int NOT NULL REFERENCES shop.Tags (Id),
+            PRIMARY KEY (ProductsId, TagsId));
+        INSERT INTO shop.ProductTags (ProductsId, TagsId) VALUES
+            (1, 1), (1, 2), (5, 1), (5, 2), (8, 2), (2, 3), (4, 3), (7, 3);
         """;
 
     /// <summary>Recreates the sample table and returns the connection string of the sample database.</summary>
