@@ -36,6 +36,7 @@ internal sealed class IncludeLoader
     private readonly HashSet<(object Owner, object Item)> _addedToCollections = new(PairComparer.Instance);
     private readonly List<(object Entity, BoundForeignKey ForeignKey, object?[] Values)> _foreignKeys = [];
     private readonly Dictionary<BoundSkipNavigation, EntityMaterializer> _joinMaterializers = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Type, Dictionary<object?[], object>> _trackedOwned = [];
 
     public IncludeLoader(
         DbContext context,
@@ -51,7 +52,8 @@ internal sealed class IncludeLoader
         _bindEntity = bindEntity;
     }
 
-    private bool IsTracking => _tracking == QueryTrackingBehavior.TrackAll;
+    /// <summary>Whether the query tracks the entities it reads.</summary>
+    public bool IsTracking => _tracking == QueryTrackingBehavior.TrackAll;
 
     /// <summary>Runs <paramref name="statement"/> and its collection loads, and returns the read entities in row order.</summary>
     public List<object> Load(IncludeStatement statement)
@@ -140,7 +142,7 @@ internal sealed class IncludeLoader
 
             if (keys.Count > 0)
             {
-                var statement = SqlBuilder.BuildCollection(load.Branch, [.. keys.Keys], _dialect, _filtersFor);
+                var statement = SqlBuilder.BuildCollection(load.Branch, [.. keys.Keys], _dialect, _filtersFor, _bindEntity);
                 var childPlan = new StatementPlan(statement);
 
                 // A many-to-many navigation's targets name their parents through the join entity's columns.
@@ -294,19 +296,29 @@ internal sealed class IncludeLoader
     {
         if (segment.Key is not { } keyReader)
         {
+            // A complex object is part of its owner; an owned one can't be tracked without it, as EF Core says.
+            if (segment.Entity.IsOwned && IsTracking)
+            {
+                throw new InvalidOperationException(ExceptionMessages.OwnedProjectedWhenTracking);
+            }
+
             return segment.Materialize(row);
         }
 
         var key = keyReader.Read(row);
         if (IsTracking)
         {
-            if (segment.FindTracked(row, _context, key) is { } existing)
+            if ((segment.Entity.IsOwned ? FindTrackedOwned(segment.Entity, key) : segment.FindTracked(row, _context, key)) is { } existing)
             {
                 return existing;
             }
 
             var entity = segment.Materialize(row);
             var entry = _context.Entry(entity);
+            if (segment.Entity.IsOwned)
+            {
+                _trackedOwned[segment.Entity.ClrType].Add(key, entity);
+            }
 
             // Shadow values must be in place before attaching, so EF Core snapshots them as original values.
             foreach (var (name, ordinal, clrType) in segment.ShadowProperties)
@@ -319,6 +331,8 @@ internal sealed class IncludeLoader
             }
 
             entry.State = EntityState.Unchanged;
+            EntityTracker.AttachOwned(entry, segment.Entity);
+
             return entity;
         }
 
@@ -343,6 +357,29 @@ internal sealed class IncludeLoader
         }
 
         return segment.Materialize(row);
+    }
+
+    /// <summary>
+    /// The tracked owned entity with <paramref name="key"/>: an owned type has no set to look it up in, so the entries of
+    /// its type are read once per query.
+    /// </summary>
+    private object? FindTrackedOwned(BoundEntity entity, object?[] key)
+    {
+        if (!_trackedOwned.TryGetValue(entity.ClrType, out var tracked))
+        {
+            tracked = new Dictionary<object?[], object>(KeyReader.Comparer);
+            foreach (var entry in _context.ChangeTracker.Entries())
+            {
+                if (entry.Entity.GetType() == entity.ClrType)
+                {
+                    tracked[[.. entity.PrimaryKey!.Select(p => entry.Property(p.Name).CurrentValue)]] = entry.Entity;
+                }
+            }
+
+            _trackedOwned.Add(entity.ClrType, tracked);
+        }
+
+        return tracked.TryGetValue(key, out var existing) ? existing : null;
     }
 
     private void LinkReference(object parent, BoundNavigation navigation, object? target)
@@ -548,8 +585,14 @@ internal sealed class IncludeLoader
         /// <summary>The entity's foreign keys, each with the reader of its values.</summary>
         public IReadOnlyList<(BoundForeignKey ForeignKey, KeyReader Reader)> ForeignKeys { get; }
 
-        /// <summary>Whether a left join found the entity: a missing one has null key columns.</summary>
-        public bool IsPresent(DbDataReader row) => Key is null || !row.IsDBNull(Key.FirstOrdinal);
+        /// <summary>
+        /// Whether a left join found the entity: a missing one has null key columns. A complex or owned object read on its
+        /// own is missing when its presence column is null.
+        /// </summary>
+        public bool IsPresent(DbDataReader row)
+            => Key is not null
+                ? !row.IsDBNull(Key.FirstOrdinal)
+                : Entity.Presence.Count == 0 || !row.IsDBNull(Offset + KeyReader.Ordinal(Entity, Entity.Presence[0]));
 
         public object Materialize(DbDataReader row) => _materializer.Read(row);
 

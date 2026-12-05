@@ -127,12 +127,56 @@ public sealed class ModelBinderTests
     }
 
     [Fact]
-    public void GetEntity_OwnerOfOwnedType_Throws()
-        => Assert.Throws<NotSupportedException>(Bind<OwnedContext, Order>);
+    public void GetEntity_OwnedInTheRow_BindsItsColumnsNamedWithItsPath()
+    {
+        var order = Bind<OwnedContext, Order>();
+
+        var city = order.GetProperty("ShippingAddress.City");
+        Assert.Equal("ShippingAddress_City", city.ColumnName);
+        var nested = Assert.Single(order.Nested);
+        Assert.True(nested.IsOwned);
+        Assert.Equal([("OrderId", "Id")], nested.OwnerKey);
+        Assert.Same(nested, order.FindNested("ShippingAddress"));
+        Assert.Empty(order.Navigations);
+    }
 
     [Fact]
-    public void GetEntity_ComplexProperty_Throws()
-        => Assert.Throws<NotSupportedException>(Bind<ComplexContext, Customer>);
+    public void GetEntity_ComplexProperty_BindsItsColumnsNamedWithItsPath()
+    {
+        var customer = Bind<ComplexContext, Customer>();
+
+        Assert.Equal("Address_City", customer.GetProperty("Address.City").ColumnName);
+        var nested = Assert.Single(customer.Nested);
+        Assert.False(nested.IsOwned);
+        Assert.Empty(nested.Presence);
+
+        var view = customer.NestedView(nested);
+        Assert.Equal(typeof(Address), view.ClrType);
+        Assert.Equal("City", Assert.Single(view.Properties).Name);
+        Assert.Equal("Address_City", view.Properties[0].ColumnName);
+    }
+
+    [Fact]
+    public void GetEntity_OwnedCollection_IsAnOwnedNavigation_AndItsTypeAnOwnedEntity()
+    {
+        using var db = new OwnedCollectionContext();
+        var contact = ModelBinder.GetEntity(db.Model, typeof(Contact));
+
+        var addresses = Assert.Single(contact.Navigations);
+        Assert.True(addresses is { IsOwned: true, IsCollection: true });
+        Assert.Empty(contact.Nested);
+        var address = ModelBinder.GetEntity(db.Model, typeof(Address));
+        Assert.True(address.IsOwned);
+        Assert.Equal(["ContactId", "Id"], address.PrimaryKey!.Select(p => p.Name));
+    }
+
+    [Fact]
+    public void GetEntity_OwnedTypeInItsOwnersRow_Throws()
+    {
+        using var db = new OwnedContext();
+
+        Assert.Throws<NotSupportedException>(() => ModelBinder.GetEntity(db.Model, typeof(Address)));
+    }
 
     [Fact]
     public void GetEntity_MappedToView_Throws()

@@ -38,6 +38,28 @@ public interface ISqlDialect
     /// <exception cref="NotSupportedException">The dialect has no store type for <paramref name="type"/>.</exception>
     string Cast(string value, Type type);
 
+    /// <summary>
+    /// The value at <paramref name="path"/> of the JSON document <paramref name="json"/>, as <paramref name="storeType"/>,
+    /// as EF Core reads a property of an object stored as JSON: <c>JSON_VALUE</c>, cast unless it is text.
+    /// </summary>
+    string JsonValue(string json, string path, string storeType)
+    {
+        var value = "JSON_VALUE(" + json + ", '" + path.Replace("'", "''", StringComparison.Ordinal) + "')";
+        return storeType.Contains("char", StringComparison.OrdinalIgnoreCase) ? value : "CAST(" + value + " AS " + storeType + ")";
+    }
+
+    /// <summary>
+    /// The rows of the JSON array at <paramref name="path"/> of <paramref name="json"/>, with the columns of
+    /// <paramref name="columns"/> read at their paths, as EF Core queries a collection stored as JSON: <c>OPENJSON</c>.
+    /// </summary>
+    string JsonRows(string json, string path, IReadOnlyList<(string Name, string StoreType, string Path)> columns)
+    {
+        var rows = "OPENJSON(" + json + ", '" + path.Replace("'", "''", StringComparison.Ordinal) + "')";
+        return columns.Count == 0
+            ? rows
+            : rows + " WITH (" + string.Join(", ", columns.Select(c => QuoteIdentifier(c.Name) + " " + c.StoreType + " '" + c.Path.Replace("'", "''", StringComparison.Ordinal) + "'")) + ")";
+    }
+
     /// <summary>Returns a string function: <see cref="SqlStringFunction"/> lists its arguments.</summary>
     /// <exception cref="ArgumentException">The arguments do not match the function.</exception>
     string StringFunction(SqlStringFunction function, IReadOnlyList<string> arguments);

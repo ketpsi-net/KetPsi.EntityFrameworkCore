@@ -96,7 +96,8 @@ public sealed class ReaderGenerationTests
             ["Slug"] = "hello",
             ["Secret"] = 99,
         };
-        Assert.Equal(values.Keys.Order(StringComparer.Ordinal), names.Order(StringComparer.Ordinal));
+        // The markers of objects that can be stored in the row or as JSON, which this entity has none of, aren't columns.
+        Assert.Equal(values.Keys.Order(StringComparer.Ordinal), names.Where(static n => !n.Contains('<', StringComparison.Ordinal)).Order(StringComparer.Ordinal));
 
         var article = ReadRow(assembly, "Read", reader, names, values);
 
@@ -208,15 +209,17 @@ public sealed class ReaderGenerationTests
 
     private static object ReadRow(Assembly assembly, string probe, object reader, IReadOnlyList<string> names, Dictionary<string, object?> values)
     {
+        // A name without a value is not mapped, as the runtime maps a nested object the model doesn't have.
         var table = new DataTable();
-        foreach (var name in names)
+        var mapped = names.Where(values.ContainsKey).ToList();
+        foreach (var name in mapped)
         {
             var value = values[name];
             table.Columns.Add(name, value?.GetType() ?? typeof(string));
         }
 
-        table.Rows.Add([.. names.Select(n => values[n] ?? DBNull.Value)]);
-        return Read(assembly, probe, reader, table, [.. Enumerable.Range(0, names.Count)]);
+        table.Rows.Add([.. mapped.Select(n => values[n] ?? DBNull.Value)]);
+        return Read(assembly, probe, reader, table, [.. names.Select(n => mapped.IndexOf(n))]);
     }
 
     private static object Read(Assembly assembly, string probe, object reader, DataTable table, int[] ordinals)

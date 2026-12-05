@@ -39,7 +39,16 @@ internal static class ExceptionMessages
         "The entity type '{0}' is owned, or owns other entity types, which KetPsi.EntityFrameworkCore does not support yet.";
 
     public const string ComplexPropertyNotSupported =
-        "The entity type '{0}' has complex properties, which KetPsi.EntityFrameworkCore does not support yet.";
+        "The complex property '{0}.{1}' is a collection or stored as JSON, which KetPsi.EntityFrameworkCore does not support yet.";
+
+    public const string OwnedNavigationNotSupported =
+        "The owned navigation '{0}.{1}' is a collection, stored as JSON or in another table, which KetPsi.EntityFrameworkCore does not support yet.";
+
+    public const string UpdateOfOwnedJson =
+        "ExecuteUpdate can't set '{0}', a property of an owned type stored as JSON, which EF Core can't update either; load the entities and save them, or map the type as a complex type.";
+
+    public const string OwnedProjectedWhenTracking =
+        "A tracking query is attempting to project an owned entity without a corresponding owner in its result, but owned entities cannot be tracked without their owner. Either include the owner entity in the result or make the query non-tracking using 'AsNoTracking'.";
 
     public const string PropertyColumnMissing =
         "The property '{0}.{1}' has no column in table '{2}'.";

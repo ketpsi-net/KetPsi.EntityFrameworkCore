@@ -80,7 +80,7 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
 
         context.RegisterSourceOutput(entitySites.Combine(interceptorsEnabled), static (spc, pair) => Report(spc, pair.Left, pair.Right));
         context.RegisterSourceOutput(
-            entitySites.Combine(derivedEntities).Combine(joinEntities).Combine(references),
+            entitySites.Combine(entityModel).Combine(joinEntities).Combine(references),
             static (spc, pair) => EmitReaders(spc, pair.Left.Left.Left, pair.Left.Left.Right, pair.Left.Right, pair.Right));
         context.RegisterSourceOutput(
             entitySites.Combine(interceptorsEnabled).Combine(references),
@@ -195,10 +195,11 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
     private static void EmitReaders(
         SourceProductionContext context,
         EquatableArray<CallSite> sites,
-        EquatableArray<DerivedEntity> derived,
+        EntityModel model,
         EquatableArray<EntityShape> joins,
         GenerationReferences references)
     {
+        var derived = model.Derived;
         var entities = ReadableEntities(sites, derived);
 
         // An abstract base with derived entities is read as them, which report their own problems; an inferred derived
@@ -212,8 +213,12 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
         }
 
         // Many-to-many join entities are read when tracking queries track their rows; one that can't be read stays silent.
+        // So are the elements of owned collections, which load with their owner.
+        var names = new HashSet<string>(model.Names, StringComparer.Ordinal);
+        var owned = entities.SelectMany(static e => e.OwnedCollections).Where(o => o.CanRead && !names.Contains(o.TypeName)).ToList();
         var readable = entities.Where(static e => e.CanRead)
             .Concat(joins.Where(static j => j.CanRead))
+            .Concat(owned)
             .GroupBy(static e => e.TypeName, StringComparer.Ordinal)
             .Select(static g => g.First())
             .OrderBy(static e => e.TypeName, StringComparer.Ordinal)
@@ -223,7 +228,15 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
             return;
         }
 
-        context.AddSource(ReaderEmitter.HintName, ReaderEmitter.Emit(readable, references.HasSqlServer, NavigationEntities(sites, derived)));
+        // An owner sets its owned collection, and an owned element its owner back, through accessors.
+        var navigationEntities = NavigationEntities(sites, derived)
+            .Concat(entities.Where(e => e.Navigations.Any(n => n.ElementTypeName is { } element && !names.Contains(element))))
+            .Concat(owned.Where(static o => o.Navigations.Count > 0))
+            .GroupBy(static e => e.TypeName, StringComparer.Ordinal)
+            .Select(static g => g.First())
+            .OrderBy(static e => e.TypeName, StringComparer.Ordinal)
+            .ToList();
+        context.AddSource(ReaderEmitter.HintName, ReaderEmitter.Emit(readable, references.HasSqlServer, navigationEntities, model.Names));
     }
 
     /// <summary>

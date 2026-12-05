@@ -117,7 +117,16 @@ built-in and custom converters. Values sent to SQL and columns read back go thro
 own, such as strongly typed keys (`readonly record struct BlogId(int Value)`), work as keys, foreign keys and in every
 operator. Comparisons and ordering use the stored values, as in EF Core.
 
-Not supported yet: converters on class types other than `string` and `byte[]` (KP3002), owned and complex types, JSON columns, table-per-type and table-per-concrete-type inheritance,
+Complex types (`ComplexProperty`, classes and structs, nested too) and owned types in the owner's table (`OwnsOne`)
+are columns of the owner's row, named with their path: filter, order, group, project and `ExecuteUpdate` through
+them, as in EF Core. Tracking queries track owned objects as entries of their own. Owned collections in a table of
+their own (`OwnsMany`) load with their owner without an `Include`, as in EF Core, and work in conditions, projections
+and `SelectMany` like collection navigations. JSON columns (`ToJson()` on owned types, and on complex types and
+complex collections on EF Core 10 and later) are parsed by generated code, members are queried with `JSON_VALUE` and
+collections with `OPENJSON`, as in EF Core. Primitive collections (`List<string>`, `int[]`) are JSON arrays, queried
+with `OPENJSON` too: `Contains`, `Any`, `Count`.
+
+Not supported yet: converters on class types other than `string` and `byte[]` (KP3002), table-per-type and table-per-concrete-type inheritance,
 and navigations inside query filters. Many-to-many navigations are included, projected and joined through their join
 table, with or without a join entity class; tracking queries track the join rows, as EF Core does.
 
@@ -257,7 +266,7 @@ KetPsi itself produces no trim or AOT warnings. EF Core still needs a few things
 | KP2011 | Group expression not supported: the group's rows (`g.First()`, `g.ToList()`), an aggregate through a navigation or with a computed selector |
 | KP2012 | Join not supported: an inner sequence that is not a filtered `DbSet`, an inner key through a navigation, a computed key, a `RightJoin` whose outer query is not a filtered `DbSet`, or a `SelectMany` collection with other operators than `Where`, `OrderBy`, `ThenBy`, `Skip` and `Take` in that order |
 | KP2013 | `ExecuteUpdate` setter not supported: a property through a navigation or not mapped |
-| KP3001–KP3005 | Property type, value converter, owned/complex/JSON mapping, entity construction or query filter not supported |
+| KP3001–KP3005 | Property type, value converter, JSON mapping, entity construction or query filter not supported |
 
 ## How it works
 

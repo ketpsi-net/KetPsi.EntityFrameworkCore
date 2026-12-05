@@ -15,6 +15,9 @@ internal static class EntityShapeBuilder
     private const string ReaderSuffix = "_Reader";
 
     public static EntityShape Build(INamedTypeSymbol entity, Compilation compilation, LocationInfo fallbackLocation)
+        => Build(entity, compilation, fallbackLocation, withOwnedCollections: true);
+
+    private static EntityShape Build(INamedTypeSymbol entity, Compilation compilation, LocationInfo fallbackLocation, bool withOwnedCollections)
     {
         var typeName = EntityDiscovery.TypeName(entity);
         var diagnostics = new List<DiagnosticInfo>();
@@ -28,6 +31,10 @@ internal static class EntityShapeBuilder
 
         var properties = new List<PropertyShape>();
         var navigations = new List<NavigationShape>();
+        var nested = new List<NestedShape>();
+        var ownedCollections = new List<EntityShape>();
+        var nestedCollections = new List<NestedCollectionShape>();
+        var primitives = new List<PrimitiveCollectionShape>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var type = entity; type is not null && type.SpecialType != SpecialType.System_Object; type = type.BaseType)
         {
@@ -39,13 +46,35 @@ internal static class EntityShapeBuilder
                     continue;
                 }
 
-                if (BuildProperty(entity, property, compilation, construction, fallbackLocation, diagnostics) is { } shape)
+                if (BuildPrimitiveCollection(property, compilation) is { } primitive)
+                {
+                    primitives.Add(primitive);
+                }
+                else if (BuildProperty(entity, property, compilation, construction, fallbackLocation, diagnostics) is { } shape)
                 {
                     properties.Add(shape);
                 }
                 else if (BuildNavigation(property, compilation) is { } navigation)
                 {
                     navigations.Add(navigation);
+
+                    // A collection of a class that is no entity is an owned collection, read with its owner.
+                    if (withOwnedCollections && IsCollectionNavigation(property.Type) && NavigationTarget(property.Type) is { } element
+                        && !SymbolEqualityComparer.Default.Equals(element, entity))
+                    {
+                        ownedCollections.Add(Build(element, compilation, fallbackLocation, withOwnedCollections: false));
+                        if (BuildNestedCollection(property, compilation, [entity], depth: 0) is { } nestedCollection)
+                        {
+                            nestedCollections.Add(nestedCollection);
+                        }
+                    }
+                }
+
+                // A class can be a navigation or a complex or owned type, and a struct a converted scalar or a complex
+                // type: the model decides at runtime, and the reader handles each.
+                if (BuildNested(property, compilation, [entity], depth: 0) is { } nestedShape)
+                {
+                    nested.Add(nestedShape);
                 }
             }
         }
@@ -57,7 +86,192 @@ internal static class EntityShapeBuilder
             properties.ToEquatableArray(),
             diagnostics.ToEquatableArray(),
             navigations.ToEquatableArray(),
-            entity.IsAbstract);
+            entity.IsAbstract,
+            nested.ToEquatableArray(),
+            ownedCollections.ToEquatableArray(),
+            nestedCollections.ToEquatableArray(),
+            primitives.ToEquatableArray());
+    }
+
+    /// <summary>A primitive collection property the reader parses from its JSON column; <see langword="null"/> for anything else.</summary>
+    private static PrimitiveCollectionShape? BuildPrimitiveCollection(IPropertySymbol property, Compilation compilation)
+    {
+        if (property.IsStatic || property.IsIndexer || property.SetMethod is not { IsInitOnly: false } setMethod
+            || property.GetAttributes().Any(static a => a.AttributeClass?.ToDisplayString() == NotMappedAttribute)
+            || PrimitiveElement(property.Type) is not { } element
+            || Classify(element) is not { Read: { } read } classified)
+        {
+            return null;
+        }
+
+        var setter = GetSetter(setMethod, compilation);
+        if (setter is not (Setter.Direct or Setter.Accessor))
+        {
+            return null;
+        }
+
+        // An array is made from the list; another collection type is constructed and filled.
+        var type = property.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+        var create = type is IArrayTypeSymbol
+            ? null
+            : type is INamedTypeSymbol named && named.TypeKind == TypeKind.Class && !named.IsAbstract
+                ? EntityDiscovery.TypeName(named)
+                : compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!.Construct(element) is var list
+                    && compilation.ClassifyCommonConversion(list, type).IsImplicit
+                    ? EntityDiscovery.TypeName(list)
+                    : null;
+        if (type is not IArrayTypeSymbol && create is null)
+        {
+            return null;
+        }
+
+        return new PrimitiveCollectionShape(
+            property.Name,
+            EntityDiscovery.TypeName(property.Type),
+            EntityDiscovery.TypeName(setMethod.ContainingType),
+            new PropertyShape("value", EntityDiscovery.TypeName(element), "", read, classified.ValueType, classified.CanBeNull, Setter.Direct),
+            create,
+            setter);
+    }
+
+    /// <summary>
+    /// A collection of objects that can be stored as a JSON array, and how to read its elements; <see langword="null"/>
+    /// when its element can't be built.
+    /// </summary>
+    private static NestedCollectionShape? BuildNestedCollection(IPropertySymbol property, Compilation compilation, HashSet<ITypeSymbol> visited, int depth)
+    {
+        if (depth >= MaxNestedDepth || property.IsStatic || property.IsIndexer || property.GetMethod is null
+            || property.Type is not INamedTypeSymbol type || CollectionElement(type) is not { } element || visited.Contains(element)
+            || BuildObject(element, element.Name, compilation, visited, depth + 1) is not { } shape)
+        {
+            return null;
+        }
+
+        var setter = property.SetMethod is { IsInitOnly: false } setMethod ? GetSetter(setMethod, compilation) : Setter.None;
+        return new NestedCollectionShape(
+            property.Name,
+            EntityDiscovery.TypeName((property.SetMethod ?? property.GetMethod).ContainingType),
+            EntityDiscovery.TypeName(type),
+            CollectionToCreate(type, element, compilation),
+            setter is Setter.Direct or Setter.Accessor ? setter : Setter.None,
+            shape);
+    }
+
+    // Nesting deeper than this is not followed; it is also where a cycle of references ends.
+    private const int MaxNestedDepth = 3;
+
+    /// <summary>
+    /// The shape of a property that can be a complex or owned type: a settable class with a parameterless constructor,
+    /// or a struct, with scalar properties or nested objects of its own; <see langword="null"/> otherwise.
+    /// </summary>
+    private static NestedShape? BuildNested(IPropertySymbol property, Compilation compilation, HashSet<ITypeSymbol> visited, int depth)
+    {
+        if (depth >= MaxNestedDepth || property.IsStatic || property.IsIndexer
+            || property.SetMethod is not { IsInitOnly: false } setMethod
+            || property.GetAttributes().Any(static a => a.AttributeClass?.ToDisplayString() == NotMappedAttribute)
+            || property.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated) is not INamedTypeSymbol type
+            || type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+            || visited.Contains(type))
+        {
+            return null;
+        }
+
+        var isClass = type.TypeKind == TypeKind.Class && !type.IsAbstract && type.SpecialType != SpecialType.System_String
+            && CollectionElement(type) is null && !Classify(type).IsScalar
+            && type.InstanceConstructors.Any(c => c.Parameters.Length == 0 && compilation.IsSymbolAccessibleWithin(c, compilation.Assembly));
+        var isStruct = type.TypeKind == TypeKind.Struct && ClassifyNative(type).Read is null && !type.IsRefLikeType
+            && type.OriginalDefinition.SpecialType == SpecialType.None;
+        if (!isClass && !isStruct)
+        {
+            return null;
+        }
+
+        var setter = GetSetter(setMethod, compilation);
+        if (setter is not (Setter.Direct or Setter.Accessor) || isStruct && setter != Setter.Direct)
+        {
+            return null;
+        }
+
+        return BuildObject(type, property.Name, compilation, visited, depth) is { } shape
+            ? shape with { DeclaringTypeName = EntityDiscovery.TypeName(setMethod.ContainingType), Setter = setter }
+            : null;
+    }
+
+    /// <summary>How to build an object of <paramref name="type"/> from its scalar properties, nested objects and collections.</summary>
+    private static NestedShape? BuildObject(INamedTypeSymbol type, string name, Compilation compilation, HashSet<ITypeSymbol> visited, int depth)
+    {
+        var isStruct = type.TypeKind == TypeKind.Struct;
+        if (!isStruct && (type.IsAbstract || !type.InstanceConstructors.Any(c => c.Parameters.Length == 0 && compilation.IsSymbolAccessibleWithin(c, compilation.Assembly))))
+        {
+            return null;
+        }
+
+        var inner = new HashSet<ITypeSymbol>(visited, SymbolEqualityComparer.Default) { type };
+        var collections = new List<NestedCollectionShape>();
+        var properties = new List<PropertyShape>();
+        var children = new List<NestedShape>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var current = type; current is not null && current.SpecialType is not (SpecialType.System_Object or SpecialType.System_ValueType); current = current.BaseType)
+        {
+            foreach (var member in current.GetMembers())
+            {
+                if (member is not IPropertySymbol nestedProperty || !seen.Add(nestedProperty.Name)
+                    || nestedProperty.IsStatic || nestedProperty.IsIndexer
+                    || nestedProperty.GetAttributes().Any(static a => a.AttributeClass?.ToDisplayString() == NotMappedAttribute))
+                {
+                    continue;
+                }
+
+                // A collection can be read through its getter; anything else needs a setter.
+                if (nestedProperty.SetMethod is not { IsInitOnly: false } nestedSetter)
+                {
+                    if (!isStruct && IsCollectionNavigation(nestedProperty.Type) && BuildNestedCollection(nestedProperty, compilation, inner, depth + 1) is { } readOnly)
+                    {
+                        collections.Add(readOnly);
+                    }
+
+                    continue;
+                }
+
+                if (Classify(nestedProperty.Type) is { IsScalar: true, Read: { } read } classified)
+                {
+                    // A struct's members are set on a local copy, so only direct setters.
+                    var nestedSetterKind = GetSetter(nestedSetter, compilation);
+                    if (nestedSetterKind == Setter.Direct || nestedSetterKind == Setter.Accessor && !isStruct)
+                    {
+                        properties.Add(new PropertyShape(
+                            nestedProperty.Name,
+                            EntityDiscovery.TypeName(nestedProperty.Type),
+                            EntityDiscovery.TypeName(nestedSetter.ContainingType),
+                            read,
+                            classified.ValueType,
+                            classified.CanBeNull,
+                            nestedSetterKind));
+                    }
+                }
+
+                if (BuildNested(nestedProperty, compilation, inner, depth + 1) is { } child)
+                {
+                    children.Add(child);
+                }
+                else if (!isStruct && IsCollectionNavigation(nestedProperty.Type) && BuildNestedCollection(nestedProperty, compilation, inner, depth + 1) is { } collection)
+                {
+                    collections.Add(collection);
+                }
+            }
+        }
+
+        return properties.Count == 0 && children.Count == 0 && collections.Count == 0
+            ? null
+            : new NestedShape(
+                name,
+                EntityDiscovery.TypeName(type),
+                EntityDiscovery.TypeName(type),
+                isStruct,
+                Setter.Direct,
+                properties.ToEquatableArray(),
+                children.ToEquatableArray(),
+                collections.ToEquatableArray());
     }
 
     /// <summary>
@@ -77,6 +291,25 @@ internal static class EntityShapeBuilder
         }
 
         return named.TypeKind == TypeKind.Class ? named : null;
+    }
+
+    /// <summary>
+    /// The element type of a primitive collection, such as <c>string</c> for <c>List&lt;string&gt;</c> or <c>int</c> for
+    /// <c>int[]</c>: a collection of scalars, which EF Core stores as a JSON array; <see langword="null"/> otherwise.
+    /// </summary>
+    internal static ITypeSymbol? PrimitiveElement(ITypeSymbol type)
+    {
+        if (type.SpecialType == SpecialType.System_String || Classify(type).IsScalar || type is not INamedTypeSymbol and not IArrayTypeSymbol)
+        {
+            return null;
+        }
+
+        var element = type is IArrayTypeSymbol array
+            ? array.ElementType
+            : (type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
+                ? (INamedTypeSymbol)type
+                : type.AllInterfaces.FirstOrDefault(static i => i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T))?.TypeArguments[0];
+        return element is not null && Classify(element) is { IsScalar: true, Read: not null } && ClassifyNative(element).Read is not null ? element : null;
     }
 
     /// <summary>Whether a property of this type is a collection navigation.</summary>
@@ -233,6 +466,15 @@ internal static class EntityShapeBuilder
     /// <c>GetFieldValue&lt;T&gt;</c>, and the runtime converts the column's value through the property's converter.
     /// </summary>
     internal static bool NeedsConverter(ITypeSymbol type) => ClassifyNative(type).Read is null && Classify(type).Read is not null;
+
+    /// <summary>
+    /// Whether a member of the type can be read through it as a column of its owner: a mutable struct with a settable
+    /// property, which can be a complex type, such as <c>x.Balance.Amount</c>. A read-only struct, such as a strongly
+    /// typed key, is a converted scalar whose members EF Core can't read either.
+    /// </summary>
+    internal static bool IsComplexStructCandidate(ITypeSymbol type)
+        => type is INamedTypeSymbol { TypeKind: TypeKind.Struct, IsReadOnly: false } named && NeedsConverter(type)
+            && named.GetMembers().OfType<IPropertySymbol>().Any(static p => !p.IsStatic && p.SetMethod is { IsInitOnly: false });
 
     private static Setter GetSetter(IMethodSymbol setMethod, Compilation compilation)
     {

@@ -14,22 +14,14 @@ internal static class ModelConfigurationAnalyzer
 {
     private const string EntityFrameworkNamespace = "Microsoft.EntityFrameworkCore";
     private const string HasQueryFilter = "HasQueryFilter";
-    private const string OwnedAttribute = "Microsoft.EntityFrameworkCore.OwnedAttribute";
-    private const string ComplexTypeAttribute = "Microsoft.EntityFrameworkCore.ComplexTypeAttribute";
-    private const string DataAnnotationsComplexTypeAttribute = "System.ComponentModel.DataAnnotations.Schema.ComplexTypeAttribute";
 
     private static readonly HashSet<string> ConverterMethods = new(StringComparer.Ordinal) { "HasConversion", "HaveConversion" };
 
-    private static readonly HashSet<string> OwnedOrComplexMethods = new(StringComparer.Ordinal)
-    {
-        "OwnsOne", "OwnsMany", "ComplexProperty", "ComplexCollection", "ToJson",
-    };
 
     public static bool IsCandidate(SyntaxNode node, CancellationToken cancellationToken) => node switch
     {
         InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } => access.Name.Identifier.ValueText is var name
-            && (name == HasQueryFilter || ConverterMethods.Contains(name) || OwnedOrComplexMethods.Contains(name)),
-        ClassDeclarationSyntax declaration => declaration.AttributeLists.Count > 0,
+            && (name == HasQueryFilter || ConverterMethods.Contains(name)),
         _ => false,
     };
 
@@ -42,7 +34,6 @@ internal static class ModelConfigurationAnalyzer
         {
             return node switch
             {
-                ClassDeclarationSyntax declaration => AnalyzeClass(declaration, model, cancellationToken),
                 InvocationExpressionSyntax invocation => AnalyzeInvocation(invocation, model, cancellationToken),
                 _ => null,
             };
@@ -51,18 +42,6 @@ internal static class ModelConfigurationAnalyzer
         {
             return Reject(DiagnosticDescriptors.InternalError, node, exception.Message);
         }
-    }
-
-    private static ModelConfiguration? AnalyzeClass(ClassDeclarationSyntax declaration, SemanticModel model, CancellationToken cancellationToken)
-    {
-        var type = model.GetDeclaredSymbol(declaration, cancellationToken);
-        var isOwnedOrComplex = type?.GetAttributes().Any(static a => a.AttributeClass?.ToDisplayString()
-            is OwnedAttribute or ComplexTypeAttribute or DataAnnotationsComplexTypeAttribute) == true;
-
-        return isOwnedOrComplex
-            ? new ModelConfiguration(null, DiagnosticInfo.Create(
-                DiagnosticDescriptors.OwnedOrComplexNotSupported, LocationInfo.From(declaration.Identifier.GetLocation()), type!.Name))
-            : null;
     }
 
     private static ModelConfiguration? AnalyzeInvocation(InvocationExpressionSyntax invocation, SemanticModel model, CancellationToken cancellationToken)
@@ -80,11 +59,6 @@ internal static class ModelConfigurationAnalyzer
             return ConverterProblem(method) is { } reason
                 ? new ModelConfiguration(null, DiagnosticInfo.Create(DiagnosticDescriptors.ValueConverterNotSupported, name, method.Name, reason))
                 : null;
-        }
-
-        if (OwnedOrComplexMethods.Contains(method.Name))
-        {
-            return new ModelConfiguration(null, DiagnosticInfo.Create(DiagnosticDescriptors.OwnedOrComplexNotSupported, name, method.Name));
         }
 
         return method.Name == HasQueryFilter ? AnalyzeQueryFilter(invocation, method, model, cancellationToken) : null;

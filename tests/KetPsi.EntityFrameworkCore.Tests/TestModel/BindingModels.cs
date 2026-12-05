@@ -81,6 +81,42 @@ public sealed class OwnedContext : BindingContext
         => modelBuilder.Entity<Order>().OwnsOne(o => o.ShippingAddress);
 }
 
+public sealed class Contact
+{
+    public int Id { get; set; }
+
+    public List<Address> Addresses { get; set; } = [];
+}
+
+public sealed class Profile
+{
+    public int Id { get; set; }
+
+    public Address? Home { get; set; }
+
+    public List<Address> Places { get; set; } = [];
+
+    public List<string> Tags { get; set; } = [];
+}
+
+/// <summary>An owned object and an owned collection stored as JSON.</summary>
+public sealed class JsonContext : BindingContext
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+        => modelBuilder.Entity<Profile>(p =>
+        {
+            p.OwnsOne(x => x.Home, h => h.ToJson());
+            p.OwnsMany(x => x.Places, h => h.ToJson());
+        });
+}
+
+/// <summary>An owned collection in a table of its own.</summary>
+public sealed class OwnedCollectionContext : BindingContext
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+        => modelBuilder.Entity<Contact>().OwnsMany(x => x.Addresses);
+}
+
 public sealed class ComplexContext : BindingContext
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder)

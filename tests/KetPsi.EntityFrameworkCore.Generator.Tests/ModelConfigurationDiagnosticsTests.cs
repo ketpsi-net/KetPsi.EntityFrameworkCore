@@ -69,41 +69,18 @@ public sealed class ModelConfigurationDiagnosticsTests
         Assert.DoesNotContain(run.Diagnostics, d => d.Id == "KP3002");
     }
 
+    // Complex types, owned types and JSON columns are read.
     [Theory]
-    [InlineData("modelBuilder.Entity<Blog>().OwnsOne(b => b.Author);", "OwnsOne")]
-    [InlineData("modelBuilder.Entity<Blog>().ComplexProperty(b => b.Author);", "ComplexProperty")]
-    public void OwnedOrComplexMapping_ReportsKP3003(string body, string text)
-    {
-        var run = GeneratorHost.Run(Source(body));
-
-        var diagnostic = Assert.Single(run.Diagnostics);
-        Assert.Equal("KP3003", diagnostic.Id);
-        Assert.Equal(text, run.TextAt(diagnostic));
-    }
+    [InlineData("modelBuilder.Entity<Blog>().OwnsOne(b => b.Author);")]
+    [InlineData("modelBuilder.Entity<Blog>().ComplexProperty(b => b.Author);")]
+    [InlineData("modelBuilder.Entity<Blog>().OwnsMany(b => b.Posts);")]
+    public void OwnedOrComplexInTheRow_ReportsNothing(string body)
+        => Assert.Empty(GeneratorHost.Run(Source(body)).Diagnostics);
 
     [Fact]
-    public void JsonColumn_ReportsKP3003ForOwnsAndToJson()
-    {
-        var run = GeneratorHost.Run(Source("modelBuilder.Entity<Blog>().OwnsOne(b => b.Author, a => a.ToJson());"));
+    public void JsonColumn_ReportsNothing()
+        => Assert.Empty(GeneratorHost.Run(Source("modelBuilder.Entity<Blog>().OwnsOne(b => b.Author, a => a.ToJson());")).Diagnostics);
 
-        Assert.Equal(["OwnsOne", "ToJson"], run.Diagnostics.Select(run.TextAt).Order(StringComparer.Ordinal));
-        Assert.All(run.Diagnostics, d => Assert.Equal("KP3003", d.Id));
-    }
-
-    [Fact]
-    public void OwnedAttribute_ReportsKP3003AtClass()
-    {
-        var run = GeneratorHost.Run(Source("") + """
-
-            [Owned]
-            public sealed class Address
-            {
-                public string City { get; set; } = "";
-            }
-            """);
-
-        Assert.Equal("Address", run.TextAt(Assert.Single(run.Diagnostics)));
-    }
 
     [Fact]
     public void SupportedConfiguration_ReportsNothingAndGeneratesNoFilters()

@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Internal;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.EntityFrameworkCore.Update.Internal;
 
 #pragma warning disable 219, 612, 618
@@ -16,7 +17,7 @@ namespace AotSample.CompiledModel
     public partial class ShopDbModel
     {
         private ShopDbModel()
-            : base(skipDetectChanges: false, modelId: new Guid("df20ff71-9839-495c-89ee-0bff3bf3bb8f"), entityTypeCount: 10)
+            : base(skipDetectChanges: false, modelId: new Guid("c6fcfca9-b077-4b74-83c4-53e8f45e3215"), entityTypeCount: 14)
         {
         }
 
@@ -24,10 +25,14 @@ namespace AotSample.CompiledModel
         {
             var collar = CollarEntityType.Create(this);
             var coupon = CouponEntityType.Create(this);
+            var feature = FeatureEntityType.Create(this);
             var pet = PetEntityType.Create(this);
             var product = ProductEntityType.Create(this);
             var review = ReviewEntityType.Create(this);
+            var specs = SpecsEntityType.Create(this);
+            var supplier = SupplierEntityType.Create(this);
             var tag = TagEntityType.Create(this);
+            var warehouse = WarehouseEntityType.Create(this);
             var productTag = ProductTagEntityType.Create(this);
             var cat = CatEntityType.Create(this, pet);
             var dog = DogEntityType.Create(this, pet);
@@ -35,7 +40,11 @@ namespace AotSample.CompiledModel
 
             CollarEntityType.CreateForeignKey1(collar, dog);
             CouponEntityType.CreateForeignKey1(coupon, product);
+            FeatureEntityType.CreateForeignKey1(feature, specs);
             ReviewEntityType.CreateForeignKey1(review, product);
+            SpecsEntityType.CreateForeignKey1(specs, product);
+            SupplierEntityType.CreateForeignKey1(supplier, product);
+            WarehouseEntityType.CreateForeignKey1(warehouse, product);
             ProductTagEntityType.CreateForeignKey1(productTag, product);
             ProductTagEntityType.CreateForeignKey2(productTag, tag);
 
@@ -44,10 +53,14 @@ namespace AotSample.CompiledModel
 
             CollarEntityType.CreateAnnotations(collar);
             CouponEntityType.CreateAnnotations(coupon);
+            FeatureEntityType.CreateAnnotations(feature);
             PetEntityType.CreateAnnotations(pet);
             ProductEntityType.CreateAnnotations(product);
             ReviewEntityType.CreateAnnotations(review);
+            SpecsEntityType.CreateAnnotations(specs);
+            SupplierEntityType.CreateAnnotations(supplier);
             TagEntityType.CreateAnnotations(tag);
+            WarehouseEntityType.CreateAnnotations(warehouse);
             ProductTagEntityType.CreateAnnotations(productTag);
             CatEntityType.CreateAnnotations(cat);
             DogEntityType.CreateAnnotations(dog);
@@ -314,68 +327,18 @@ namespace AotSample.CompiledModel
             RelationalModel.CreateColumnMapping(discriminatorColumn, dog.FindProperty("Discriminator")!, petsTableMapping0);
             RelationalModel.CreateColumnMapping(nameColumn, dog.FindProperty("Name")!, petsTableMapping0);
 
-            var pet = FindEntityType("AotSample.Pet")!;
+            var feature = FindEntityType("AotSample.Feature")!;
 
             var defaultTableMappings3 = new List<TableMappingBase<ColumnMappingBase>>();
-            pet.SetRuntimeAnnotation("Relational:DefaultMappings", defaultTableMappings3);
-            var aotSamplePetMappingBase1 = new TableMappingBase<ColumnMappingBase>(pet, aotSamplePetTableBase, true);
-            aotSamplePetTableBase.AddTypeMapping(aotSamplePetMappingBase1, false);
-            defaultTableMappings3.Add(aotSamplePetMappingBase1);
-            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)idColumnBase, pet.FindProperty("Id")!, aotSamplePetMappingBase1);
-            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)discriminatorColumnBase, pet.FindProperty("Discriminator")!, aotSamplePetMappingBase1);
-            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)nameColumnBase, pet.FindProperty("Name")!, aotSamplePetMappingBase1);
+            feature.SetRuntimeAnnotation("Relational:DefaultMappings", defaultTableMappings3);
+            var aotSampleSpecsTableBase = new TableBase("AotSample.Specs", null, relationalModel);
+            relationalModel.DefaultTables.Add("AotSample.Specs", aotSampleSpecsTableBase);
+            var aotSampleSpecsMappingBase = new TableMappingBase<ColumnMappingBase>(feature, aotSampleSpecsTableBase, null);
+            aotSampleSpecsTableBase.AddTypeMapping(aotSampleSpecsMappingBase, null);
+            defaultTableMappings3.Add(aotSampleSpecsMappingBase);
 
             var tableMappings3 = new List<TableMapping>();
-            pet.SetRuntimeAnnotation("Relational:TableMappings", tableMappings3);
-            var petsTableMapping1 = new TableMapping(pet, petsTable, true)
-            {
-                IsSharedTablePrincipal = true,
-            };
-            petsTable.AddTypeMapping(petsTableMapping1, false);
-            tableMappings3.Add(petsTableMapping1);
-            RelationalModel.CreateColumnMapping(idColumn, pet.FindProperty("Id")!, petsTableMapping1);
-            RelationalModel.CreateColumnMapping(discriminatorColumn, pet.FindProperty("Discriminator")!, petsTableMapping1);
-            RelationalModel.CreateColumnMapping(nameColumn, pet.FindProperty("Name")!, petsTableMapping1);
-
-            var product = FindEntityType("AotSample.Product")!;
-
-            var defaultTableMappings4 = new List<TableMappingBase<ColumnMappingBase>>();
-            product.SetRuntimeAnnotation("Relational:DefaultMappings", defaultTableMappings4);
-            var aotSampleProductTableBase = new TableBase("AotSample.Product", null, relationalModel);
-            var categoryColumnBase = new ColumnBase<ColumnMappingBase>("Category", "int", aotSampleProductTableBase);
-            aotSampleProductTableBase.Columns.Add("Category", categoryColumnBase);
-            var createdAtColumnBase = new ColumnBase<ColumnMappingBase>("CreatedAt", "datetime2", aotSampleProductTableBase);
-            aotSampleProductTableBase.Columns.Add("CreatedAt", createdAtColumnBase);
-            var idColumnBase2 = new ColumnBase<ColumnMappingBase>("Id", "int", aotSampleProductTableBase);
-            aotSampleProductTableBase.Columns.Add("Id", idColumnBase2);
-            var isActiveColumnBase0 = new ColumnBase<ColumnMappingBase>("IsActive", "bit", aotSampleProductTableBase);
-            aotSampleProductTableBase.Columns.Add("IsActive", isActiveColumnBase0);
-            var nameColumnBase0 = new ColumnBase<ColumnMappingBase>("Name", "nvarchar(100)", aotSampleProductTableBase);
-            aotSampleProductTableBase.Columns.Add("Name", nameColumnBase0);
-            var priceColumnBase = new ColumnBase<ColumnMappingBase>("Price", "decimal(10,2)", aotSampleProductTableBase);
-            aotSampleProductTableBase.Columns.Add("Price", priceColumnBase);
-            var revisionColumnBase = new ColumnBase<ColumnMappingBase>("Revision", "int", aotSampleProductTableBase);
-            aotSampleProductTableBase.Columns.Add("Revision", revisionColumnBase);
-            var stockColumnBase = new ColumnBase<ColumnMappingBase>("Stock", "int", aotSampleProductTableBase)
-            {
-                IsNullable = true
-            };
-            aotSampleProductTableBase.Columns.Add("Stock", stockColumnBase);
-            relationalModel.DefaultTables.Add("AotSample.Product", aotSampleProductTableBase);
-            var aotSampleProductMappingBase = new TableMappingBase<ColumnMappingBase>(product, aotSampleProductTableBase, null);
-            aotSampleProductTableBase.AddTypeMapping(aotSampleProductMappingBase, false);
-            defaultTableMappings4.Add(aotSampleProductMappingBase);
-            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)idColumnBase2, product.FindProperty("Id")!, aotSampleProductMappingBase);
-            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)categoryColumnBase, product.FindProperty("Category")!, aotSampleProductMappingBase);
-            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)createdAtColumnBase, product.FindProperty("CreatedAt")!, aotSampleProductMappingBase);
-            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)isActiveColumnBase0, product.FindProperty("IsActive")!, aotSampleProductMappingBase);
-            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)nameColumnBase0, product.FindProperty("Name")!, aotSampleProductMappingBase);
-            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)priceColumnBase, product.FindProperty("Price")!, aotSampleProductMappingBase);
-            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)revisionColumnBase, product.FindProperty("Revision")!, aotSampleProductMappingBase);
-            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)stockColumnBase, product.FindProperty("Stock")!, aotSampleProductMappingBase);
-
-            var tableMappings4 = new List<TableMapping>();
-            product.SetRuntimeAnnotation("Relational:TableMappings", tableMappings4);
+            feature.SetRuntimeAnnotation("Relational:TableMappings", tableMappings3);
             var productsTable = new Table("Products", "shop", relationalModel);
             var idColumn2 = new Column("Id", "int", productsTable);
             productsTable.Columns.Add("Id", idColumn2);
@@ -389,6 +352,9 @@ namespace AotSample.CompiledModel
             var isActiveColumn0 = new Column("IsActive", "bit", productsTable);
             productsTable.Columns.Add("IsActive", isActiveColumn0);
             isActiveColumn0.Accessors = ColumnAccessorsFactory.CreateGeneric<bool>(isActiveColumn0);
+            var keywordsColumn = new Column("Keywords", "nvarchar(max)", productsTable);
+            productsTable.Columns.Add("Keywords", keywordsColumn);
+            keywordsColumn.Accessors = ColumnAccessorsFactory.CreateGeneric<string>(keywordsColumn);
             var nameColumn0 = new Column("Name", "nvarchar(100)", productsTable);
             productsTable.Columns.Add("Name", nameColumn0);
             nameColumn0.Accessors = ColumnAccessorsFactory.CreateGeneric<string>(nameColumn0);
@@ -398,41 +364,168 @@ namespace AotSample.CompiledModel
             var revisionColumn = new Column("Revision", "int", productsTable);
             productsTable.Columns.Add("Revision", revisionColumn);
             revisionColumn.Accessors = ColumnAccessorsFactory.CreateGeneric<int>(revisionColumn);
+            var size_HeightColumn = new Column("Size_Height", "int", productsTable);
+            productsTable.Columns.Add("Size_Height", size_HeightColumn);
+            size_HeightColumn.Accessors = ColumnAccessorsFactory.CreateGeneric<int>(size_HeightColumn);
+            var size_WidthColumn = new Column("Size_Width", "int", productsTable);
+            productsTable.Columns.Add("Size_Width", size_WidthColumn);
+            size_WidthColumn.Accessors = ColumnAccessorsFactory.CreateGeneric<int>(size_WidthColumn);
+            var specsColumn = new JsonColumn("Specs", "nvarchar(max)", productsTable)
+            {
+                IsNullable = true
+            };
+            productsTable.Columns.Add("Specs", specsColumn);
+            specsColumn.Accessors = ColumnAccessorsFactory.CreateGeneric<JsonTypePlaceholder>(specsColumn);
             var stockColumn = new Column("Stock", "int", productsTable)
             {
                 IsNullable = true
             };
             productsTable.Columns.Add("Stock", stockColumn);
             stockColumn.Accessors = ColumnAccessorsFactory.CreateGeneric<int>(stockColumn);
+            var supplier_CountryColumn = new Column("Supplier_Country", "nvarchar(2)", productsTable)
+            {
+                IsNullable = true
+            };
+            productsTable.Columns.Add("Supplier_Country", supplier_CountryColumn);
+            supplier_CountryColumn.Accessors = ColumnAccessorsFactory.CreateGeneric<string>(supplier_CountryColumn);
+            var supplier_NameColumn = new Column("Supplier_Name", "nvarchar(50)", productsTable)
+            {
+                IsNullable = true
+            };
+            productsTable.Columns.Add("Supplier_Name", supplier_NameColumn);
+            supplier_NameColumn.Accessors = ColumnAccessorsFactory.CreateGeneric<string>(supplier_NameColumn);
             relationalModel.Tables.Add(("Products", "shop"), productsTable);
-            var productsTableMapping = new TableMapping(product, productsTable, null);
-            productsTable.AddTypeMapping(productsTableMapping, false);
-            tableMappings4.Add(productsTableMapping);
-            RelationalModel.CreateColumnMapping(idColumn2, product.FindProperty("Id")!, productsTableMapping);
-            RelationalModel.CreateColumnMapping(categoryColumn, product.FindProperty("Category")!, productsTableMapping);
-            RelationalModel.CreateColumnMapping(createdAtColumn, product.FindProperty("CreatedAt")!, productsTableMapping);
-            RelationalModel.CreateColumnMapping(isActiveColumn0, product.FindProperty("IsActive")!, productsTableMapping);
-            RelationalModel.CreateColumnMapping(nameColumn0, product.FindProperty("Name")!, productsTableMapping);
-            RelationalModel.CreateColumnMapping(priceColumn, product.FindProperty("Price")!, productsTableMapping);
-            RelationalModel.CreateColumnMapping(revisionColumn, product.FindProperty("Revision")!, productsTableMapping);
-            RelationalModel.CreateColumnMapping(stockColumn, product.FindProperty("Stock")!, productsTableMapping);
-            var pK_Products = new UniqueConstraint("PK_Products", productsTable, new[] { idColumn2 });
-            productsTable.PrimaryKey = pK_Products;
-            pK_Products.SetRowKeyValueFactory(new SimpleRowKeyValueFactory<int>(pK_Products));
-            var pK_ProductsKey = RelationalModel.GetKey(this,
-                "AotSample.Product",
-                new[] { "Id" });
-            pK_Products.MappedKeys.Add(pK_ProductsKey);
-            RelationalModel.GetOrCreateUniqueConstraints(pK_ProductsKey).Add(pK_Products);
-            productsTable.UniqueConstraints.Add("PK_Products", pK_Products);
+            var productsTableMapping = new TableMapping(feature, productsTable, null)
+            {
+                IsSharedTablePrincipal = false,
+            };
+            productsTable.AddTypeMapping(productsTableMapping, null);
+            tableMappings3.Add(productsTableMapping);
+            productsTable.AddRowInternalForeignKey(feature, RelationalModel.GetForeignKey(this,
+                "AotSample.Feature",
+                new[] { "SpecsProductId" },
+                "AotSample.Specs",
+                new[] { "ProductId" }));
+
+            var pet = FindEntityType("AotSample.Pet")!;
+
+            var defaultTableMappings4 = new List<TableMappingBase<ColumnMappingBase>>();
+            pet.SetRuntimeAnnotation("Relational:DefaultMappings", defaultTableMappings4);
+            var aotSamplePetMappingBase1 = new TableMappingBase<ColumnMappingBase>(pet, aotSamplePetTableBase, true);
+            aotSamplePetTableBase.AddTypeMapping(aotSamplePetMappingBase1, false);
+            defaultTableMappings4.Add(aotSamplePetMappingBase1);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)idColumnBase, pet.FindProperty("Id")!, aotSamplePetMappingBase1);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)discriminatorColumnBase, pet.FindProperty("Discriminator")!, aotSamplePetMappingBase1);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)nameColumnBase, pet.FindProperty("Name")!, aotSamplePetMappingBase1);
+
+            var tableMappings4 = new List<TableMapping>();
+            pet.SetRuntimeAnnotation("Relational:TableMappings", tableMappings4);
+            var petsTableMapping1 = new TableMapping(pet, petsTable, true)
+            {
+                IsSharedTablePrincipal = true,
+            };
+            petsTable.AddTypeMapping(petsTableMapping1, false);
+            tableMappings4.Add(petsTableMapping1);
+            RelationalModel.CreateColumnMapping(idColumn, pet.FindProperty("Id")!, petsTableMapping1);
+            RelationalModel.CreateColumnMapping(discriminatorColumn, pet.FindProperty("Discriminator")!, petsTableMapping1);
+            RelationalModel.CreateColumnMapping(nameColumn, pet.FindProperty("Name")!, petsTableMapping1);
+
+            var product = FindEntityType("AotSample.Product")!;
+
+            var defaultTableMappings5 = new List<TableMappingBase<ColumnMappingBase>>();
+            product.SetRuntimeAnnotation("Relational:DefaultMappings", defaultTableMappings5);
+            var aotSampleProductTableBase = new TableBase("AotSample.Product", null, relationalModel);
+            var categoryColumnBase = new ColumnBase<ColumnMappingBase>("Category", "int", aotSampleProductTableBase);
+            aotSampleProductTableBase.Columns.Add("Category", categoryColumnBase);
+            var countryColumnBase = new ColumnBase<ColumnMappingBase>("Country", "nvarchar(2)", aotSampleProductTableBase);
+            aotSampleProductTableBase.Columns.Add("Country", countryColumnBase);
+            var createdAtColumnBase = new ColumnBase<ColumnMappingBase>("CreatedAt", "datetime2", aotSampleProductTableBase);
+            aotSampleProductTableBase.Columns.Add("CreatedAt", createdAtColumnBase);
+            var idColumnBase2 = new ColumnBase<ColumnMappingBase>("Id", "int", aotSampleProductTableBase);
+            aotSampleProductTableBase.Columns.Add("Id", idColumnBase2);
+            var isActiveColumnBase0 = new ColumnBase<ColumnMappingBase>("IsActive", "bit", aotSampleProductTableBase);
+            aotSampleProductTableBase.Columns.Add("IsActive", isActiveColumnBase0);
+            var keywordsColumnBase = new ColumnBase<ColumnMappingBase>("Keywords", "nvarchar(max)", aotSampleProductTableBase);
+            aotSampleProductTableBase.Columns.Add("Keywords", keywordsColumnBase);
+            var nameColumnBase0 = new ColumnBase<ColumnMappingBase>("Name", "nvarchar(100)", aotSampleProductTableBase);
+            aotSampleProductTableBase.Columns.Add("Name", nameColumnBase0);
+            var priceColumnBase = new ColumnBase<ColumnMappingBase>("Price", "decimal(10,2)", aotSampleProductTableBase);
+            aotSampleProductTableBase.Columns.Add("Price", priceColumnBase);
+            var productIdColumnBase0 = new ColumnBase<ColumnMappingBase>("ProductId", "int", aotSampleProductTableBase);
+            aotSampleProductTableBase.Columns.Add("ProductId", productIdColumnBase0);
+            var revisionColumnBase = new ColumnBase<ColumnMappingBase>("Revision", "int", aotSampleProductTableBase);
+            aotSampleProductTableBase.Columns.Add("Revision", revisionColumnBase);
+            var size_HeightColumnBase = new ColumnBase<ColumnMappingBase>("Size_Height", "int", aotSampleProductTableBase);
+            aotSampleProductTableBase.Columns.Add("Size_Height", size_HeightColumnBase);
+            var size_WidthColumnBase = new ColumnBase<ColumnMappingBase>("Size_Width", "int", aotSampleProductTableBase);
+            aotSampleProductTableBase.Columns.Add("Size_Width", size_WidthColumnBase);
+            var specsColumnBase = new JsonColumnBase("Specs", "nvarchar(max)", aotSampleProductTableBase)
+            {
+                IsNullable = true
+            };
+            aotSampleProductTableBase.Columns.Add("Specs", specsColumnBase);
+            var stockColumnBase = new ColumnBase<ColumnMappingBase>("Stock", "int", aotSampleProductTableBase)
+            {
+                IsNullable = true
+            };
+            aotSampleProductTableBase.Columns.Add("Stock", stockColumnBase);
+            relationalModel.DefaultTables.Add("AotSample.Product", aotSampleProductTableBase);
+            var aotSampleProductMappingBase = new TableMappingBase<ColumnMappingBase>(product, aotSampleProductTableBase, null);
+            aotSampleProductTableBase.AddTypeMapping(aotSampleProductMappingBase, false);
+            defaultTableMappings5.Add(aotSampleProductMappingBase);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)idColumnBase2, product.FindProperty("Id")!, aotSampleProductMappingBase);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)categoryColumnBase, product.FindProperty("Category")!, aotSampleProductMappingBase);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)createdAtColumnBase, product.FindProperty("CreatedAt")!, aotSampleProductMappingBase);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)isActiveColumnBase0, product.FindProperty("IsActive")!, aotSampleProductMappingBase);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)keywordsColumnBase, product.FindProperty("Keywords")!, aotSampleProductMappingBase);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)nameColumnBase0, product.FindProperty("Name")!, aotSampleProductMappingBase);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)priceColumnBase, product.FindProperty("Price")!, aotSampleProductMappingBase);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)revisionColumnBase, product.FindProperty("Revision")!, aotSampleProductMappingBase);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)stockColumnBase, product.FindProperty("Stock")!, aotSampleProductMappingBase);
+
+            var tableMappings5 = new List<TableMapping>();
+            product.SetRuntimeAnnotation("Relational:TableMappings", tableMappings5);
+            var productsTableMapping0 = new TableMapping(product, productsTable, null)
+            {
+                IsSharedTablePrincipal = true,
+            };
+            productsTable.AddTypeMapping(productsTableMapping0, false);
+            tableMappings5.Add(productsTableMapping0);
+            RelationalModel.CreateColumnMapping(idColumn2, product.FindProperty("Id")!, productsTableMapping0);
+            RelationalModel.CreateColumnMapping(categoryColumn, product.FindProperty("Category")!, productsTableMapping0);
+            RelationalModel.CreateColumnMapping(createdAtColumn, product.FindProperty("CreatedAt")!, productsTableMapping0);
+            RelationalModel.CreateColumnMapping(isActiveColumn0, product.FindProperty("IsActive")!, productsTableMapping0);
+            RelationalModel.CreateColumnMapping(keywordsColumn, product.FindProperty("Keywords")!, productsTableMapping0);
+            RelationalModel.CreateColumnMapping(nameColumn0, product.FindProperty("Name")!, productsTableMapping0);
+            RelationalModel.CreateColumnMapping(priceColumn, product.FindProperty("Price")!, productsTableMapping0);
+            RelationalModel.CreateColumnMapping(revisionColumn, product.FindProperty("Revision")!, productsTableMapping0);
+            RelationalModel.CreateColumnMapping(stockColumn, product.FindProperty("Stock")!, productsTableMapping0);
+
+            var dimensions = product.FindComplexProperty("Size")!.ComplexType;
+
+            var defaultTableMappings6 = new List<TableMappingBase<ColumnMappingBase>>();
+            dimensions.SetRuntimeAnnotation("Relational:DefaultMappings", defaultTableMappings6);
+            var aotSampleProductMappingBase0 = new TableMappingBase<ColumnMappingBase>(dimensions, aotSampleProductTableBase, null);
+            aotSampleProductTableBase.AddTypeMapping(aotSampleProductMappingBase0, false);
+            defaultTableMappings6.Add(aotSampleProductMappingBase0);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)size_HeightColumnBase, dimensions.FindProperty("Height")!, aotSampleProductMappingBase0);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)size_WidthColumnBase, dimensions.FindProperty("Width")!, aotSampleProductMappingBase0);
+
+            var tableMappings6 = new List<TableMapping>();
+            dimensions.SetRuntimeAnnotation("Relational:TableMappings", tableMappings6);
+            var productsTableMapping1 = new TableMapping(dimensions, productsTable, true);
+            productsTable.AddTypeMapping(productsTableMapping1, false);
+            tableMappings6.Add(productsTableMapping1);
+            RelationalModel.CreateColumnMapping(size_HeightColumn, dimensions.FindProperty("Height")!, productsTableMapping1);
+            RelationalModel.CreateColumnMapping(size_WidthColumn, dimensions.FindProperty("Width")!, productsTableMapping1);
 
             var puppy = FindEntityType("AotSample.Puppy")!;
 
-            var defaultTableMappings5 = new List<TableMappingBase<ColumnMappingBase>>();
-            puppy.SetRuntimeAnnotation("Relational:DefaultMappings", defaultTableMappings5);
+            var defaultTableMappings7 = new List<TableMappingBase<ColumnMappingBase>>();
+            puppy.SetRuntimeAnnotation("Relational:DefaultMappings", defaultTableMappings7);
             var aotSamplePetMappingBase2 = new TableMappingBase<ColumnMappingBase>(puppy, aotSamplePetTableBase, null);
             aotSamplePetTableBase.AddTypeMapping(aotSamplePetMappingBase2, false);
-            defaultTableMappings5.Add(aotSamplePetMappingBase2);
+            defaultTableMappings7.Add(aotSamplePetMappingBase2);
             RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)idColumnBase, puppy.FindProperty("Id")!, aotSamplePetMappingBase2);
             RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)ageWeeksColumnBase, puppy.FindProperty("AgeWeeks")!, aotSamplePetMappingBase2);
             RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)breedColumnBase, puppy.FindProperty("Breed")!, aotSamplePetMappingBase2);
@@ -440,14 +533,14 @@ namespace AotSample.CompiledModel
             RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)discriminatorColumnBase, puppy.FindProperty("Discriminator")!, aotSamplePetMappingBase2);
             RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)nameColumnBase, puppy.FindProperty("Name")!, aotSamplePetMappingBase2);
 
-            var tableMappings5 = new List<TableMapping>();
-            puppy.SetRuntimeAnnotation("Relational:TableMappings", tableMappings5);
+            var tableMappings7 = new List<TableMapping>();
+            puppy.SetRuntimeAnnotation("Relational:TableMappings", tableMappings7);
             var petsTableMapping2 = new TableMapping(puppy, petsTable, null)
             {
                 IsSharedTablePrincipal = false,
             };
             petsTable.AddTypeMapping(petsTableMapping2, false);
-            tableMappings5.Add(petsTableMapping2);
+            tableMappings7.Add(petsTableMapping2);
             RelationalModel.CreateColumnMapping(idColumn, puppy.FindProperty("Id")!, petsTableMapping2);
             RelationalModel.CreateColumnMapping(ageWeeksColumn, puppy.FindProperty("AgeWeeks")!, petsTableMapping2);
             RelationalModel.CreateColumnMapping(breedColumn, puppy.FindProperty("Breed")!, petsTableMapping2);
@@ -466,25 +559,25 @@ namespace AotSample.CompiledModel
 
             var review = FindEntityType("AotSample.Review")!;
 
-            var defaultTableMappings6 = new List<TableMappingBase<ColumnMappingBase>>();
-            review.SetRuntimeAnnotation("Relational:DefaultMappings", defaultTableMappings6);
+            var defaultTableMappings8 = new List<TableMappingBase<ColumnMappingBase>>();
+            review.SetRuntimeAnnotation("Relational:DefaultMappings", defaultTableMappings8);
             var aotSampleReviewTableBase = new TableBase("AotSample.Review", null, relationalModel);
             var idColumnBase3 = new ColumnBase<ColumnMappingBase>("Id", "int", aotSampleReviewTableBase);
             aotSampleReviewTableBase.Columns.Add("Id", idColumnBase3);
-            var productIdColumnBase0 = new ColumnBase<ColumnMappingBase>("ProductId", "int", aotSampleReviewTableBase);
-            aotSampleReviewTableBase.Columns.Add("ProductId", productIdColumnBase0);
+            var productIdColumnBase1 = new ColumnBase<ColumnMappingBase>("ProductId", "int", aotSampleReviewTableBase);
+            aotSampleReviewTableBase.Columns.Add("ProductId", productIdColumnBase1);
             var starsColumnBase = new ColumnBase<ColumnMappingBase>("Stars", "int", aotSampleReviewTableBase);
             aotSampleReviewTableBase.Columns.Add("Stars", starsColumnBase);
             relationalModel.DefaultTables.Add("AotSample.Review", aotSampleReviewTableBase);
             var aotSampleReviewMappingBase = new TableMappingBase<ColumnMappingBase>(review, aotSampleReviewTableBase, null);
             aotSampleReviewTableBase.AddTypeMapping(aotSampleReviewMappingBase, false);
-            defaultTableMappings6.Add(aotSampleReviewMappingBase);
+            defaultTableMappings8.Add(aotSampleReviewMappingBase);
             RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)idColumnBase3, review.FindProperty("Id")!, aotSampleReviewMappingBase);
-            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)productIdColumnBase0, review.FindProperty("ProductId")!, aotSampleReviewMappingBase);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)productIdColumnBase1, review.FindProperty("ProductId")!, aotSampleReviewMappingBase);
             RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)starsColumnBase, review.FindProperty("Stars")!, aotSampleReviewMappingBase);
 
-            var tableMappings6 = new List<TableMapping>();
-            review.SetRuntimeAnnotation("Relational:TableMappings", tableMappings6);
+            var tableMappings8 = new List<TableMapping>();
+            review.SetRuntimeAnnotation("Relational:TableMappings", tableMappings8);
             var reviewsTable = new Table("Reviews", "shop", relationalModel);
             var idColumn3 = new Column("Id", "int", reviewsTable);
             reviewsTable.Columns.Add("Id", idColumn3);
@@ -498,7 +591,7 @@ namespace AotSample.CompiledModel
             relationalModel.Tables.Add(("Reviews", "shop"), reviewsTable);
             var reviewsTableMapping = new TableMapping(review, reviewsTable, null);
             reviewsTable.AddTypeMapping(reviewsTableMapping, false);
-            tableMappings6.Add(reviewsTableMapping);
+            tableMappings8.Add(reviewsTableMapping);
             RelationalModel.CreateColumnMapping(idColumn3, review.FindProperty("Id")!, reviewsTableMapping);
             RelationalModel.CreateColumnMapping(productIdColumn0, review.FindProperty("ProductId")!, reviewsTableMapping);
             RelationalModel.CreateColumnMapping(starsColumn, review.FindProperty("Stars")!, reviewsTableMapping);
@@ -521,10 +614,74 @@ namespace AotSample.CompiledModel
             RelationalModel.GetOrCreateTableIndexes(iX_Reviews_ProductIdIx).Add(iX_Reviews_ProductId);
             reviewsTable.Indexes.Add("IX_Reviews_ProductId", iX_Reviews_ProductId);
 
+            var specs = FindEntityType("AotSample.Specs")!;
+
+            var defaultTableMappings9 = new List<TableMappingBase<ColumnMappingBase>>();
+            specs.SetRuntimeAnnotation("Relational:DefaultMappings", defaultTableMappings9);
+            var aotSampleProductMappingBase1 = new TableMappingBase<ColumnMappingBase>(specs, aotSampleProductTableBase, null);
+            aotSampleProductTableBase.AddTypeMapping(aotSampleProductMappingBase1, null);
+            defaultTableMappings9.Add(aotSampleProductMappingBase1);
+
+            var tableMappings9 = new List<TableMapping>();
+            specs.SetRuntimeAnnotation("Relational:TableMappings", tableMappings9);
+            var productsTableMapping2 = new TableMapping(specs, productsTable, null)
+            {
+                IsSharedTablePrincipal = false,
+            };
+            productsTable.AddTypeMapping(productsTableMapping2, null);
+            tableMappings9.Add(productsTableMapping2);
+            productsTable.AddRowInternalForeignKey(specs, RelationalModel.GetForeignKey(this,
+                "AotSample.Specs",
+                new[] { "ProductId" },
+                "AotSample.Product",
+                new[] { "Id" }));
+
+            var supplier = FindEntityType("AotSample.Supplier")!;
+
+            var defaultTableMappings10 = new List<TableMappingBase<ColumnMappingBase>>();
+            supplier.SetRuntimeAnnotation("Relational:DefaultMappings", defaultTableMappings10);
+            var aotSampleProductMappingBase2 = new TableMappingBase<ColumnMappingBase>(supplier, aotSampleProductTableBase, null);
+            aotSampleProductTableBase.AddTypeMapping(aotSampleProductMappingBase2, false);
+            defaultTableMappings10.Add(aotSampleProductMappingBase2);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)productIdColumnBase0, supplier.FindProperty("ProductId")!, aotSampleProductMappingBase2);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)countryColumnBase, supplier.FindProperty("Country")!, aotSampleProductMappingBase2);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)nameColumnBase0, supplier.FindProperty("Name")!, aotSampleProductMappingBase2);
+
+            var tableMappings10 = new List<TableMapping>();
+            supplier.SetRuntimeAnnotation("Relational:TableMappings", tableMappings10);
+            var productsTableMapping3 = new TableMapping(supplier, productsTable, null)
+            {
+                IsSharedTablePrincipal = false,
+            };
+            productsTable.AddTypeMapping(productsTableMapping3, true);
+            tableMappings10.Add(productsTableMapping3);
+            productsTable.AddRowInternalForeignKey(supplier, RelationalModel.GetForeignKey(this,
+                "AotSample.Supplier",
+                new[] { "ProductId" },
+                "AotSample.Product",
+                new[] { "Id" }));
+            RelationalModel.CreateColumnMapping(idColumn2, supplier.FindProperty("ProductId")!, productsTableMapping3);
+            RelationalModel.CreateColumnMapping(supplier_CountryColumn, supplier.FindProperty("Country")!, productsTableMapping3);
+            RelationalModel.CreateColumnMapping(supplier_NameColumn, supplier.FindProperty("Name")!, productsTableMapping3);
+            var pK_Products = new UniqueConstraint("PK_Products", productsTable, new[] { idColumn2 });
+            productsTable.PrimaryKey = pK_Products;
+            pK_Products.SetRowKeyValueFactory(new SimpleRowKeyValueFactory<int>(pK_Products));
+            var pK_ProductsKey = RelationalModel.GetKey(this,
+                "AotSample.Product",
+                new[] { "Id" });
+            pK_Products.MappedKeys.Add(pK_ProductsKey);
+            RelationalModel.GetOrCreateUniqueConstraints(pK_ProductsKey).Add(pK_Products);
+            var pK_ProductsKey0 = RelationalModel.GetKey(this,
+                "AotSample.Supplier",
+                new[] { "ProductId" });
+            pK_Products.MappedKeys.Add(pK_ProductsKey0);
+            RelationalModel.GetOrCreateUniqueConstraints(pK_ProductsKey0).Add(pK_Products);
+            productsTable.UniqueConstraints.Add("PK_Products", pK_Products);
+
             var tag = FindEntityType("AotSample.Tag")!;
 
-            var defaultTableMappings7 = new List<TableMappingBase<ColumnMappingBase>>();
-            tag.SetRuntimeAnnotation("Relational:DefaultMappings", defaultTableMappings7);
+            var defaultTableMappings11 = new List<TableMappingBase<ColumnMappingBase>>();
+            tag.SetRuntimeAnnotation("Relational:DefaultMappings", defaultTableMappings11);
             var aotSampleTagTableBase = new TableBase("AotSample.Tag", null, relationalModel);
             var idColumnBase4 = new ColumnBase<ColumnMappingBase>("Id", "int", aotSampleTagTableBase);
             aotSampleTagTableBase.Columns.Add("Id", idColumnBase4);
@@ -533,12 +690,12 @@ namespace AotSample.CompiledModel
             relationalModel.DefaultTables.Add("AotSample.Tag", aotSampleTagTableBase);
             var aotSampleTagMappingBase = new TableMappingBase<ColumnMappingBase>(tag, aotSampleTagTableBase, null);
             aotSampleTagTableBase.AddTypeMapping(aotSampleTagMappingBase, false);
-            defaultTableMappings7.Add(aotSampleTagMappingBase);
+            defaultTableMappings11.Add(aotSampleTagMappingBase);
             RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)idColumnBase4, tag.FindProperty("Id")!, aotSampleTagMappingBase);
             RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)nameColumnBase1, tag.FindProperty("Name")!, aotSampleTagMappingBase);
 
-            var tableMappings7 = new List<TableMapping>();
-            tag.SetRuntimeAnnotation("Relational:TableMappings", tableMappings7);
+            var tableMappings11 = new List<TableMapping>();
+            tag.SetRuntimeAnnotation("Relational:TableMappings", tableMappings11);
             var tagsTable = new Table("Tags", "shop", relationalModel);
             var idColumn4 = new Column("Id", "int", tagsTable);
             tagsTable.Columns.Add("Id", idColumn4);
@@ -549,7 +706,7 @@ namespace AotSample.CompiledModel
             relationalModel.Tables.Add(("Tags", "shop"), tagsTable);
             var tagsTableMapping = new TableMapping(tag, tagsTable, null);
             tagsTable.AddTypeMapping(tagsTableMapping, false);
-            tableMappings7.Add(tagsTableMapping);
+            tableMappings11.Add(tagsTableMapping);
             RelationalModel.CreateColumnMapping(idColumn4, tag.FindProperty("Id")!, tagsTableMapping);
             RelationalModel.CreateColumnMapping(nameColumn1, tag.FindProperty("Name")!, tagsTableMapping);
             var pK_Tags = new UniqueConstraint("PK_Tags", tagsTable, new[] { idColumn4 });
@@ -562,10 +719,65 @@ namespace AotSample.CompiledModel
             RelationalModel.GetOrCreateUniqueConstraints(pK_TagsKey).Add(pK_Tags);
             tagsTable.UniqueConstraints.Add("PK_Tags", pK_Tags);
 
+            var warehouse = FindEntityType("AotSample.Warehouse")!;
+
+            var defaultTableMappings12 = new List<TableMappingBase<ColumnMappingBase>>();
+            warehouse.SetRuntimeAnnotation("Relational:DefaultMappings", defaultTableMappings12);
+            var aotSampleWarehouseTableBase = new TableBase("AotSample.Warehouse", null, relationalModel);
+            var codeColumnBase0 = new ColumnBase<ColumnMappingBase>("Code", "nvarchar(10)", aotSampleWarehouseTableBase);
+            aotSampleWarehouseTableBase.Columns.Add("Code", codeColumnBase0);
+            var idColumnBase5 = new ColumnBase<ColumnMappingBase>("Id", "int", aotSampleWarehouseTableBase);
+            aotSampleWarehouseTableBase.Columns.Add("Id", idColumnBase5);
+            var productIdColumnBase2 = new ColumnBase<ColumnMappingBase>("ProductId", "int", aotSampleWarehouseTableBase);
+            aotSampleWarehouseTableBase.Columns.Add("ProductId", productIdColumnBase2);
+            var stockColumnBase0 = new ColumnBase<ColumnMappingBase>("Stock", "int", aotSampleWarehouseTableBase);
+            aotSampleWarehouseTableBase.Columns.Add("Stock", stockColumnBase0);
+            relationalModel.DefaultTables.Add("AotSample.Warehouse", aotSampleWarehouseTableBase);
+            var aotSampleWarehouseMappingBase = new TableMappingBase<ColumnMappingBase>(warehouse, aotSampleWarehouseTableBase, null);
+            aotSampleWarehouseTableBase.AddTypeMapping(aotSampleWarehouseMappingBase, false);
+            defaultTableMappings12.Add(aotSampleWarehouseMappingBase);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)idColumnBase5, warehouse.FindProperty("Id")!, aotSampleWarehouseMappingBase);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)productIdColumnBase2, warehouse.FindProperty("ProductId")!, aotSampleWarehouseMappingBase);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)codeColumnBase0, warehouse.FindProperty("Code")!, aotSampleWarehouseMappingBase);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)stockColumnBase0, warehouse.FindProperty("Stock")!, aotSampleWarehouseMappingBase);
+
+            var tableMappings12 = new List<TableMapping>();
+            warehouse.SetRuntimeAnnotation("Relational:TableMappings", tableMappings12);
+            var warehousesTable = new Table("Warehouses", "shop", relationalModel);
+            var productIdColumn1 = new Column("ProductId", "int", warehousesTable);
+            warehousesTable.Columns.Add("ProductId", productIdColumn1);
+            productIdColumn1.Accessors = ColumnAccessorsFactory.CreateGeneric<int>(productIdColumn1);
+            var idColumn5 = new Column("Id", "int", warehousesTable);
+            warehousesTable.Columns.Add("Id", idColumn5);
+            idColumn5.Accessors = ColumnAccessorsFactory.CreateGeneric<int>(idColumn5);
+            var codeColumn0 = new Column("Code", "nvarchar(10)", warehousesTable);
+            warehousesTable.Columns.Add("Code", codeColumn0);
+            codeColumn0.Accessors = ColumnAccessorsFactory.CreateGeneric<string>(codeColumn0);
+            var stockColumn0 = new Column("Stock", "int", warehousesTable);
+            warehousesTable.Columns.Add("Stock", stockColumn0);
+            stockColumn0.Accessors = ColumnAccessorsFactory.CreateGeneric<int>(stockColumn0);
+            relationalModel.Tables.Add(("Warehouses", "shop"), warehousesTable);
+            var warehousesTableMapping = new TableMapping(warehouse, warehousesTable, null);
+            warehousesTable.AddTypeMapping(warehousesTableMapping, false);
+            tableMappings12.Add(warehousesTableMapping);
+            RelationalModel.CreateColumnMapping(idColumn5, warehouse.FindProperty("Id")!, warehousesTableMapping);
+            RelationalModel.CreateColumnMapping(productIdColumn1, warehouse.FindProperty("ProductId")!, warehousesTableMapping);
+            RelationalModel.CreateColumnMapping(codeColumn0, warehouse.FindProperty("Code")!, warehousesTableMapping);
+            RelationalModel.CreateColumnMapping(stockColumn0, warehouse.FindProperty("Stock")!, warehousesTableMapping);
+            var pK_Warehouses = new UniqueConstraint("PK_Warehouses", warehousesTable, new[] { productIdColumn1, idColumn5 });
+            warehousesTable.PrimaryKey = pK_Warehouses;
+            pK_Warehouses.SetRowKeyValueFactory(new CompositeRowKeyValueFactory(pK_Warehouses));
+            var pK_WarehousesKey = RelationalModel.GetKey(this,
+                "AotSample.Warehouse",
+                new[] { "ProductId", "Id" });
+            pK_Warehouses.MappedKeys.Add(pK_WarehousesKey);
+            RelationalModel.GetOrCreateUniqueConstraints(pK_WarehousesKey).Add(pK_Warehouses);
+            warehousesTable.UniqueConstraints.Add("PK_Warehouses", pK_Warehouses);
+
             var productTag = FindEntityType("ProductTag")!;
 
-            var defaultTableMappings8 = new List<TableMappingBase<ColumnMappingBase>>();
-            productTag.SetRuntimeAnnotation("Relational:DefaultMappings", defaultTableMappings8);
+            var defaultTableMappings13 = new List<TableMappingBase<ColumnMappingBase>>();
+            productTag.SetRuntimeAnnotation("Relational:DefaultMappings", defaultTableMappings13);
             var productTagTableBase = new TableBase("ProductTag", null, relationalModel);
             var productsIdColumnBase = new ColumnBase<ColumnMappingBase>("ProductsId", "int", productTagTableBase);
             productTagTableBase.Columns.Add("ProductsId", productsIdColumnBase);
@@ -574,12 +786,12 @@ namespace AotSample.CompiledModel
             relationalModel.DefaultTables.Add("ProductTag", productTagTableBase);
             var productTagMappingBase = new TableMappingBase<ColumnMappingBase>(productTag, productTagTableBase, null);
             productTagTableBase.AddTypeMapping(productTagMappingBase, false);
-            defaultTableMappings8.Add(productTagMappingBase);
+            defaultTableMappings13.Add(productTagMappingBase);
             RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)productsIdColumnBase, productTag.FindProperty("ProductsId")!, productTagMappingBase);
             RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)tagsIdColumnBase, productTag.FindProperty("TagsId")!, productTagMappingBase);
 
-            var tableMappings8 = new List<TableMapping>();
-            productTag.SetRuntimeAnnotation("Relational:TableMappings", tableMappings8);
+            var tableMappings13 = new List<TableMapping>();
+            productTag.SetRuntimeAnnotation("Relational:TableMappings", tableMappings13);
             var productTagsTable = new Table("ProductTags", "shop", relationalModel);
             var productsIdColumn = new Column("ProductsId", "int", productTagsTable);
             productTagsTable.Columns.Add("ProductsId", productsIdColumn);
@@ -590,7 +802,7 @@ namespace AotSample.CompiledModel
             relationalModel.Tables.Add(("ProductTags", "shop"), productTagsTable);
             var productTagsTableMapping = new TableMapping(productTag, productTagsTable, null);
             productTagsTable.AddTypeMapping(productTagsTableMapping, false);
-            tableMappings8.Add(productTagsTableMapping);
+            tableMappings13.Add(productTagsTableMapping);
             RelationalModel.CreateColumnMapping(productsIdColumn, productTag.FindProperty("ProductsId")!, productTagsTableMapping);
             RelationalModel.CreateColumnMapping(tagsIdColumn, productTag.FindProperty("TagsId")!, productTagsTableMapping);
             var pK_ProductTags = new UniqueConstraint("PK_ProductTags", productTagsTable, new[] { productsIdColumn, tagsIdColumn });
@@ -681,6 +893,20 @@ namespace AotSample.CompiledModel
             RelationalModel.GetOrCreateForeignKeyConstraints(fK_Reviews_Products_ProductIdFk).Add(fK_Reviews_Products_ProductId);
             reviewsTable.ForeignKeyConstraints.Add(fK_Reviews_Products_ProductId);
             productsTable.ReferencingForeignKeyConstraints.Add(fK_Reviews_Products_ProductId);
+            var fK_Warehouses_Products_ProductId = new ForeignKeyConstraint(
+                "FK_Warehouses_Products_ProductId", warehousesTable, productsTable,
+                new[] { productIdColumn1 },
+                productsTable.FindUniqueConstraint("PK_Products")!, ReferentialAction.Cascade);
+            fK_Warehouses_Products_ProductId.SetRowForeignKeyValueFactory(RowForeignKeyValueFactoryFactory.CreateSimpleNonNullableFactory<int, int>(fK_Warehouses_Products_ProductId));
+            var fK_Warehouses_Products_ProductIdFk = RelationalModel.GetForeignKey(this,
+                "AotSample.Warehouse",
+                new[] { "ProductId" },
+                "AotSample.Product",
+                new[] { "Id" });
+            fK_Warehouses_Products_ProductId.MappedForeignKeys.Add(fK_Warehouses_Products_ProductIdFk);
+            RelationalModel.GetOrCreateForeignKeyConstraints(fK_Warehouses_Products_ProductIdFk).Add(fK_Warehouses_Products_ProductId);
+            warehousesTable.ForeignKeyConstraints.Add(fK_Warehouses_Products_ProductId);
+            productsTable.ReferencingForeignKeyConstraints.Add(fK_Warehouses_Products_ProductId);
             return relationalModel.MakeReadOnly();
         }
     }

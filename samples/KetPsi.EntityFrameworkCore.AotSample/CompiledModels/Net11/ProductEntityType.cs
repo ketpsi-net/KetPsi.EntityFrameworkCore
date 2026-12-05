@@ -26,8 +26,9 @@ public partial class ProductEntityType
             "AotSample.Product",
             typeof(Product),
             baseEntityType,
-            propertyCount: 8,
-            navigationCount: 1,
+            propertyCount: 9,
+            complexPropertyCount: 1,
+            navigationCount: 4,
             skipNavigationCount: 1,
             keyCount: 1);
 
@@ -179,6 +180,59 @@ public partial class ProductEntityType
         isActive.TypeMapping = SqlServerBoolTypeMapping.Default;
         isActive.AddAnnotation("SqlServer:ValueGenerationStrategy", SqlServerValueGenerationStrategy.None);
 
+        var keywords = runtimeEntityType.AddProperty(
+            "Keywords",
+            typeof(List<string>),
+            propertyInfo: typeof(Product).GetProperty("Keywords", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly),
+            fieldInfo: typeof(Product).GetField("<Keywords>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly));
+        keywords.SetGetter(
+            List<string> (Product instance) => ProductUnsafeAccessors.Keywords(instance),
+            bool (Product instance) => ProductUnsafeAccessors.Keywords(instance) == null);
+        keywords.SetSetter(
+            Product (Product instance, List<string> value) =>
+            {
+                ProductUnsafeAccessors.Keywords(instance) = value;
+                return instance;
+            });
+        keywords.SetMaterializationSetter(
+            Product (Product instance, List<string> value) =>
+            {
+                ProductUnsafeAccessors.Keywords(instance) = value;
+                return instance;
+            });
+        keywords.SetAccessors(
+            List<string> (IInternalEntry entry) => ProductUnsafeAccessors.Keywords(((Product)(entry.Entity))),
+            List<string> (IInternalEntry entry) => ProductUnsafeAccessors.Keywords(((Product)(entry.Entity))),
+            List<string> (IInternalEntry entry) => entry.ReadOriginalValue<List<string>>(keywords, 4),
+            List<string> (IInternalEntry entry) => entry.GetCurrentValue<List<string>>(keywords));
+        keywords.SetPropertyIndexes(
+            index: 4,
+            originalValueIndex: 4,
+            shadowIndex: -1,
+            relationshipIndex: -1,
+            storeGenerationIndex: -1);
+        keywords.TypeMapping = SqlServerStringTypeMapping.Default.Clone(
+            comparer: new ListOfReferenceTypesComparer<List<string>, string>(DefaultValueComparer<string>.Default),
+            providerValueComparer: DefaultValueComparer<string>.Default,
+            mappingInfo: new RelationalTypeMappingInfo(
+                storeTypeName: "nvarchar(max)",
+                unicode: true,
+                dbType: System.Data.DbType.String),
+            converter: new CollectionToJsonStringConverter<string>(new JsonCollectionOfReferencesReaderWriter<List<string>, string>(
+                JsonStringReaderWriter.Instance)),
+            storeTypePostfix: StoreTypePostfix.None,
+            jsonValueReaderWriter: new JsonCollectionOfReferencesReaderWriter<List<string>, string>(
+                JsonStringReaderWriter.Instance),
+            elementMapping: SqlServerStringTypeMapping.Default.Clone(
+                mappingInfo: new RelationalTypeMappingInfo(
+                    storeTypeName: "nvarchar(max)",
+                    unicode: true,
+                    dbType: System.Data.DbType.String),
+                storeTypePostfix: StoreTypePostfix.None));
+        var keywordsElementType = keywords.SetElementType(typeof(string));
+        keywordsElementType.TypeMapping = keywords.TypeMapping.ElementTypeMapping;
+        keywords.AddAnnotation("SqlServer:ValueGenerationStrategy", SqlServerValueGenerationStrategy.None);
+
         var name = runtimeEntityType.AddProperty(
             "Name",
             typeof(string),
@@ -203,11 +257,11 @@ public partial class ProductEntityType
         name.SetAccessors(
             string (IInternalEntry entry) => ProductUnsafeAccessors.Name(((Product)(entry.Entity))),
             string (IInternalEntry entry) => ProductUnsafeAccessors.Name(((Product)(entry.Entity))),
-            string (IInternalEntry entry) => entry.ReadOriginalValue<string>(name, 4),
+            string (IInternalEntry entry) => entry.ReadOriginalValue<string>(name, 5),
             string (IInternalEntry entry) => entry.GetCurrentValue<string>(name));
         name.SetPropertyIndexes(
-            index: 4,
-            originalValueIndex: 4,
+            index: 5,
+            originalValueIndex: 5,
             shadowIndex: -1,
             relationshipIndex: -1,
             storeGenerationIndex: -1);
@@ -245,11 +299,11 @@ public partial class ProductEntityType
         price.SetAccessors(
             decimal (IInternalEntry entry) => ProductUnsafeAccessors.Price(((Product)(entry.Entity))),
             decimal (IInternalEntry entry) => ProductUnsafeAccessors.Price(((Product)(entry.Entity))),
-            decimal (IInternalEntry entry) => entry.ReadOriginalValue<decimal>(price, 5),
+            decimal (IInternalEntry entry) => entry.ReadOriginalValue<decimal>(price, 6),
             decimal (IInternalEntry entry) => entry.GetCurrentValue<decimal>(price));
         price.SetPropertyIndexes(
-            index: 5,
-            originalValueIndex: 5,
+            index: 6,
+            originalValueIndex: 6,
             shadowIndex: -1,
             relationshipIndex: -1,
             storeGenerationIndex: -1);
@@ -266,11 +320,11 @@ public partial class ProductEntityType
         revision.SetAccessors(
             int (IInternalEntry entry) => entry.ReadShadowValue<int>(0),
             int (IInternalEntry entry) => entry.ReadShadowValue<int>(0),
-            int (IInternalEntry entry) => entry.ReadOriginalValue<int>(revision, 6),
+            int (IInternalEntry entry) => entry.ReadOriginalValue<int>(revision, 7),
             int (IInternalEntry entry) => entry.GetCurrentValue<int>(revision));
         revision.SetPropertyIndexes(
-            index: 6,
-            originalValueIndex: 6,
+            index: 7,
+            originalValueIndex: 7,
             shadowIndex: 0,
             relationshipIndex: -1,
             storeGenerationIndex: -1);
@@ -301,11 +355,11 @@ public partial class ProductEntityType
         stock.SetAccessors(
             int? (IInternalEntry entry) => ProductUnsafeAccessors.Stock(((Product)(entry.Entity))),
             int? (IInternalEntry entry) => ProductUnsafeAccessors.Stock(((Product)(entry.Entity))),
-            int? (IInternalEntry entry) => entry.ReadOriginalValue<int?>(stock, 7),
+            int? (IInternalEntry entry) => entry.ReadOriginalValue<int?>(stock, 8),
             int? (IInternalEntry entry) => entry.GetCurrentValue<int?>(stock));
         stock.SetPropertyIndexes(
-            index: 7,
-            originalValueIndex: 7,
+            index: 8,
+            originalValueIndex: 8,
             shadowIndex: -1,
             relationshipIndex: -1,
             storeGenerationIndex: -1);
@@ -313,11 +367,155 @@ public partial class ProductEntityType
         stock.SetComparer(new NullableValueComparer<int>(stock.TypeMapping.Comparer));
         stock.AddAnnotation("SqlServer:ValueGenerationStrategy", SqlServerValueGenerationStrategy.None);
 
+        SizeComplexProperty.Create(runtimeEntityType);
         var key = runtimeEntityType.AddKey(
             new[] { id });
         runtimeEntityType.SetPrimaryKey(key);
 
         return runtimeEntityType;
+    }
+
+    public static class SizeComplexProperty
+    {
+        public static RuntimeComplexProperty Create(RuntimeEntityType declaringType)
+        {
+            var complexProperty = declaringType.AddComplexProperty("Size",
+                typeof(Dimensions),
+                "AotSample.Product.Size#Dimensions",
+                typeof(Dimensions),
+                propertyInfo: typeof(Product).GetProperty("Size", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly),
+                fieldInfo: typeof(Product).GetField("<Size>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly),
+                propertyCount: 2);
+
+            var complexType = complexProperty.ComplexType;
+            complexProperty.SetGetter(
+                Dimensions (Product instance) => ProductUnsafeAccessors.Size(instance),
+                bool (Product instance) => ProductUnsafeAccessors.Size(instance) == null);
+            complexProperty.SetSetter(
+                Product (Product instance, Dimensions value) =>
+                {
+                    ProductUnsafeAccessors.Size(instance) = value;
+                    return instance;
+                });
+            complexProperty.SetMaterializationSetter(
+                Product (Product instance, Dimensions value) =>
+                {
+                    ProductUnsafeAccessors.Size(instance) = value;
+                    return instance;
+                });
+            complexProperty.SetAccessors(
+                Dimensions (IInternalEntry entry) => ProductUnsafeAccessors.Size(((Product)(entry.Entity))),
+                Dimensions (IInternalEntry entry) => ProductUnsafeAccessors.Size(((Product)(entry.Entity))),
+                null,
+                Dimensions (IInternalEntry entry) => entry.GetCurrentValue<Dimensions>(complexProperty));
+            complexProperty.SetPropertyIndexes(
+                index: 0,
+                originalValueIndex: -1,
+                shadowIndex: -1,
+                relationshipIndex: -1,
+                storeGenerationIndex: -1);
+            var height = complexType.AddProperty(
+                "Height",
+                typeof(int),
+                propertyInfo: typeof(Dimensions).GetProperty("Height", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly),
+                fieldInfo: typeof(Dimensions).GetField("<Height>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly),
+                sentinel: 0);
+            height.SetGetter(
+                int (Product entity, IReadOnlyList<int> indices) => (ProductUnsafeAccessors.Size(entity) == null ? default(int) : DimensionsUnsafeAccessors.Height(ProductUnsafeAccessors.Size(entity))),
+                bool (Product entity, IReadOnlyList<int> indices) => (ProductUnsafeAccessors.Size(entity) == null ? default(int) : DimensionsUnsafeAccessors.Height(ProductUnsafeAccessors.Size(entity))) == 0,
+                int (Dimensions instance) => DimensionsUnsafeAccessors.Height(instance),
+                bool (Dimensions instance) => DimensionsUnsafeAccessors.Height(instance) == 0);
+            height.SetSetter(
+                (Product entity, IReadOnlyList<int> indices, int value) =>
+                {
+                    var level1 = ProductUnsafeAccessors.Size(entity);
+                    DimensionsUnsafeAccessors.Height(level1) = value;
+                },
+                Dimensions (Dimensions instance, int value) =>
+                {
+                    DimensionsUnsafeAccessors.Height(instance) = value;
+                    return instance;
+                });
+            height.SetMaterializationSetter(
+                (Product entity, IReadOnlyList<int> indices, int value) =>
+                {
+                    var level1 = ProductUnsafeAccessors.Size(entity);
+                    DimensionsUnsafeAccessors.Height(level1) = value;
+                },
+                Dimensions (Dimensions instance, int value) =>
+                {
+                    DimensionsUnsafeAccessors.Height(instance) = value;
+                    return instance;
+                });
+            height.SetAccessors(
+                int (IInternalEntry entry) => (ProductUnsafeAccessors.Size(((Product)(entry.Entity))) == null ? default(int) : DimensionsUnsafeAccessors.Height(ProductUnsafeAccessors.Size(((Product)(entry.Entity))))),
+                int (IInternalEntry entry) => (ProductUnsafeAccessors.Size(((Product)(entry.Entity))) == null ? default(int) : DimensionsUnsafeAccessors.Height(ProductUnsafeAccessors.Size(((Product)(entry.Entity))))),
+                int (IInternalEntry entry) => entry.ReadOriginalValue<int>(height, 9),
+                int (IInternalEntry entry) => entry.GetCurrentValue<int>(height));
+            height.SetPropertyIndexes(
+                index: 9,
+                originalValueIndex: 9,
+                shadowIndex: -1,
+                relationshipIndex: -1,
+                storeGenerationIndex: -1);
+            height.TypeMapping = IntTypeMapping.Default;
+            height.AddAnnotation("SqlServer:ValueGenerationStrategy", SqlServerValueGenerationStrategy.None);
+
+            var width = complexType.AddProperty(
+                "Width",
+                typeof(int),
+                propertyInfo: typeof(Dimensions).GetProperty("Width", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly),
+                fieldInfo: typeof(Dimensions).GetField("<Width>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly),
+                sentinel: 0);
+            width.SetGetter(
+                int (Product entity, IReadOnlyList<int> indices) => (ProductUnsafeAccessors.Size(entity) == null ? default(int) : DimensionsUnsafeAccessors.Width(ProductUnsafeAccessors.Size(entity))),
+                bool (Product entity, IReadOnlyList<int> indices) => (ProductUnsafeAccessors.Size(entity) == null ? default(int) : DimensionsUnsafeAccessors.Width(ProductUnsafeAccessors.Size(entity))) == 0,
+                int (Dimensions instance) => DimensionsUnsafeAccessors.Width(instance),
+                bool (Dimensions instance) => DimensionsUnsafeAccessors.Width(instance) == 0);
+            width.SetSetter(
+                (Product entity, IReadOnlyList<int> indices, int value) =>
+                {
+                    var level1 = ProductUnsafeAccessors.Size(entity);
+                    DimensionsUnsafeAccessors.Width(level1) = value;
+                },
+                Dimensions (Dimensions instance, int value) =>
+                {
+                    DimensionsUnsafeAccessors.Width(instance) = value;
+                    return instance;
+                });
+            width.SetMaterializationSetter(
+                (Product entity, IReadOnlyList<int> indices, int value) =>
+                {
+                    var level1 = ProductUnsafeAccessors.Size(entity);
+                    DimensionsUnsafeAccessors.Width(level1) = value;
+                },
+                Dimensions (Dimensions instance, int value) =>
+                {
+                    DimensionsUnsafeAccessors.Width(instance) = value;
+                    return instance;
+                });
+            width.SetAccessors(
+                int (IInternalEntry entry) => (ProductUnsafeAccessors.Size(((Product)(entry.Entity))) == null ? default(int) : DimensionsUnsafeAccessors.Width(ProductUnsafeAccessors.Size(((Product)(entry.Entity))))),
+                int (IInternalEntry entry) => (ProductUnsafeAccessors.Size(((Product)(entry.Entity))) == null ? default(int) : DimensionsUnsafeAccessors.Width(ProductUnsafeAccessors.Size(((Product)(entry.Entity))))),
+                int (IInternalEntry entry) => entry.ReadOriginalValue<int>(width, 10),
+                int (IInternalEntry entry) => entry.GetCurrentValue<int>(width));
+            width.SetPropertyIndexes(
+                index: 10,
+                originalValueIndex: 10,
+                shadowIndex: -1,
+                relationshipIndex: -1,
+                storeGenerationIndex: -1);
+            width.TypeMapping = IntTypeMapping.Default;
+            width.AddAnnotation("SqlServer:ValueGenerationStrategy", SqlServerValueGenerationStrategy.None);
+
+            complexType.AddAnnotation("Relational:FunctionName", null);
+            complexType.AddAnnotation("Relational:Schema", "shop");
+            complexType.AddAnnotation("Relational:SqlQuery", null);
+            complexType.AddAnnotation("Relational:TableName", "Products");
+            complexType.AddAnnotation("Relational:ViewName", null);
+            complexType.AddAnnotation("Relational:ViewSchema", null);
+            return complexProperty;
+        }
     }
 
     public static RuntimeSkipNavigation CreateSkipNavigation1(RuntimeEntityType declaringEntityType, RuntimeEntityType targetEntityType, RuntimeEntityType joinEntityType)
@@ -363,10 +561,10 @@ public partial class ProductEntityType
             null,
             List<Tag> (IInternalEntry entry) => entry.GetCurrentValue<List<Tag>>(skipNavigation));
         skipNavigation.SetPropertyIndexes(
-            index: 1,
+            index: 4,
             originalValueIndex: -1,
             shadowIndex: -1,
-            relationshipIndex: 2,
+            relationshipIndex: 5,
             storeGenerationIndex: -1);
         skipNavigation.SetCollectionAccessor<Product, List<Tag>, Tag>(
             List<Tag> (Product entity) => ProductUnsafeAccessors.Tags(entity),
@@ -386,20 +584,28 @@ public partial class ProductEntityType
         var category = runtimeEntityType.FindProperty("Category");
         var createdAt = runtimeEntityType.FindProperty("CreatedAt");
         var isActive = runtimeEntityType.FindProperty("IsActive");
+        var keywords = runtimeEntityType.FindProperty("Keywords");
         var name = runtimeEntityType.FindProperty("Name");
         var price = runtimeEntityType.FindProperty("Price");
         var revision = runtimeEntityType.FindProperty("Revision");
         var stock = runtimeEntityType.FindProperty("Stock");
+        var size = runtimeEntityType.FindComplexProperty("Size");
+        var dimensions = size.ComplexType;
+        var height = dimensions.FindProperty("Height");
+        var width = dimensions.FindProperty("Width");
         var key = runtimeEntityType.FindKey(new[] { id });
         key.SetPrincipalKeyValueFactory(KeyValueFactoryFactory.CreateSimpleNonNullableFactory<int>(key));
         key.SetIdentityMapFactory(IdentityMapFactoryFactory.CreateFactory<int>(key));
         var reviews = runtimeEntityType.FindNavigation("Reviews");
+        var specs = runtimeEntityType.FindNavigation("Specs");
+        var supplier = runtimeEntityType.FindNavigation("Supplier");
+        var warehouses = runtimeEntityType.FindNavigation("Warehouses");
         var tags = runtimeEntityType.FindSkipNavigation("Tags");
         runtimeEntityType.SetOriginalValuesFactory(
             ISnapshot (IInternalEntry source) =>
             {
                 var structuralType = ((Product)(source.Entity));
-                return ((ISnapshot)(new Snapshot<int, Category, DateTime, bool, string, decimal, int, int?>(((ValueComparer<int>)(((IProperty)id).GetValueComparer())).Snapshot(source.GetCurrentValue<int>(id)), ((ValueComparer<Category>)(((IProperty)category).GetValueComparer())).Snapshot(source.GetCurrentValue<Category>(category)), ((ValueComparer<DateTime>)(((IProperty)createdAt).GetValueComparer())).Snapshot(source.GetCurrentValue<DateTime>(createdAt)), ((ValueComparer<bool>)(((IProperty)isActive).GetValueComparer())).Snapshot(source.GetCurrentValue<bool>(isActive)), (source.GetCurrentValue<string>(name) == null ? null : ((ValueComparer<string>)(((IProperty)name).GetValueComparer())).Snapshot(source.GetCurrentValue<string>(name))), ((ValueComparer<decimal>)(((IProperty)price).GetValueComparer())).Snapshot(source.GetCurrentValue<decimal>(price)), ((ValueComparer<int>)(((IProperty)revision).GetValueComparer())).Snapshot(source.GetCurrentValue<int>(revision)), (source.GetCurrentValue<int?>(stock) == null ? null : ((ValueComparer<int?>)(((IProperty)stock).GetValueComparer())).Snapshot(source.GetCurrentValue<int?>(stock))))));
+                return ((ISnapshot)(new Snapshot<int, Category, DateTime, bool, List<string>, string, decimal, int, int?, int, int>(((ValueComparer<int>)(((IProperty)id).GetValueComparer())).Snapshot(source.GetCurrentValue<int>(id)), ((ValueComparer<Category>)(((IProperty)category).GetValueComparer())).Snapshot(source.GetCurrentValue<Category>(category)), ((ValueComparer<DateTime>)(((IProperty)createdAt).GetValueComparer())).Snapshot(source.GetCurrentValue<DateTime>(createdAt)), ((ValueComparer<bool>)(((IProperty)isActive).GetValueComparer())).Snapshot(source.GetCurrentValue<bool>(isActive)), (((object)(source.GetCurrentValue<List<string>>(keywords))) == null ? null : ((List<string>)(((ValueComparer<object>)(((IProperty)keywords).GetValueComparer())).Snapshot(((object)(source.GetCurrentValue<List<string>>(keywords))))))), (source.GetCurrentValue<string>(name) == null ? null : ((ValueComparer<string>)(((IProperty)name).GetValueComparer())).Snapshot(source.GetCurrentValue<string>(name))), ((ValueComparer<decimal>)(((IProperty)price).GetValueComparer())).Snapshot(source.GetCurrentValue<decimal>(price)), ((ValueComparer<int>)(((IProperty)revision).GetValueComparer())).Snapshot(source.GetCurrentValue<int>(revision)), (source.GetCurrentValue<int?>(stock) == null ? null : ((ValueComparer<int?>)(((IProperty)stock).GetValueComparer())).Snapshot(source.GetCurrentValue<int?>(stock))), ((ValueComparer<int>)(((IProperty)height).GetValueComparer())).Snapshot(source.GetCurrentValue<int>(height)), ((ValueComparer<int>)(((IProperty)width).GetValueComparer())).Snapshot(source.GetCurrentValue<int>(width)))));
             });
         runtimeEntityType.SetStoreGeneratedValuesFactory(
             ISnapshot () => Snapshot.Empty);
@@ -413,16 +619,16 @@ public partial class ProductEntityType
             ISnapshot (IInternalEntry source) =>
             {
                 var structuralType = ((Product)(source.Entity));
-                return ((ISnapshot)(new Snapshot<int, object, object>(((ValueComparer<int>)(((IProperty)id).GetKeyValueComparer())).Snapshot(source.GetCurrentValue<int>(id)), SnapshotFactoryFactory.SnapshotCollection(source.GetCurrentValue<List<Review>>(reviews)), SnapshotFactoryFactory.SnapshotCollection(source.GetCurrentValue<List<Tag>>(tags)))));
+                return ((ISnapshot)(new Snapshot<int, object, object, object, object, object>(((ValueComparer<int>)(((IProperty)id).GetKeyValueComparer())).Snapshot(source.GetCurrentValue<int>(id)), SnapshotFactoryFactory.SnapshotCollection(source.GetCurrentValue<List<Review>>(reviews)), source.GetCurrentValue<Specs>(specs), source.GetCurrentValue<Supplier>(supplier), SnapshotFactoryFactory.SnapshotCollection(source.GetCurrentValue<List<Warehouse>>(warehouses)), SnapshotFactoryFactory.SnapshotCollection(source.GetCurrentValue<List<Tag>>(tags)))));
             });
         runtimeEntityType.SetCounts(new PropertyCounts(
-            propertyCount: 8,
-            navigationCount: 2,
-            complexPropertyCount: 0,
+            propertyCount: 11,
+            navigationCount: 5,
+            complexPropertyCount: 1,
             complexCollectionCount: 0,
-            originalValueCount: 8,
+            originalValueCount: 11,
             shadowCount: 1,
-            relationshipCount: 3,
+            relationshipCount: 6,
             storeGeneratedCount: 0));
         runtimeEntityType.AddAnnotation("Relational:FunctionName", null);
         runtimeEntityType.AddAnnotation("Relational:Schema", "shop");

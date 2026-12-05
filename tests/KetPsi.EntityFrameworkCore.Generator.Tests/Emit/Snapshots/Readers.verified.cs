@@ -11,7 +11,10 @@ namespace KetPsi.EntityFrameworkCore.Generated
         {
             global::KetPsi.EntityFrameworkCore.Infrastructure.SqlDialects.Register(global::KetPsi.EntityFrameworkCore.SqlServer.SqlServerDialect.Instance);
             global::KetPsi.EntityFrameworkCore.Infrastructure.EntityReaders.Register(new App_Article_Reader());
+            global::KetPsi.EntityFrameworkCore.Infrastructure.EntityReaders.Register(new App_Comment_Reader());
             global::KetPsi.EntityFrameworkCore.Infrastructure.EntityReaders.Register(new App_Hidden_Reader());
+            global::KetPsi.EntityFrameworkCore.Infrastructure.EntityNavigations.Register(new App_Article_Author_Navigation());
+            global::KetPsi.EntityFrameworkCore.Infrastructure.EntityNavigations.Register(new App_Article_Comments_Navigation());
         }
     }
 
@@ -41,6 +44,7 @@ namespace KetPsi.EntityFrameworkCore.Generated
             "Secret",
             "Id",
             "CreatedAt",
+            "Comments.<json>",
         ];
 
         public global::System.Collections.Generic.IReadOnlyList<string> PropertyNames => Names;
@@ -135,6 +139,13 @@ namespace KetPsi.EntityFrameworkCore.Generated
             {
                 SetCreatedAt(entity, reader.GetDateTime(ordinals[21]));
             }
+            if (ordinals[22] >= 0 && !reader.IsDBNull(ordinals[22]))
+            {
+                var __kp_items = KetPsiJson.ReadList_App_Comment(reader.GetString(ordinals[22]));
+                var __kp_collection = new global::System.Collections.Generic.List<global::App.Comment>();
+                foreach (var __kp_item in __kp_items) __kp_collection.Add(__kp_item);
+                entity.Comments = __kp_collection;
+            }
             return entity;
         }
 
@@ -143,6 +154,31 @@ namespace KetPsi.EntityFrameworkCore.Generated
 
         [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "set_CreatedAt")]
         private static extern void SetCreatedAt(global::App.EntityBase entity, global::System.DateTime value);
+    }
+
+    file sealed class App_Comment_Reader : global::KetPsi.EntityFrameworkCore.Infrastructure.IEntityReader<global::App.Comment>
+    {
+        private static readonly string[] Names =
+        [
+            "Id",
+            "<json>",
+        ];
+
+        public global::System.Collections.Generic.IReadOnlyList<string> PropertyNames => Names;
+
+        public global::App.Comment Read(global::System.Data.Common.DbDataReader reader, global::System.ReadOnlySpan<int> ordinals)
+        {
+            if (ordinals[1] >= 0)
+            {
+                return KetPsiJson.Read_App_Comment(reader.GetString(ordinals[1]));
+            }
+            var entity = new global::App.Comment();
+            if (ordinals[0] >= 0)
+            {
+                entity.Id = reader.GetInt32(ordinals[0]);
+            }
+            return entity;
+        }
     }
 
     file sealed class App_Hidden_Reader : global::KetPsi.EntityFrameworkCore.Infrastructure.IEntityReader<global::App.Hidden>
@@ -166,5 +202,113 @@ namespace KetPsi.EntityFrameworkCore.Generated
 
         [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Constructor)]
         private static extern global::App.Hidden CreateEntity();
+    }
+
+    [global::System.CodeDom.Compiler.GeneratedCode("KetPsi.EntityFrameworkCore.Generator", null)]
+    file static class KetPsiJson
+    {
+        public static global::App.Comment Read_App_Comment(string json)
+        {
+            var reader = new global::System.Text.Json.Utf8JsonReader(global::System.Text.Encoding.UTF8.GetBytes(json));
+            reader.Read();
+            return Object_App_Comment(ref reader);
+        }
+
+        public static global::System.Collections.Generic.List<global::App.Comment> ReadList_App_Comment(string json)
+        {
+            var reader = new global::System.Text.Json.Utf8JsonReader(global::System.Text.Encoding.UTF8.GetBytes(json));
+            reader.Read();
+            return Array_App_Comment(ref reader);
+        }
+
+        private static global::System.Collections.Generic.List<global::App.Comment> Array_App_Comment(ref global::System.Text.Json.Utf8JsonReader reader)
+        {
+            var items = new global::System.Collections.Generic.List<global::App.Comment>();
+            if (reader.TokenType != global::System.Text.Json.JsonTokenType.StartArray)
+            {
+                reader.Skip();
+                return items;
+            }
+            while (reader.Read() && reader.TokenType != global::System.Text.Json.JsonTokenType.EndArray)
+            {
+                items.Add(Object_App_Comment(ref reader));
+            }
+            return items;
+        }
+
+        private static global::App.Comment Object_App_Comment(ref global::System.Text.Json.Utf8JsonReader reader)
+        {
+            if (reader.TokenType != global::System.Text.Json.JsonTokenType.StartObject)
+            {
+                reader.Skip();
+                return default!;
+            }
+            var value = new global::App.Comment();
+            while (reader.Read() && reader.TokenType == global::System.Text.Json.JsonTokenType.PropertyName)
+            {
+                var name = reader.GetString();
+                reader.Read();
+                switch (name)
+                {
+                    case "Id":
+                        value.Id = reader.GetInt32();
+                        break;
+                    default:
+                        reader.Skip();
+                        break;
+                }
+            }
+            return value;
+        }
+
+    }
+
+    file sealed class App_Article_Author_Navigation : global::KetPsi.EntityFrameworkCore.Infrastructure.INavigationAccessor
+    {
+        public global::System.Type EntityType => typeof(global::App.Article);
+
+        public string NavigationName => "Author";
+
+        public void SetReference(object entity, object? value)
+        {
+            ((global::App.Article)entity).Author = (global::App.Author)value!;
+        }
+
+        public void EnsureCollection(object entity)
+        {
+            throw new global::System.NotSupportedException("App.Article.Author is not a collection.");
+        }
+
+        public void AddToCollection(object entity, object item)
+        {
+            throw new global::System.NotSupportedException("App.Article.Author is not a collection.");
+        }
+    }
+
+    file sealed class App_Article_Comments_Navigation : global::KetPsi.EntityFrameworkCore.Infrastructure.INavigationAccessor
+    {
+        public global::System.Type EntityType => typeof(global::App.Article);
+
+        public string NavigationName => "Comments";
+
+        public void SetReference(object entity, object? value)
+        {
+            throw new global::System.NotSupportedException("App.Article.Comments cannot be set.");
+        }
+
+        public void EnsureCollection(object entity)
+        {
+            var target = (global::App.Article)entity;
+            if (target.Comments is null)
+            {
+                target.Comments = new global::System.Collections.Generic.List<global::App.Comment>();
+            }
+        }
+
+        public void AddToCollection(object entity, object item)
+        {
+            EnsureCollection(entity);
+            ((global::System.Collections.Generic.ICollection<global::App.Comment>)((global::App.Article)entity).Comments!).Add((global::App.Comment)item);
+        }
     }
 }

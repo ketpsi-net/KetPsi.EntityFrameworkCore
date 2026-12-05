@@ -537,10 +537,46 @@ Same behavior as EF Core:
   Cat)!.Toy)`, `((Dog)a).Collars.Select(...).ToList()`) and `SelectMany(a => ((Dog)a).Collars, ...)`. Rows of other
   types get no related entities, a reference read through it is null for them, and a collection is empty. A
   derived reference is joined with `LEFT JOIN` even when it is required, as rows of other types have none.
+- Complex types (`ComplexProperty`, classes and structs, nested too) and owned types in the owner's table
+  (`OwnsOne` without `ToJson`) work as in EF Core: their members are columns of the owner's row, named with their
+  path (`Home_City`, `Home_Country_Code`). Filter, order, group by, project and `ExecuteUpdate` through them
+  (`c.Home.Country.Code == "FR"`, `c.Balance.Amount`, `Select(c => c.Home)`, `SetProperty(c => c.Home.City, ...)`),
+  through navigations too (`s.Customer.Home.City`). An optional owned object is null when one of its required
+  columns is (`c.Work == null`). Tracking queries track owned objects as entries of their own and mark the navigation
+  loaded; complex values are part of their owner. Projecting an owned object on its own in a tracking query throws
+  EF Core's "owned entities cannot be tracked without their owner"; use `AsNoTracking()`.
+  - A tracking query of complex members (`Select(c => c.Home)`) tracks nothing, as on EF Core 10 and later; EF Core 9
+    tracks the whole owner.
+- Owned collections in a table of their own (`OwnsMany` without `ToJson`) load with their owner wherever it is read,
+  as in EF Core, without an `Include`: one more statement per query by the owners' keys, ordered by key. In
+  conditions (`c.Phones.Any(...)`, `Count`), projections (`c.Phones.Where(...).Select(p => p.Number).ToList()`) and
+  `SelectMany(c => c.Phones, ...)` they work like collection navigations. Tracking queries track the owned elements
+  with their owner; projecting them on their own in a tracking query throws EF Core's "owned entities cannot be
+  tracked without their owner".
+- JSON columns work as in EF Core: owned types and owned collections with `ToJson()`, owned collections nested in
+  them, and on EF Core 10 and later complex types and complex collections with `ToJson()`. The document is read with
+  the row and parsed by generated code (no reflection, Native AOT safe). A member is read with `JSON_VALUE`
+  (`c.Prefs!.Theme == "dark"`, ordering, projection), a missing object is a null document (`c.Prefs == null`), and a
+  collection is queried with `OPENJSON` (`c.Visits.Any(v => v.Pages > 3)`, `Count`, `c.Prefs!.Alerts.Any(...)`).
+  Tracking queries track owned JSON objects and elements as EF Core does (keyed by the owner, elements numbered from
+  1). A JSON object projected on its own works without tracking (`Select(c => c.Prefs)`); with tracking an owned one
+  throws EF Core 10's message (EF Core 9 words it differently).
+- Primitive collections (`List<string>`, `int[]`), which EF Core stores as JSON arrays, are read by generated code
+  and queried with `OPENJSON` as in EF Core: `c.Tags.Contains(tag)`, `c.Scores.Any(s => s > 5)`,
+  `c.Tags.Any(t => list.Contains(t))`, `c.Tags.Count`, `c.Scores.Length`, `Count(predicate)`. Not supported yet:
+  indexing (`c.Scores[0]`), `Sum`/`Min`/`Max` of the values, and projecting a filtered primitive collection.
+  - `ExecuteUpdate` sets a member of a complex type stored as JSON with `JSON_MODIFY` (EF Core 10 and later), the
+    members of one document in one assignment; a member of an owned type stored as JSON throws, as EF Core can't
+    update it either.
+  - Not supported yet: indexing a JSON collection (`c.Visits[0]`), projecting a filtered JSON collection
+    (`c.Visits.Where(...).Select(...).ToList()`), querying objects nested in JSON collection elements, and custom
+    JSON property names (`HasJsonPropertyName`) when reading.
+  - Not supported yet: a whole complex struct as a projected value (`Select(c => c.Balance)`; select its members),
+    aggregates of complex members inside `GroupBy` (`g.Sum(c => c.Balance.Amount)`, KP2011), complex equality
+    (`c.Home == address`, KP2002), and complex types of derived types of a hierarchy.
 - Not supported yet: converters on class types other than `string` and `byte[]`, on a non-generic
-  `Property("Name")`, and in `DefaultTypeMapping` for `SqlQuery` (KP3002); owned/complex types and JSON columns
-  (KP3003), table-per-type and table-per-concrete-type inheritance, entities not mapped to a table (views count as
-  unsupported). `SqlQuery<T>` applies no
+  `Property("Name")`, and in `DefaultTypeMapping` for `SqlQuery` (KP3002); table-per-type and table-per-concrete-type inheritance,
+  entities not mapped to a table (views count as unsupported). `SqlQuery<T>` applies no
   converters, so a result or property only a converter can store is KP1004.
 - Query filters (`HasQueryFilter`) are translated at build time with the same predicate rules (KP3005 otherwise) and
   always apply unless `IgnoreQueryFilters()` is used. Values read from the context (for example a tenant id field)

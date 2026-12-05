@@ -10,6 +10,16 @@ namespace KetPsi.EntityFrameworkCore.Generator.Model;
 /// The properties that can be navigations: references to classes and collections of them. Which ones EF Core maps
 /// is decided at runtime from the model, so accessors are generated for every candidate of an included entity.
 /// </param>
+/// <param name="Nested">
+/// The properties that can be complex types or owned types stored in the entity's row: classes and structs that are
+/// not scalars or collections. Which ones EF Core maps is decided at runtime from the model.
+/// </param>
+/// <param name="OwnedCollections">
+/// How to read the element types of its collection navigations, which can be owned collections: EF Core loads those
+/// with their owner, so they need readers without being entities of their own. Elements that are entities are skipped.
+/// </param>
+/// <param name="NestedCollections">The collection navigations whose elements can be stored as a JSON array.</param>
+/// <param name="PrimitiveCollections">The collections of scalars, which EF Core stores as JSON arrays.</param>
 /// <param name="IsAbstract">
 /// Whether the type is abstract: the base of a hierarchy whose derived entities are read instead, or an error when no
 /// entity derives from it.
@@ -21,7 +31,11 @@ internal sealed record EntityShape(
     EquatableArray<PropertyShape> Properties,
     EquatableArray<DiagnosticInfo> Diagnostics,
     EquatableArray<NavigationShape> Navigations = default,
-    bool IsAbstract = false)
+    bool IsAbstract = false,
+    EquatableArray<NestedShape> Nested = default,
+    EquatableArray<EntityShape> OwnedCollections = default,
+    EquatableArray<NestedCollectionShape> NestedCollections = default,
+    EquatableArray<PrimitiveCollectionShape> PrimitiveCollections = default)
 {
     /// <summary>Whether a reader can be generated: the entity can be constructed and every property read.</summary>
     public bool CanRead => Construction != Construction.None && Diagnostics.Count == 0;
@@ -72,6 +86,48 @@ internal sealed record PropertyShape(
     string? ValueTypeName,
     bool CanBeNull,
     Setter Setter);
+
+/// <summary>
+/// A property that can be a complex type or an owned type stored in its owner's row, and how a reader builds it: from
+/// the owner's columns named with its path, such as <c>Home.City</c>.
+/// </summary>
+/// <param name="Name">The property name.</param>
+/// <param name="TypeName">The fully qualified type, without nullable annotation.</param>
+/// <param name="DeclaringTypeName">The fully qualified type that declares the setter, used by accessor signatures.</param>
+/// <param name="IsValueType">Whether the type is a struct, which is built in a local and assigned whole.</param>
+/// <param name="Setter">How the reader assigns the property.</param>
+/// <param name="Properties">Its scalar properties the reader sets.</param>
+/// <param name="Nested">The complex or owned objects nested in it.</param>
+/// <param name="Collections">The collections of objects in it, which a JSON document stores as arrays.</param>
+internal sealed record NestedShape(
+    string Name,
+    string TypeName,
+    string DeclaringTypeName,
+    bool IsValueType,
+    Setter Setter,
+    EquatableArray<PropertyShape> Properties,
+    EquatableArray<NestedShape> Nested,
+    EquatableArray<NestedCollectionShape> Collections = default);
+
+/// <summary>A collection of scalars, such as <c>List&lt;string&gt;</c>, which EF Core stores as a JSON array.</summary>
+/// <param name="Name">The property name, which is also its column's.</param>
+/// <param name="TypeName">The fully qualified collection type.</param>
+/// <param name="DeclaringTypeName">The fully qualified type that declares the setter, used by accessor signatures.</param>
+/// <param name="Element">How to read an element, as the property <c>value</c>.</param>
+/// <param name="CreateTypeName">The collection type to construct and fill, or <see langword="null"/> for an array.</param>
+/// <param name="Setter">How the reader assigns the collection.</param>
+internal sealed record PrimitiveCollectionShape(
+    string Name, string TypeName, string DeclaringTypeName, PropertyShape Element, string? CreateTypeName, Setter Setter);
+
+/// <summary>A collection of objects that can be stored as a JSON array: an owned or complex collection.</summary>
+/// <param name="Name">The property name.</param>
+/// <param name="DeclaringTypeName">The fully qualified type that declares the setter, used by accessor signatures.</param>
+/// <param name="TypeName">The fully qualified collection type.</param>
+/// <param name="CreateTypeName">The collection type to construct, or <see langword="null"/> when none can be.</param>
+/// <param name="Setter">How the reader assigns the collection; <see cref="Setter.None"/> adds to the existing one.</param>
+/// <param name="Element">How to read an element.</param>
+internal sealed record NestedCollectionShape(
+    string Name, string DeclaringTypeName, string TypeName, string? CreateTypeName, Setter Setter, NestedShape Element);
 
 /// <summary>A property that can be a navigation, and how a generated accessor reads and sets it.</summary>
 /// <param name="Name">The property name.</param>
@@ -124,4 +180,7 @@ internal enum Setter
 
     /// <summary>A setter the generated code cannot call directly, called through <c>UnsafeAccessor</c>.</summary>
     Accessor,
+
+    /// <summary>No setter: a collection is read through its getter and added to.</summary>
+    None,
 }

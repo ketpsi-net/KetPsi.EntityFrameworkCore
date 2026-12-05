@@ -271,6 +271,132 @@ public sealed class Puppy : Dog
     public int AgeWeeks { get; set; }
 }
 
+/// <summary>A complex type with a nested complex type, stored in its owner's columns (Home_City, Home_Country_Code).</summary>
+public sealed class Address
+{
+    public string Street { get; set; } = "";
+
+    public string City { get; set; } = "";
+
+    public Country Country { get; set; } = new();
+}
+
+public sealed class Country
+{
+    public string Code { get; set; } = "";
+
+    public string Name { get; set; } = "";
+}
+
+/// <summary>A complex struct.</summary>
+public struct Money
+{
+    public decimal Amount { get; set; }
+
+    public string Currency { get; set; }
+}
+
+/// <summary>An optional owned type in its owner's table (Work_City, Work_Floor), tracked as an entry of its own.</summary>
+public sealed class Location
+{
+    public string City { get; set; } = "";
+
+    public int Floor { get; set; }
+}
+
+/// <summary>An owned collection in a table of its own, loaded with its owner.</summary>
+public sealed class Phone
+{
+    public string Number { get; set; } = "";
+
+    public string Kind { get; set; } = "";
+}
+
+/// <summary>An owned type stored as JSON, with an owned collection nested in it.</summary>
+public sealed class Prefs
+{
+    public string Theme { get; set; } = "";
+
+    public int Size { get; set; }
+
+    public List<Alert> Alerts { get; set; } = [];
+}
+
+public sealed class Alert
+{
+    public string Name { get; set; } = "";
+
+    public bool On { get; set; }
+}
+
+/// <summary>An owned collection stored as JSON.</summary>
+public sealed class Visit
+{
+    public DateTime At { get; set; }
+
+    public int Pages { get; set; }
+}
+
+#if NET10_0_OR_GREATER
+/// <summary>A complex type stored as JSON (EF Core 10 and later).</summary>
+public sealed class Geo
+{
+    public double Lat { get; set; }
+
+    public double Lng { get; set; }
+}
+
+/// <summary>A complex collection stored as JSON (EF Core 10 and later).</summary>
+public sealed class Note
+{
+    public string Text { get; set; } = "";
+
+    public int Stars { get; set; }
+}
+#endif
+
+public sealed class Customer
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public Address Home { get; set; } = new();
+
+    public Money Balance { get; set; }
+
+    public Location? Work { get; set; }
+
+    public List<Phone> Phones { get; set; } = [];
+
+    public Prefs? Prefs { get; set; }
+
+    public List<Visit> Visits { get; set; } = [];
+
+    /// <summary>Primitive collections, stored as JSON arrays.</summary>
+    public List<string> Labels { get; set; } = [];
+
+    public int[] Scores { get; set; } = [];
+#if NET10_0_OR_GREATER
+
+    public Geo Geo { get; set; } = new();
+
+    public List<Note> Notes { get; set; } = [];
+#endif
+}
+
+/// <summary>A complex property of an entity that has a navigation to another entity with one.</summary>
+public sealed class Shipment
+{
+    public int Id { get; set; }
+
+    public int CustomerId { get; set; }
+
+    public Customer Customer { get; set; } = null!;
+
+    public Address ShipTo { get; set; } = new();
+}
+
 /// <summary>A cat's toy.</summary>
 public sealed class Toy
 {
@@ -334,6 +460,10 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
     public DbSet<Toy> Toys => Set<Toy>();
 
     public DbSet<Collar> Collars => Set<Collar>();
+
+    public DbSet<Customer> Customers => Set<Customer>();
+
+    public DbSet<Shipment> Shipments => Set<Shipment>();
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
@@ -495,6 +625,59 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             c.ToTable("Collars", "diff");
             c.Property(x => x.Id).ValueGeneratedNever();
             c.Property(x => x.Color).HasMaxLength(10);
+        });
+        modelBuilder.Entity<Customer>(c =>
+        {
+            c.ToTable("Customers", "diff");
+            c.Property(x => x.Id).ValueGeneratedNever();
+            c.Property(x => x.Name).HasMaxLength(20);
+            c.ComplexProperty(x => x.Home, h =>
+            {
+                h.Property(a => a.City).HasMaxLength(20);
+                h.Property(a => a.Street).HasMaxLength(20);
+                h.ComplexProperty(a => a.Country, n =>
+                {
+                    n.Property(x => x.Code).HasMaxLength(2);
+                    n.Property(x => x.Name).HasMaxLength(20);
+                });
+            });
+            c.ComplexProperty(x => x.Balance, b =>
+            {
+                b.Property(m => m.Amount).HasPrecision(10, 2);
+                b.Property(m => m.Currency).HasMaxLength(3);
+            });
+            c.OwnsOne(x => x.Work, w => w.Property(l => l.City).HasMaxLength(20));
+            c.OwnsMany(x => x.Phones, p =>
+            {
+                p.ToTable("Phones", "diff");
+                p.Property(x => x.Number).HasMaxLength(10);
+                p.Property(x => x.Kind).HasMaxLength(10);
+            });
+            c.OwnsOne(x => x.Prefs, p =>
+            {
+                p.ToJson();
+                p.OwnsMany(x => x.Alerts);
+            });
+            c.OwnsMany(x => x.Visits, v => v.ToJson());
+#if NET10_0_OR_GREATER
+            c.ComplexProperty(x => x.Geo, g => g.ToJson());
+            c.ComplexCollection(x => x.Notes, n => n.ToJson());
+#endif
+        });
+        modelBuilder.Entity<Shipment>(s =>
+        {
+            s.ToTable("Shipments", "diff");
+            s.Property(x => x.Id).ValueGeneratedNever();
+            s.ComplexProperty(x => x.ShipTo, h =>
+            {
+                h.Property(a => a.City).HasMaxLength(20);
+                h.Property(a => a.Street).HasMaxLength(20);
+                h.ComplexProperty(a => a.Country, n =>
+                {
+                    n.Property(x => x.Code).HasMaxLength(2);
+                    n.Property(x => x.Name).HasMaxLength(20);
+                });
+            });
         });
         modelBuilder.Entity<Puppy>();
     }

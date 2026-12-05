@@ -211,11 +211,13 @@ internal sealed class SqlBuilder
     /// </param>
     /// <param name="dialect">The database dialect.</param>
     /// <param name="filtersFor">The query filters to apply to an entity, already resolved against the context.</param>
+    /// <param name="bindEntity">Binds the entities of the children's owned collections, which load with them.</param>
     public static IncludeStatement BuildCollection(
         IncludeBranch branch,
         IReadOnlyCollection<IReadOnlyList<object?>> parentKeys,
         ISqlDialect dialect,
-        Func<BoundEntity, IReadOnlyList<ResolvedQueryFilter>> filtersFor)
+        Func<BoundEntity, IReadOnlyList<ResolvedQueryFilter>> filtersFor,
+        Func<Type, BoundEntity>? bindEntity = null)
     {
         ArgumentNullException.ThrowIfNull(branch);
         ArgumentNullException.ThrowIfNull(parentKeys);
@@ -232,7 +234,8 @@ internal sealed class SqlBuilder
         }
 
         var entity = branch.Target.Entity;
-        var builder = new SqlBuilder(entity, dialect, filtersFor(entity), filtersFor, bindEntity: null, branch.Target);
+        // The children's own owned collections load with them, which binds their entities.
+        var builder = new SqlBuilder(entity, dialect, filtersFor(entity), filtersFor, bindEntity, branch.Target);
         builder.Apply(new RootNode(entity.ClrType));
 
         // A many-to-many navigation's targets are matched through its join entity, whose rows are selected after them.
@@ -1228,11 +1231,38 @@ internal sealed class SqlBuilder
     private List<string> Assignments(IReadOnlyList<UpdateSetter> setters)
     {
         var assignments = new List<string>(setters.Count);
+        var documents = new Dictionary<string, (int Index, string Sql)>(StringComparer.Ordinal);
         foreach (var setter in setters)
         {
             var property = _entity.GetProperty(setter.PropertyName);
             var value = RenderEntityValue(setter.Value, setter.Values, property);
-            assignments.Add(Column(property, State.Alias) + " = " + (value.IsNull ? "NULL" : value.Sql));
+            var sql = value.IsNull ? "NULL" : value.Sql;
+            if (property.JsonPath is not { } path)
+            {
+                assignments.Add(Column(property, State.Alias) + " = " + sql);
+                continue;
+            }
+
+            // A member of a complex type stored as JSON is set in its document, as EF Core 10 sets it; the members of one
+            // document are set in one assignment. EF Core can't update an owned type stored as JSON.
+            if (_entity.Json.SelectMany(static j => j.SelfAndDescendants).Any(j => j.IsOwned && j.Members.Contains(property)))
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.UpdateOfOwnedJson, setter.PropertyName));
+            }
+
+            var column = State.Alias + "." + _dialect.QuoteIdentifier(property.ColumnName);
+            var current = documents.TryGetValue(property.ColumnName, out var document) ? document.Sql : column;
+            var modified = "JSON_MODIFY(" + current + ", '" + path.Replace("'", "''", StringComparison.Ordinal) + "', " + sql + ")";
+            if (documents.ContainsKey(property.ColumnName))
+            {
+                documents[property.ColumnName] = (document.Index, modified);
+                assignments[document.Index] = column + " = " + modified;
+            }
+            else
+            {
+                documents.Add(property.ColumnName, (assignments.Count, modified));
+                assignments.Add(column + " = " + modified);
+            }
         }
 
         return assignments;
@@ -1344,6 +1374,15 @@ internal sealed class SqlBuilder
             AddEntity(Append(path, branch.Navigation.PathName), branch.Target, segment, branch.Navigation, columns, offsets);
         }
 
+        // Owned collections load with their owner, as EF Core loads them, unless an include already loads them.
+        foreach (var owned in target.Entity.Navigations)
+        {
+            if (owned.IsOwned && owned.IsCollection && !(includes?.Branches.Any(b => ReferenceEquals(b.Navigation, owned)) ?? false))
+            {
+                _collections.Add(new CollectionLoad(segment, new IncludeBranch(owned, new IncludeTree(Bind(owned.TargetClrType)))));
+            }
+        }
+
         return segment;
     }
 
@@ -1355,7 +1394,7 @@ internal sealed class SqlBuilder
     {
         // A type test resolves to new templates, which are bound each time rather than cached by instance.
         var expanded = ExpandNavigationChecks(template);
-        if (ReferenceEquals(expanded, template) && TemplateNames(template).All(_entity.HasProperty))
+        if (ReferenceEquals(expanded, template) && TemplateNames(template).All(n => _entity.HasProperty(n) && _entity.FindJson(n) is null))
         {
             return RenderPredicate(_entity.BindPredicate(template), values, negated: false, State.Alias);
         }
@@ -1378,7 +1417,7 @@ internal sealed class SqlBuilder
     private SqlValue RenderEntityValue(ValueTemplate template, IReadOnlyList<object?> values, BoundProperty? hint = null)
     {
         var expanded = ExpandNavigationChecks(template);
-        if (ReferenceEquals(expanded, template) && ValueNames(template).All(_entity.HasProperty))
+        if (ReferenceEquals(expanded, template) && ValueNames(template).All(n => _entity.HasProperty(n) && _entity.FindJson(n) is null))
         {
             return RenderValue(_entity.BindValue(template), values, ColumnsAt(State.Alias), hint);
         }
@@ -1466,6 +1505,15 @@ internal sealed class SqlBuilder
                         string.Format(CultureInfo.InvariantCulture, ExceptionMessages.LeftJoinKeyless, joined.ClrType)))
                     .Select(key => (PredicateTemplate)new NullCheckTemplate(nullCheck.PropertyName + "." + key.Name, nullCheck.IsNull))
                     .Aggregate((left, right) => nullCheck.IsNull ? new OrTemplate(left, right) : new AndTemplate(left, right));
+            case NullCheckTemplate nullCheck when JsonAt(nullCheck.PropertyName) is var (jsonOwner, json) && !json.IsCollection && json.Path.IndexOf('.') < 0:
+                // An object stored as JSON is missing when its document is null.
+                return new NullCheckTemplate((jsonOwner.Length == 0 ? "" : jsonOwner + ".") + json.Container.Name, nullCheck.IsNull);
+            case NullCheckTemplate nullCheck when NestedAt(nullCheck.PropertyName) is var (owner, nested):
+                // An optional object is missing when one of its required columns is null, as EF Core tests it.
+                var prefix = owner.Length == 0 ? "" : owner + ".";
+                return (nested.Presence.Count > 0 ? nested.Presence : nested.AllProperties.Take(1))
+                    .Select(PredicateTemplate (p) => new NullCheckTemplate(prefix + p.Name, nullCheck.IsNull))
+                    .Aggregate((left, right) => nullCheck.IsNull ? new OrTemplate(left, right) : new AndTemplate(left, right));
             case NullCheckTemplate nullCheck when NavigationAt(nullCheck.PropertyName) is var (_, navigation):
                 return navigation.TargetKey
                     .Select(key => nullCheck.PropertyName + "." + key)
@@ -1529,6 +1577,77 @@ internal sealed class SqlBuilder
         }
     }
 
+    /// <summary>
+    /// The complex or owned object a path ends with and the navigation path of the entity whose row stores it, such as
+    /// <c>("Customer", Home)</c> for <c>Customer.Home</c>; null for anything else.
+    /// </summary>
+    private (string OwnerPath, BoundNested Nested)? NestedAt(string path)
+    {
+        if (IsOuterName(path) || JoinNode.IsJoinPath(path))
+        {
+            return null;
+        }
+
+        var names = path.Split('.');
+        var entity = _entity;
+        for (var i = 0; i < names.Length; i++)
+        {
+            if (i == 0 && _joined.TryGetValue(names[0], out var joined))
+            {
+                entity = joined;
+                continue;
+            }
+
+            if (entity.FindNested(string.Join(".", names[i..])) is { } nested)
+            {
+                return (string.Join(".", names[..i]), nested);
+            }
+
+            if (entity.FindNested(names[i]) is not null || entity.HasProperty(names[i]))
+            {
+                return null;
+            }
+
+            entity = Bind(entity.GetNavigation(names[i]).TargetClrType);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The navigation path and the property a property path reads, such as <c>("Customer", "Home.City")</c> for
+    /// <c>Customer.Home.City</c>: the property can be a complex or owned object's, named with its path.
+    /// </summary>
+    private (string NavigationPath, string Property) SplitPropertyPath(string path)
+    {
+        var names = path.Split('.');
+        var entity = _entity;
+        for (var i = 0; i < names.Length - 1; i++)
+        {
+            if (i == 0 && _joined.TryGetValue(names[0], out var joined))
+            {
+                entity = joined;
+                continue;
+            }
+
+            var rest = string.Join(".", names[i..]);
+            if (entity.HasProperty(rest))
+            {
+                return (string.Join(".", names[..i]), rest);
+            }
+
+            if (entity.FindNested(names[i]) is not null)
+            {
+                break;
+            }
+
+            entity = Bind(entity.GetNavigation(names[i]).TargetClrType);
+        }
+
+        var dot = path.LastIndexOf('.');
+        return dot < 0 ? (RootPath, path) : (path[..dot], path[(dot + 1)..]);
+    }
+
     /// <summary>The navigation a path ends with and the path of the entity that has it, or null when it ends with a property.</summary>
     private (string ParentPath, BoundNavigation Navigation)? NavigationAt(string path)
     {
@@ -1546,7 +1665,9 @@ internal sealed class SqlBuilder
         var parentPath = dot < 0 ? RootPath : path[..dot];
         var parent = EntityAt(parentPath);
         var name = path[(dot + 1)..];
-        return parent.HasProperty(name) ? null : (parentPath, parent.GetNavigation(name));
+        return parent.HasProperty(name) || parent.FindNested(name) is not null || parent.FindJson(name) is not null
+            ? null
+            : (parentPath, parent.GetNavigation(name));
     }
 
     /// <summary>The entity a navigation path reaches, without joining it; the path can start at a joined entity.</summary>
@@ -1556,7 +1677,9 @@ internal sealed class SqlBuilder
         var names = path.Length == 0 ? [] : path.Split('.');
         for (var i = 0; i < names.Length; i++)
         {
-            entity = i == 0 && _joined.TryGetValue(names[0], out var joined) ? joined : Bind(entity.GetNavigation(names[i]).TargetClrType);
+            entity = i == 0 && _joined.TryGetValue(names[0], out var joined)
+                ? joined
+                : entity.FindNested(names[i]) is { } nested ? entity.NestedView(nested) : Bind(entity.GetNavigation(names[i]).TargetClrType);
         }
 
         return entity;
@@ -1574,15 +1697,13 @@ internal sealed class SqlBuilder
             return OuterBuilder(path).ResolvePath(path[1..]);
         }
 
-        var dot = path.LastIndexOf('.');
-        if (dot < 0)
+        var (navigationPath, name) = SplitPropertyPath(path);
+        if (navigationPath.Length == 0)
         {
-            var property = _entity.GetProperty(path);
+            var property = _entity.GetProperty(name);
             return (RootColumn(property, State.Alias), property);
         }
 
-        var navigationPath = path[..dot];
-        var name = path[(dot + 1)..];
         if (NavigationAt(navigationPath) is var (parentPath, navigation)
             && navigation is { IsOnDependent: true, IsCollection: false }
             && IndexOf(navigation.TargetKey, name) is >= 0 and var index
@@ -1614,9 +1735,9 @@ internal sealed class SqlBuilder
     /// <summary>The column a property path reads, joining the navigations it goes through.</summary>
     private SqlColumn ResolveColumn(string path)
     {
-        var dot = path.LastIndexOf('.');
-        var target = GetTarget(dot < 0 ? RootPath : path[..dot], entity: null);
-        return RootColumn(target.Entity.GetProperty(path[(dot + 1)..]), target.Alias);
+        var (navigationPath, name) = SplitPropertyPath(path);
+        var target = GetTarget(navigationPath, entity: null);
+        return RootColumn(target.Entity.GetProperty(name), target.Alias);
     }
 
     /// <summary>
@@ -1643,6 +1764,23 @@ internal sealed class SqlBuilder
         var dot = path.LastIndexOf('.');
         var parent = GetTarget(dot < 0 ? RootPath : path[..dot], entity: null);
         var name = path[(dot + 1)..];
+
+        // An object stored as JSON is read from its document, as an entity of its own.
+        if (parent.Entity.FindJson(name) is { IsCollection: false } json && json.Path.IndexOf('.') < 0)
+        {
+            var document = new JoinTarget(parent.Alias, parent.Entity.JsonView(json), AlwaysExists: false);
+            State.Targets.Add(path, document);
+            return document;
+        }
+
+        // A complex or owned object is in its owner's row: the owner's table, read as an entity of its own.
+        if (parent.Entity.FindNested(name) is { } nested)
+        {
+            var view = new JoinTarget(parent.Alias, parent.Entity.NestedView(nested), parent.AlwaysExists && nested.Presence.Count == 0);
+            State.Targets.Add(path, view);
+            return view;
+        }
+
         var navigation = parent.Entity.GetNavigation(name);
         if (navigation.IsCollection)
         {
@@ -2352,6 +2490,11 @@ internal sealed class SqlBuilder
         }
 
         var path = collection.NavigationPath;
+        if (JsonAt(path) is var (ownerPath, json) && json.IsCollection)
+        {
+            return RenderJsonSubquery(GetTarget(ownerPath, entity: null), json, collection, values, projection);
+        }
+
         var dot = path.LastIndexOf('.');
         var parent = GetTarget(dot < 0 ? RootPath : path[..dot], entity: null);
         var name = path[(dot + 1)..];
@@ -2410,6 +2553,63 @@ internal sealed class SqlBuilder
 
         var select = projection(inner);
         return "SELECT " + select + " FROM " + RenderFrom(state);
+    }
+
+    /// <summary>
+    /// The subquery on the elements of a collection stored as JSON, as EF Core writes it: <c>OPENJSON</c> of the document
+    /// with a column for each property of the element, filtered by the collection's condition.
+    /// </summary>
+    private string RenderJsonSubquery(JoinTarget owner, BoundJson json, CollectionTemplate collection, IReadOnlyList<object?> values, Func<SqlBuilder, string> projection)
+    {
+        var element = owner.Entity.JsonView(json);
+        var source = _dialect.JsonRows(
+            Column(json.Container, owner.Alias), json.JsonPath, [.. json.Members.Select(static m => (BoundJson.ElementColumn(m), m.StoreType, m.JsonPath!))]);
+        var inner = new SqlBuilder(this, element);
+        var state = inner._state = new SelectState(source, NextAlias());
+        if (collection.Predicate is { } predicate)
+        {
+            state.Predicates.Add(inner.RenderEntityPredicate(predicate, values));
+        }
+
+        var select = projection(inner);
+        return "SELECT " + select + " FROM " + RenderFrom(state);
+    }
+
+    /// <summary>
+    /// The object or collection stored as JSON a path ends with, and the navigation path of the entity whose row stores
+    /// it, such as <c>("", Visits)</c> for <c>Visits</c>; null for anything else.
+    /// </summary>
+    private (string OwnerPath, BoundJson Json)? JsonAt(string path)
+    {
+        if (IsOuterName(path) || JoinNode.IsJoinPath(path))
+        {
+            return null;
+        }
+
+        var names = path.Split('.');
+        var entity = _entity;
+        for (var i = 0; i < names.Length; i++)
+        {
+            if (i == 0 && _joined.TryGetValue(names[0], out var joined))
+            {
+                entity = joined;
+                continue;
+            }
+
+            if (entity.FindJson(string.Join(".", names[i..])) is { } json)
+            {
+                return (string.Join(".", names[..i]), json);
+            }
+
+            if (entity.FindJson(names[i]) is not null || entity.FindNested(names[i]) is not null || entity.HasProperty(names[i]))
+            {
+                return null;
+            }
+
+            entity = Bind(entity.GetNavigation(names[i]).TargetClrType);
+        }
+
+        return null;
     }
 
     /// <summary>Whether a name reads the row a collection navigation starts from, such as <c>^MinRating</c>.</summary>
@@ -2759,7 +2959,11 @@ internal sealed class SqlBuilder
     private SqlColumn RootColumn(BoundProperty property, string alias)
         => new(Column(property, alias), property.ColumnName, Converted: property.Converter is null ? null : property);
 
-    private string Column(BoundProperty property, string alias) => alias + "." + _dialect.QuoteIdentifier(property.ColumnName);
+    // A property of an object stored as JSON is read from its document, as EF Core reads it.
+    private string Column(BoundProperty property, string alias)
+        => property.JsonPath is { } path
+            ? _dialect.JsonValue(alias + "." + _dialect.QuoteIdentifier(property.ColumnName), path, property.StoreType)
+            : alias + "." + _dialect.QuoteIdentifier(property.ColumnName);
 
     private Func<BoundProperty, string> ColumnsAt(string alias) => property => Column(property, alias);
 

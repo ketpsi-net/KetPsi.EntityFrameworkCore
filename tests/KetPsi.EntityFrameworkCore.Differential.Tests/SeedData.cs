@@ -172,6 +172,79 @@ internal static class SeedData
         new() { Id = 3, DogId = 3, Color = "red" },
     ];
 
+    // Two customers in one city, a nested country shared by two, an optional owned work place missing for one.
+    public static IEnumerable<Customer> Customers() =>
+    [
+        Customer(1, "Ann", "Rue 1", "Paris", "FR", "France", 12.5m, "EUR", new Location { City = "Lyon", Floor = 3 }),
+        Customer(2, "Bob", "Main 2", "Berlin", "DE", "Germany", 3m, "EUR", null),
+        Customer(3, "Cid", "Rue 3", "Paris", "FR", "France", 30m, "USD", new Location { City = "Paris", Floor = 1 }),
+        Customer(4, "Dee", "Elm 4", "Bonn", "DE", "Germany", 0m, "EUR", new Location { City = "Bonn", Floor = 0 }),
+    ];
+
+    public static IEnumerable<Shipment> Shipments() =>
+    [
+        new() { Id = 1, CustomerId = 1, ShipTo = Address("Rue 1", "Paris", "FR", "France") },
+        new() { Id = 2, CustomerId = 2, ShipTo = Address("Elm 9", "Bonn", "DE", "Germany") },
+        new() { Id = 3, CustomerId = 1, ShipTo = Address("Quai 5", "Lyon", "FR", "France") },
+    ];
+
+    private static Customer Customer(int id, string name, string street, string city, string code, string country, decimal amount, string currency, Location? work)
+        => new()
+        {
+            Id = id,
+            Name = name,
+            Home = Address(street, city, code, country),
+            Balance = new Money { Amount = amount, Currency = currency },
+            Work = work,
+            Phones = id switch
+            {
+                1 => [new Phone { Number = "111", Kind = "mobile" }, new Phone { Number = "222", Kind = "home" }],
+                2 => [new Phone { Number = "333", Kind = "home" }],
+                3 => [new Phone { Number = "444", Kind = "home" }, new Phone { Number = "555", Kind = "work" }, new Phone { Number = "666", Kind = "mobile" }],
+                _ => [],
+            },
+            Prefs = id switch
+            {
+                1 => new Prefs { Theme = "dark", Size = 12, Alerts = [new Alert { Name = "mail", On = true }, new Alert { Name = "sms", On = false }] },
+                2 => new Prefs { Theme = "light", Size = 10 },
+                4 => new Prefs { Theme = "dark", Size = 9, Alerts = [new Alert { Name = "push", On = false }] },
+                _ => null,
+            },
+            Visits = id switch
+            {
+                1 => [new Visit { At = new DateTime(2025, 1, 1, 8, 30, 0), Pages = 5 }, new Visit { At = new DateTime(2025, 1, 2), Pages = 2 }],
+                2 => [new Visit { At = new DateTime(2025, 2, 1), Pages = 1 }],
+                4 => [new Visit { At = new DateTime(2025, 3, 1), Pages = 7 }],
+                _ => [],
+            },
+            Labels = id switch
+            {
+                1 => ["vip", "new"],
+                2 => ["new"],
+                3 => ["vip", "gold", "old"],
+                _ => [],
+            },
+            Scores = id switch
+            {
+                1 => [1, 9],
+                2 => [4],
+                3 => [7, 2, 5],
+                _ => [],
+            },
+#if NET10_0_OR_GREATER
+            Geo = new Geo { Lat = 40 + (id * 3.5), Lng = id * 1.25 },
+            Notes = id switch
+            {
+                1 => [new Note { Text = "good", Stars = 5 }, new Note { Text = "late", Stars = 2 }],
+                3 => [new Note { Text = "ok", Stars = 3 }],
+                _ => [],
+            },
+#endif
+        };
+
+    private static Address Address(string street, string city, string code, string country)
+        => new() { Street = street, City = city, Country = new Country { Code = code, Name = country } };
+
     public static Guid ExternalId(int id) => new($"00000000-0000-0000-0000-{id:D12}");
 
     public static int Revision(int id) => id * 10;

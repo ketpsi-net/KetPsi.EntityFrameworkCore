@@ -17,8 +17,12 @@ namespace KetPsi.EntityFrameworkCore.Binding;
 /// column, such as an enum stored as a string or a strongly typed key stored as a number; <see langword="null"/> when
 /// the column holds the CLR value itself, or an enum's underlying number.
 /// </param>
+/// <param name="JsonPath">
+/// For a property of an object stored as JSON, where it is in the document of <paramref name="ColumnName"/>, such as
+/// <c>$.Theme</c>, read with <c>JSON_VALUE</c>; <see langword="null"/> for a column.
+/// </param>
 internal sealed record BoundProperty(
-    string Name, string ColumnName, string StoreType, bool IsNullable, Type ClrType, bool IsShadow, ValueConverter? Converter = null)
+    string Name, string ColumnName, string StoreType, bool IsNullable, Type ClrType, bool IsShadow, ValueConverter? Converter = null, string? JsonPath = null)
 {
     /// <summary>The value the column holds for <paramref name="value"/>, as EF Core sends it.</summary>
     public object? ToProvider(object? value)
