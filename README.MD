@@ -40,7 +40,8 @@ Targets `net9.0`, `net10.0` and `net11.0`, each with its own EF Core major versi
 
 ## Design goals
 
-- **No new API.** Queries are ordinary EF Core LINQ; `WhereIf` is the only addition.
+- **No new API.** Queries are ordinary EF Core LINQ; the only additions are `WhereIf`, and `ToPageAsync` and query
+  batches, which run several queries in one round trip.
 - **Fail at build time.** Unsupported queries are compile errors, not runtime surprises.
 - **EF Core semantics.** Results, exceptions, tracking and null handling match EF Core; a differential test suite runs
   every query shape through both against SQL Server.
@@ -53,7 +54,8 @@ Preview. Done: filtering and ordering on properties and values computed from the
 too), `Any`, `All`, counts and aggregates of related collections, paging, terminals, `Find`,
 `ExecuteDelete`, `ExecuteUpdate`, `FromSql` and `SqlQuery`, query filters, tracking, identity resolution, `Include` / `ThenInclude`,
 `Select` (properties, reference navigations, entities and computed members), `Distinct`, `Sum` / `Average` / `Min` /
-`Max`, `GroupBy` with keys, aggregates, `HAVING` and the groups themselves, and inner `Join` in method syntax.
+`Max`, `GroupBy` with keys, aggregates, `HAVING` and the groups themselves, joins in method syntax, complex, owned and
+JSON types, and query batches (`ToPageAsync`, `CreateQueryBatch`) that run several queries in one round trip.
 
 See the [package README](./src/KetPsi.EntityFrameworkCore/README.MD) for the full support list, diagnostics and
 Native AOT notes, and [skills/ketpsi-entityframeworkcore/SKILL.md](./skills/ketpsi-entityframeworkcore/SKILL.md) for a
