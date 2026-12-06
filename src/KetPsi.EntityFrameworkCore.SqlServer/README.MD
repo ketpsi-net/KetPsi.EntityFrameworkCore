@@ -35,6 +35,8 @@ var cheap = await db.Products
 - `list.Contains(x.Property)` sends the list as one JSON parameter and reads it with `OPENJSON`, so the statement text
   does not change with the list length. This needs SQL Server 2016 or later (compatibility level 130).
 - Paging uses `OFFSET ... FETCH`; `Take` without ordering uses `TOP`.
+- Query batches and `ToPageAsync` send their statements in one command, separated by `;`, and read each result set in
+  turn. A command holds at most 2,100 parameters, so a larger batch is split into several commands.
 
 See the [KetPsi.EntityFrameworkCore README](https://github.com/ketpsi-net/KetPsi.EntityFrameworkCore) for what is
 supported, the diagnostics and the Native AOT notes.

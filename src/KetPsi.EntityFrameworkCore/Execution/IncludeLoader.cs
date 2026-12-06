@@ -75,6 +75,10 @@ internal sealed class IncludeLoader
     public ValueTask<List<T>> LoadAsync<T>(IncludeStatement statement, Func<DbDataReader, object?[], T> read, CancellationToken cancellationToken)
         => LoadAsync(statement, read, isAsync: true, cancellationToken);
 
+    /// <summary>The form of <see cref="Load(IncludeStatement)"/> that runs synchronously or not.</summary>
+    public ValueTask<List<object>> LoadAsync(IncludeStatement statement, bool isAsync, CancellationToken cancellationToken)
+        => LoadAsync(statement, QueriedEntity(statement), isAsync, cancellationToken);
+
     private static Func<DbDataReader, object?[], object> QueriedEntity(IncludeStatement statement)
     {
         var root = statement.Roots[0];

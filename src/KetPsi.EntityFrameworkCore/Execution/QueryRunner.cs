@@ -197,36 +197,39 @@ internal static class QueryRunner
 
     private static List<T> ReadRows<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(SqlQueryable<T> query, int? rowLimit)
         where T : class
-    {
-        if (PrepareIncludes(query, rowLimit) is { } included)
-        {
-            return included.Loader.Load(included.Statement).ConvertAll(static entity => (T)entity);
-        }
-
-        var rows = PrepareRows(query, rowLimit);
-        return [.. QueryExecutor.Stream(query.Context, rows.Dialect, rows.Statement, rows.Materialize)];
-    }
+        => PrepareList(query, rowLimit).Run();
 
     private static async Task<List<T>> ReadRowsAsync<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(
         SqlQueryable<T> query, int? rowLimit, CancellationToken cancellationToken)
         where T : class
+        => await PrepareList(query, rowLimit).RunAsync(isAsync: true, cancellationToken).ConfigureAwait(false);
+
+    /// <summary>Prepares reading the query's rows, at most <paramref name="rowLimit"/> of them, with their includes.</summary>
+    internal static PreparedQuery<List<T>> PrepareList<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(SqlQueryable<T> query, int? rowLimit)
+        where T : class
     {
         if (PrepareIncludes(query, rowLimit) is { } included)
         {
-            var entities = await included.Loader.LoadAsync(included.Statement, cancellationToken).ConfigureAwait(false);
-            return entities.ConvertAll(static entity => (T)entity);
+            return new PreparedQuery<List<T>>(included.Statement.Statement, async (isAsync, cancellationToken) =>
+            {
+                var entities = await included.Loader.LoadAsync(included.Statement, isAsync, cancellationToken).ConfigureAwait(false);
+                return entities.ConvertAll(static entity => (T)entity);
+            });
         }
 
         var rows = PrepareRows(query, rowLimit);
-        var result = new List<T>();
-        await foreach (var row in QueryExecutor
-            .StreamAsync(query.Context, rows.Dialect, rows.Statement, rows.Materialize, cancellationToken)
-            .ConfigureAwait(false))
-        {
-            result.Add(row);
-        }
+        var context = query.Context;
+        return new PreparedQuery<List<T>>(
+            rows.Statement,
+            (isAsync, cancellationToken) => QueryExecutor.ReadAllAsync(context, rows.Dialect, rows.Statement, rows.Materialize, isAsync, cancellationToken));
+    }
 
-        return result;
+    /// <summary>Prepares a scalar terminal, such as <c>Count</c>, <c>Any</c> or an aggregate, over the chain ending at <paramref name="tail"/>.</summary>
+    internal static PreparedQuery<object?> PrepareScalar(DbContext context, QueryNode tail, QueryTerminal terminal, SqlAggregate? aggregate = null)
+    {
+        var (_, dialect, statement) = PrepareStatement(context, tail, terminal, rowLimit: null, aggregate);
+        return new PreparedQuery<object?>(
+            statement, (isAsync, cancellationToken) => QueryExecutor.ExecuteScalarAsync(context, dialect, statement, isAsync, cancellationToken));
     }
 
     private static object? ExecuteScalar<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(SqlQueryable<T> query, QueryTerminal terminal)

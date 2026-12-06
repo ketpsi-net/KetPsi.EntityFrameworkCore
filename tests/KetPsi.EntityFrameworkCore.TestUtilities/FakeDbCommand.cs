@@ -47,7 +47,8 @@ public sealed class FakeDbCommand(FakeDbConnection connection) : DbCommand
 
     protected override DbParameter CreateDbParameter() => new SqlParameter();
 
-    protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => connection.NextRows().CreateDataReader();
+    protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
+        => connection.ResultSets.TryDequeue(out var results) ? new DataTableReader(results) : connection.NextRows().CreateDataReader();
 
     protected override void Dispose(bool disposing)
     {

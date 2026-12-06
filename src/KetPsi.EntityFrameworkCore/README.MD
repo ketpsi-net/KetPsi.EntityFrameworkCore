@@ -18,7 +18,8 @@ var page = await db.Blogs
     .ToListAsync(ct);
 ```
 
-That is the whole API: you keep writing EF Core LINQ, in method syntax. The only addition is `WhereIf`. Query syntax
+That is the whole API: you keep writing EF Core LINQ, in method syntax. The only additions are `WhereIf`, and
+`ToPageAsync` and query batches, which run several queries in one round trip. Query syntax
 (`from b in db.Blogs where ... select ...`) is a build error (KP1009), because interceptors cannot replace the calls
 the compiler makes for it.
 
@@ -56,6 +57,7 @@ targets `net9.0`, `net10.0` and `net11.0` with EF Core 9, 10 and 11; EF Core 8 i
 | Bulk delete | `ExecuteDelete` and `ExecuteDeleteAsync` after the filtering, ordering and paging operators, without loading or tracking the rows |
 | Bulk update | `ExecuteUpdate` and `ExecuteUpdateAsync` with constant, variable and computed values (`p => p.Views + 1`), on EF Core 9's expression and on EF Core 10's delegate setters, including conditional `SetProperty` calls |
 | Lookup by key | `Find` and `FindAsync`, which return a tracked entity without a query, as EF Core does |
+| Batches | `ToPage` and `ToPageAsync` (a page and the total count in one round trip), and `CreateQueryBatch()` for any queries in one round trip |
 | Terminals | `ToList`, `ToArray`, `First`, `FirstOrDefault`, `Last`, `LastOrDefault` (after an `OrderBy`, as in EF Core), `Single`, `SingleOrDefault`, `Count`, `LongCount`, `Any`, their `Async` versions, the predicate overloads, and `foreach` / `await foreach` |
 
 ### Predicates
@@ -224,6 +226,43 @@ groups themselves (`ToList`, `foreach`) reads the rows ordered by the key and gr
 with tracked elements. Keys can be computed from the row (`o => o.CreatedAt.Year`, `o => new { o.CreatedAt.Year,
 Big = o.Price > 100 }`); those groups are selected from rather than returned. Not supported yet: the group's rows inside
 a `Select` (`g.First()`, `g.ToList()`), aggregates through navigations, and constant keys.
+
+### Batches and pages
+
+`ToPageAsync` reads one page of a query and counts all of its results in one round trip:
+
+```csharp
+Page<Post> page = await db.Posts
+    .Where(p => p.BlogId == blogId)
+    .OrderByDescending(p => p.CreatedAt)
+    .ToPageAsync(pageNumber, pageSize, ct);   // page.Items, page.TotalCount, page.TotalPages
+```
+
+A query batch runs any queries together, in one command, and sets their results when it runs:
+
+```csharp
+var batch = db.CreateQueryBatch();
+var count = batch.Count(db.Posts.Where(p => p.BlogId == blogId));
+var latest = batch.ToList(db.Posts.Where(p => p.BlogId == blogId).OrderByDescending(p => p.CreatedAt).Take(5));
+var blog = batch.FirstOrDefault(db.Blogs.Where(b => b.Id == blogId));
+var top = batch.Max(db.Posts.Select(p => p.Likes));
+await batch.ExecuteAsync(ct);                  // then count.Value, latest.Value, blog.Value, top.Value
+```
+
+- **Terminals:** `ToList`, `ToArray`, `First`, `FirstOrDefault`, `Single`, `SingleOrDefault`, `Count`, `LongCount`,
+  `Any`, `Min` and `Max`, and `Sum` and `Average` of `int`, `long`, `decimal` and `double`, over entities,
+  projections, joins and groups selected from. `Execute` runs the batch synchronously.
+- **As if each query ran alone:** tracking, identity resolution, includes and query filters work as they do for the
+  query on its own, and an entity two queries read is one tracked instance. `First` of no rows and `Single` of several
+  throw from the result's `Value`, so the other results are still read.
+- **Round trips:** the statements go in one command, in the order the queries were added. Included and projected
+  collections load after it, one statement each, as they need the keys it read. A command holds at most 2,100
+  parameters on SQL Server; a larger batch is split into several commands. SQL of `FromSql` sent as written runs in a
+  command of its own.
+- **Consistency:** the statements run as written, with the connection's isolation level; begin a transaction for one
+  snapshot of the data.
+- **Not batched:** a query the generator didn't translate, such as one built in a generic repository, runs alone
+  through EF Core after the batch. One query's results can't feed another of the same batch.
 
 ## Native AOT
 

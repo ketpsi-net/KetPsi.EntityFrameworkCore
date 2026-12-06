@@ -1,6 +1,6 @@
 ---
 name: ketpsi-entityframeworkcore
-description: How to write EF Core queries that KetPsi.EntityFrameworkCore translates at build time so they run under Native AOT. Use when adding or changing LINQ queries on a DbContext in a project that references KetPsi.EntityFrameworkCore or KetPsi.EntityFrameworkCore.SqlServer, when fixing KP0xxx/KP1xxx/KP2xxx/KP3xxx build errors, using WhereIf, tracking or query filters, or preparing an EF Core app for PublishAot.
+description: How to write EF Core queries that KetPsi.EntityFrameworkCore translates at build time so they run under Native AOT. Use when adding or changing LINQ queries on a DbContext in a project that references KetPsi.EntityFrameworkCore or KetPsi.EntityFrameworkCore.SqlServer, when fixing KP0xxx/KP1xxx/KP2xxx/KP3xxx build errors, using WhereIf, ToPageAsync or query batches (several queries in one round trip), tracking or query filters, or preparing an EF Core app for PublishAot.
 ---
 
 # KetPsi.EntityFrameworkCore
@@ -500,6 +500,32 @@ Same behavior as EF Core:
 - `AsNoTrackingWithIdentityResolution()` returns one instance per key within a query and tracks nothing.
 - Keyless entities are never tracked.
 - Scalar terminals (`Count`, `Any`) never track.
+
+## Batches and pages
+
+Use these instead of running a count and a page, or several independent queries, one after another:
+
+```csharp
+Page<Post> page = await db.Posts.Where(p => p.BlogId == id).OrderBy(p => p.Id)
+    .ToPageAsync(pageNumber, pageSize, ct);        // Items, PageNumber, PageSize, TotalCount, TotalPages
+
+var batch = db.CreateQueryBatch();
+var count = batch.Count(db.Posts.Where(p => p.BlogId == id));
+var posts = batch.ToList(db.Posts.Where(p => p.BlogId == id).Include(p => p.Tags));
+var blog = batch.Single(db.Blogs.Where(b => b.Id == id));
+await batch.ExecuteAsync(ct);                       // or batch.Execute()
+use(count.Value, posts.Value, blog.Value);
+```
+
+- `pageNumber` starts at 1; order the query before `ToPageAsync`, as for `Skip`/`Take`.
+- Batch terminals: `ToList`, `ToArray`, `First(OrDefault)`, `Single(OrDefault)`, `Count`, `LongCount`, `Any`, `Min`,
+  `Max`, and `Sum`/`Average` of `int`, `long`, `decimal`, `double` (pass a `Select` of one property). Pass the query
+  without its terminal; predicates go in `Where`.
+- `result.Value` before `ExecuteAsync` throws; `First`/`Single` errors throw from `Value`, not from `ExecuteAsync`.
+  A batch runs once; queries must come from the batch's context.
+- Each query behaves as if it ran alone (tracking, includes, filters). Included and projected collections cost one more
+  round trip each, after the batch. One query can't use another's results; use a join or a subquery instead.
+- Statements run with the connection's isolation level; wrap in a transaction for a consistent snapshot.
 
 ## Entities and model
 

@@ -13,7 +13,7 @@ namespace KetPsi.EntityFrameworkCore.Query;
 /// projected from and the generated reader that builds each element. Enumerating it executes the query.
 /// </summary>
 internal sealed class ProjectedQueryable<T>(DbContext context, QueryNode tail, ProjectionReader<T> reader)
-    : IOrderedQueryable<T>, IAsyncEnumerable<T>
+    : IOrderedQueryable<T>, IAsyncEnumerable<T>, IKetPsiQuery<T>
 {
     public DbContext Context { get; } = context;
 
@@ -49,6 +49,10 @@ internal sealed class ProjectedQueryable<T>(DbContext context, QueryNode tail, P
 
     /// <summary>Returns a new query over the same context and reader whose chain ends at <paramref name="newTail"/>.</summary>
     public ProjectedQueryable<T> WithTail(QueryNode newTail) => new(Context, newTail, Reader);
+
+    IKetPsiQuery<T> IKetPsiQuery<T>.Continue(QueryNode tail) => WithTail(tail);
+
+    PreparedQuery<List<T>> IKetPsiQuery<T>.PrepareList(int? rowLimit) => ProjectionRunner.PrepareList(this, rowLimit);
 
     public IEnumerator<T> GetEnumerator() => ProjectionRunner.Enumerate(this).GetEnumerator();
 

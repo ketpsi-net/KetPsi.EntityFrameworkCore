@@ -19,6 +19,9 @@ public sealed class FakeDbConnection : DbConnection
     /// <summary>Rows for the next reader commands, one table per command, in order.</summary>
     public Queue<DataTable> RowSets { get; } = new();
 
+    /// <summary>Result sets for the next reader commands that come before <see cref="RowSets"/>, several per command.</summary>
+    public Queue<DataTable[]> ResultSets { get; } = new();
+
     internal DataTable NextRows() => RowSets.TryDequeue(out var rows) ? rows : Rows;
 
     /// <summary>The value every scalar command returns.</summary>

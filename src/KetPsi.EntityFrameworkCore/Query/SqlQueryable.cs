@@ -14,7 +14,7 @@ namespace KetPsi.EntityFrameworkCore.Query;
 /// Enumerating it, synchronously or asynchronously, executes the query.
 /// </summary>
 internal class SqlQueryable<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(DbContext context, QueryNode tail)
-    : IOrderedQueryable<T>, IAsyncEnumerable<T>
+    : IOrderedQueryable<T>, IAsyncEnumerable<T>, IKetPsiQuery<T>
     where T : class
 {
     public DbContext Context { get; } = context;
@@ -44,6 +44,10 @@ internal class SqlQueryable<[DynamicallyAccessedMembers(EntityMembers.Required)]
 
     /// <summary>Returns a new query over the same context whose chain ends at <paramref name="newTail"/>.</summary>
     public SqlQueryable<T> WithTail(QueryNode newTail) => new(Context, newTail);
+
+    IKetPsiQuery<T> IKetPsiQuery<T>.Continue(QueryNode tail) => WithTail(tail);
+
+    PreparedQuery<List<T>> IKetPsiQuery<T>.PrepareList(int? rowLimit) => QueryRunner.PrepareList(this, rowLimit);
 
     public IEnumerator<T> GetEnumerator() => QueryRunner.Enumerate(this).GetEnumerator();
 

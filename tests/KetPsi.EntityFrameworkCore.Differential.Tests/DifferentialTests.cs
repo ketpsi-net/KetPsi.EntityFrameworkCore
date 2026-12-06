@@ -908,6 +908,20 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("UpdateCustomerGeo", [1.5]);
         cases.Add("UpdateCustomerGeoComputed", []);
 #endif
+        cases.Add("PageOfBlogs", [1, 2]);
+        cases.Add("PageOfBlogs", [2, 2]);
+        cases.Add("PageOfBlogs", [50, 3]);
+        cases.Add("PageOfBlogsAsync", [1, 3]);
+        cases.Add("PageOfBlogsAsync", [2, 3]);
+        cases.Add("PageOfProjectedPosts", [2]);
+        cases.Add("PageTracked", []);
+        cases.Add("BatchOfTerminals", [3]);
+        cases.Add("BatchOfTerminals", [100]);
+        cases.Add("BatchTracked", [2]);
+        cases.Add("BatchWithCollections", []);
+        cases.Add("BatchFirstOfNone", []);
+        cases.Add("BatchSingleOfMany", []);
+        cases.Add("BatchAverageOfNone", []);
         cases.Add("CorrelatedPosts", []);
         cases.Add("CorrelatedPostsDefault", []);
         cases.Add("CorrelatedBelowRating", []);
@@ -988,7 +1002,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "IncludeLabelPosts()", "SelectPostTagEntities()", "IncludeFilteredPosts(p101)", "IncludeSecondPost()", "IncludeFilteredTags(news)",
         "IncludeFilterAfterTracking()", "IncludeCatToy()", "IncludeDogCollars()", "IncludeShelterPetsThenToy()", "CollarsIncludeDogThenShelter()",
         "CatsOfTypeIncludeToy()", "PetToys()", "CorrelatedEntities()", "NavigationFirstPosts()", "RightJoinEntities()", "CustomersTracked()", "ShipmentsWithCustomer()", "CustomerFirstTracked()", "CustomersPaged(1, 2)", "CustomerSingleTracked(3)",
-        "ShipmentCustomerPhones()", "CustomersWithPrefsTracked()",
+        "ShipmentCustomerPhones()", "CustomersWithPrefsTracked()", "PageTracked()", "BatchTracked(2)",
     };
 
     // Queries whose results have a defined order; other results are compared sorted by Id.

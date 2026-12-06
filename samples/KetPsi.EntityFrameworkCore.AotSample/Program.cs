@@ -700,6 +700,34 @@ await CheckAsync(
     },
     "1,2|Ace Books,Penguin|1,5|1|1|1,5|red:350:2,blue:80:0|20x30/US/2/2/classic+scifi|7");
 
+await CheckAsync(
+    "A page and its count, and a batch of queries, in one round trip each",
+    async db =>
+    {
+        var page = await db.Products.AsNoTracking().Where(p => p.IsActive).OrderBy(p => p.Id).ToPageAsync(2, 2, cancellationToken);
+        var batch = db.CreateQueryBatch();
+        var count = batch.Count(db.Products.Where(p => p.Category == Category.Music));
+        var reviews = batch.ToList(db.Reviews.AsNoTracking().Include(r => r.Product).OrderBy(r => r.Id));
+        var names = batch.ToList(db.Products.OrderBy(p => p.Id).Select(p => new { p.Id, p.Name }));
+        var expensive = batch.Max(db.Products.Select(p => p.Price));
+        var missing = batch.FirstOrDefault(db.Products.AsNoTracking().Where(p => p.Price > 1000m));
+        var any = batch.Any(db.Coupons);
+        await batch.ExecuteAsync(cancellationToken);
+
+        // Each value matches the same query run alone.
+        var alone = Ids(db.Products.AsNoTracking().Where(p => p.IsActive).OrderBy(p => p.Id).Skip(2).Take(2).ToList());
+        var matches = Ids(page.Items) == alone
+            && page.TotalCount == db.Products.Count(p => p.IsActive)
+            && count.Value == db.Products.Count(p => p.Category == Category.Music)
+            && string.Join(",", reviews.Value.Select(r => r.Product.Name)) == string.Join(",", db.Reviews.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Product.Name).ToList())
+            && names.Value.Count == db.Products.Count()
+            && expensive.Value == db.Products.Max(p => p.Price)
+            && missing.Value is null
+            && any.Value == db.Coupons.Any();
+        return Invariant($"{matches}|{page.PageNumber}/{page.TotalPages}");
+    },
+    "True|2/3");
+
 var title = "dune";
 var cheapest = 10m;
 await CheckAsync(

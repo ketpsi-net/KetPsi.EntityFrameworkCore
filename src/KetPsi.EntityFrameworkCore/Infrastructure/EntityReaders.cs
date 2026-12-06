@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using KetPsi.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore;
 
 namespace KetPsi.EntityFrameworkCore.Infrastructure;
@@ -37,6 +38,9 @@ public static class EntityReaders
             ?? throw new InvalidOperationException(
                 string.Format(CultureInfo.InvariantCulture, ExceptionMessages.EntityReaderNotRegistered, typeof(T)));
 
+    /// <summary>The operations of <paramref name="entityType"/>, or <see langword="null"/> when no reader is registered for it.</summary>
+    internal static EntityOperations? FindOperations(Type entityType) => Operations.GetValueOrDefault(entityType);
+
     /// <exception cref="InvalidOperationException">No reader is registered for <paramref name="entityType"/>.</exception>
     internal static EntityOperations GetOperations(Type entityType)
         => Operations.TryGetValue(entityType, out var operations)
@@ -61,6 +65,9 @@ internal abstract class EntityOperations
 
     /// <summary>Returns the entity the context already tracks under <paramref name="key"/>, or <see langword="null"/>.</summary>
     public abstract object? FindTracked(DbContext context, object?[] key);
+
+    /// <summary>Returns a query of every entity of the type, as its <c>DbSet</c> on <paramref name="context"/>.</summary>
+    public abstract IQueryable CreateQuery(DbContext context);
 }
 
 internal sealed class EntityOperations<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IEntityReader<T> reader) : EntityOperations
@@ -71,4 +78,6 @@ internal sealed class EntityOperations<[DynamicallyAccessedMembers(EntityMembers
     public override object Read(DbDataReader row, ReadOnlySpan<int> ordinals) => reader.Read(row, ordinals);
 
     public override object? FindTracked(DbContext context, object?[] key) => context.Set<T>().Local.FindEntryUntyped(key)?.Entity;
+
+    public override IQueryable CreateQuery(DbContext context) => new SqlQueryable<T>(context, new RootNode(typeof(T)));
 }
