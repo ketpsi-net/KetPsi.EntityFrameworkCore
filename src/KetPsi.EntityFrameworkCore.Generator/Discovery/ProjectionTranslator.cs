@@ -455,8 +455,10 @@ internal sealed partial class ProjectionTranslator
 
             if (!SymbolEqualityComparer.Default.Equals(parameter, _parameter))
             {
-                // A parameter of a lambda inside the value, which only C# can run.
-                if (parameter.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction })
+                // A parameter of a lambda inside the value, which only C# can run; except the element of a primitive
+                // collection, such as s in x.Scores.Where(s => s > 3).Sum(), which the database reads from its array.
+                if (parameter.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction }
+                    && !EntityShapeBuilder.IsReadableScalar(parameter.Type))
                 {
                     return false;
                 }

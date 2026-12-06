@@ -767,7 +767,12 @@ internal sealed class PredicateTranslator
             (selector, source) = (selectLambdas[0], selected);
         }
 
-        if (selector is null || CollectionSource(source) is not var (navigation, conditions))
+        // A primitive collection's values are aggregated themselves, such as x.Scores.Sum() or x.Scores.Max().
+        var element = (method.ReducedFrom is not null ? method.ReceiverType : method.Parameters.FirstOrDefault()?.Type) is INamedTypeSymbol { TypeArguments.Length: 1 } enumerable
+            ? enumerable.TypeArguments[0]
+            : null;
+        var aggregatesValues = selector is null && element is not null && EntityShapeBuilder.IsReadableScalar(element);
+        if (selector is null && !aggregatesValues || CollectionSource(source) is not var (navigation, conditions))
         {
             return ReadsCollection(source) ? throw Fail(DiagnosticDescriptors.CollectionNotSupported, invocation) : null;
         }
@@ -775,7 +780,7 @@ internal sealed class PredicateTranslator
         // Sum and Average work in the selector's numeric type; Min and Max in the column's.
         var valueType = method.Name is "Min" or "Max"
             ? "Column"
-            : Underlying((_model.GetSymbolInfo(StripParentheses(selector), _cancellationToken).Symbol as IMethodSymbol)?.ReturnType)?.SpecialType switch
+            : Underlying(aggregatesValues ? element : (_model.GetSymbolInfo(StripParentheses(selector!), _cancellationToken).Symbol as IMethodSymbol)?.ReturnType)?.SpecialType switch
             {
                 SpecialType.System_Int32 => "Int32",
                 SpecialType.System_Int64 => "Int64",
@@ -785,12 +790,12 @@ internal sealed class PredicateTranslator
                 _ => throw Fail(DiagnosticDescriptors.ExpressionNotSupported, invocation),
             };
 
-        var value = InScope(selector, TranslateValue);
+        var value = aggregatesValues ? $"new {Templates}.PropertyValueTemplate(\"{PrimitiveValue}\")" : InScope(selector!, TranslateValue);
 
         // SQL can't aggregate a subquery, such as x.Posts.Sum(p => p.Comments.Count()).
         if (value.Contains($"{Templates}.CollectionTemplate("))
         {
-            throw Fail(DiagnosticDescriptors.CollectionNotSupported, selector);
+            throw Fail(DiagnosticDescriptors.CollectionNotSupported, selector ?? invocation);
         }
 
         return $"new {Templates}.CollectionAggregateTemplate({Collection(navigation, conditions)}, " +

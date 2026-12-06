@@ -145,6 +145,23 @@ public sealed class ComplexTypeGenerationTests
         Assert.Contains(expected, run.Generated(InterceptorEmitter.HintName), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("db.Customers.Select(c => new { c.Id, Sum = c.Scores.Sum() })", "AggregateFunction.Sum")]
+    [InlineData("db.Customers.Select(c => new { c.Id, Average = c.Scores.Average() })", "AggregateFunction.Average")]
+    [InlineData("db.Customers.Select(c => new { c.Id, High = c.Scores.Where(s => s > 3).Sum() })", "AggregateFunction.Sum")]
+    [InlineData("db.Customers.Select(c => new { c.Id, Last = c.Labels.Max() })", "AggregateFunction.Max")]
+    public void PrimitiveCollectionAggregate_IsComputedByTheDatabase(string query, string function)
+    {
+        var run = Run(query + ".ToList()");
+
+        Assert.Empty(run.Diagnostics);
+        Assert.Empty(run.OutputProblems());
+        var interceptors = run.Generated(InterceptorEmitter.HintName);
+        Assert.Contains("CollectionAggregateTemplate(new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.CollectionTemplate(\"", interceptors, StringComparison.Ordinal);
+        Assert.Contains(function, interceptors, StringComparison.Ordinal);
+        Assert.Contains("PropertyValueTemplate(\"<value>\")", interceptors, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ExecuteUpdate_SetsANestedColumn()
     {

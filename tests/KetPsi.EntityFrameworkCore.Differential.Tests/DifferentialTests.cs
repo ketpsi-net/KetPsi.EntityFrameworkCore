@@ -898,6 +898,9 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("CustomerLabelCounts", []);
         cases.Add("CustomersWithoutLabels", []);
         cases.Add("CustomerScoreTotals", []);
+        cases.Add("CustomerScoreStats", []);
+        cases.Add("CustomersWithTopScoreAbove", [6]);
+        cases.Add("CustomerScoreAverages", []);
 #if NET10_0_OR_GREATER
         // Complex types stored as JSON are EF Core 10's; EF Core 9 words the tracked JSON projection's error its own way.
         cases.Add("CustomerPrefsTracked", []);
@@ -922,6 +925,8 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("BatchFirstOfNone", []);
         cases.Add("BatchSingleOfMany", []);
         cases.Add("BatchAverageOfNone", []);
+        cases.Add("BatchOfNullableAggregates", [1]);
+        cases.Add("BatchOfNullableAggregates", [100]);
         cases.Add("FallbackTagged", [3]);
         cases.Add("FallbackTaggedAsync", []);
         cases.Add("FallbackElementAt", [1]);
