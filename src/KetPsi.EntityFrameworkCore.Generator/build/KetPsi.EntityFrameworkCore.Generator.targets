@@ -3,9 +3,12 @@
        and prefixed because a value starting with ';' reads as a comment in the analyzer config. -->
   <PropertyGroup>
     <KetPsiInterceptorsNamespaces>list:$(InterceptorsNamespaces);$(InterceptorsPreviewNamespaces)</KetPsiInterceptorsNamespaces>
+    <!-- The opt-in EF Core fallback, which Native AOT builds ignore. -->
+    <KetPsiEfCoreFallbackSettings>settings:fallback=$(KetPsiEfCoreFallback);aot=$(PublishAot)</KetPsiEfCoreFallbackSettings>
   </PropertyGroup>
 
   <ItemGroup>
     <CompilerVisibleProperty Include="KetPsiInterceptorsNamespaces" />
+    <CompilerVisibleProperty Include="KetPsiEfCoreFallbackSettings" />
   </ItemGroup>
 </Project>
