@@ -55,8 +55,8 @@ Preview. Done: filtering and ordering on properties and values computed from the
 too), `Any`, `All`, counts and aggregates of related collections, paging, terminals, `Find`,
 `ExecuteDelete`, `ExecuteUpdate`, `FromSql` and `SqlQuery`, query filters, tracking, identity resolution, `Include` / `ThenInclude`,
 `Select` (properties, reference navigations, entities and computed members), `Distinct`, `Sum` / `Average` / `Min` /
-`Max`, `GroupBy` with keys, aggregates, `HAVING` and the groups themselves, joins in method syntax, complex, owned and
-JSON types, and query batches (`ToPageAsync`, `CreateQueryBatch`) that run several queries in one round trip.
+`Max`, `GroupBy` with keys, aggregates, `HAVING` and the groups themselves, joins in method syntax, inheritance mapped
+table-per-hierarchy, table-per-type or table-per-concrete-type, complex, owned and JSON types, and query batches (`ToPageAsync`, `CreateQueryBatch`) that run several queries in one round trip.
 
 See the [package README](./src/KetPsi.EntityFrameworkCore/README.MD) for the full support list, diagnostics and
 Native AOT notes, and [skills/ketpsi-entityframeworkcore/SKILL.md](./skills/ketpsi-entityframeworkcore/SKILL.md) for a

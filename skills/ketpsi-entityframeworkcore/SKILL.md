@@ -560,6 +560,12 @@ use(count.Value, posts.Value, blog.Value);
   `HasValue<T>()` or `Entity<T>()` get readers too, and so do classes derived from an entity in a referenced project
   (a model project), since its model may map them. Includes, tracking, query filters on the root, `ExecuteDelete` and
   `ExecuteUpdate` work across the hierarchy. A row with a discriminator no type has throws, as in EF Core.
+- Table-per-type (`UseTptMappingStrategy`) and table-per-concrete-type (`UseTpcMappingStrategy`) work like
+  table-per-hierarchy for every query, type tests included: KetPsi reads them through a derived table with a computed
+  discriminator. Writes follow EF Core: `ExecuteUpdate` may set properties of one table only (TPT: the entity's or a
+  base type's table; TPC: a leaf type), `ExecuteDelete` works only on a TPC leaf type, and `FromSql` on such a
+  hierarchy throws. Complex, owned and JSON members and primitive collections in these hierarchies throw
+  `NotSupportedException` when first queried.
 - Type tests read the discriminator, as in EF Core: `a is Cat`, `!(a is Cat)`, `a.GetType() == typeof(Dog)` (that type
   only), `OfType<Cat>()` on a query or on a collection navigation (`k.Animals.OfType<Cat>().Any(...)`), and
   `EF.Property<string>(a, "Discriminator")` (`EF.Property` works for any property, shadow ones included, in predicates
@@ -613,7 +619,7 @@ use(count.Value, posts.Value, blog.Value);
     aggregates of complex members inside `GroupBy` (`g.Sum(c => c.Balance.Amount)`, KP2011), complex equality
     (`c.Home == address`, KP2002), and complex types of derived types of a hierarchy.
 - Not supported yet: converters on class types other than `string` and `byte[]`, on a non-generic
-  `Property("Name")`, and in `DefaultTypeMapping` for `SqlQuery` (KP3002); table-per-type and table-per-concrete-type inheritance,
+  `Property("Name")`, and in `DefaultTypeMapping` for `SqlQuery` (KP3002);
   entities not mapped to a table (views count as unsupported). `SqlQuery<T>` applies no
   converters, so a result or property only a converter can store is KP1004.
 - Query filters (`HasQueryFilter`) are translated at build time with the same predicate rules (KP3005 otherwise) and

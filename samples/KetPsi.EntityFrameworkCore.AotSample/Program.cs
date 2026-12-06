@@ -728,6 +728,24 @@ await CheckAsync(
     },
     "True|2/3");
 
+await CheckAsync(
+    "Table-per-type promotions and table-per-concrete-type fees, read, tested, aggregated, batched and updated",
+    async db =>
+    {
+        var types = string.Join(",", (await db.Promotions.AsNoTracking().OrderBy(p => p.Id).ToListAsync(cancellationToken)).Select(static p => p.GetType().Name));
+        var bundles = db.Promotions.OfType<BundlePromotion>().Count();
+        var percents = string.Join(",", db.Promotions.OrderBy(p => p.Id).Select(p => (int?)((PercentPromotion)p).Percent).ToList());
+        var total = db.Fees.Sum(f => f.Amount);
+        var rates = string.Join(",", db.Fees.OfType<RateFee>().Select(r => r.Rate).ToList());
+        var updated = db.Set<FlatFee>().Where(f => f.Id == 1).ExecuteUpdate(s => s.SetProperty(f => f.Label, f => f.Label));
+        var batch = db.CreateQueryBatch();
+        var fees = batch.Count(db.Fees);
+        var tracked = batch.ToList(db.Fees.Where(f => f.Amount > 2m).OrderBy(f => f.Id));
+        await batch.ExecuteAsync(cancellationToken);
+        return Invariant($"{types}|{bundles}|{percents}|{total:0.00}|{rates}|{updated}|{fees.Value}|{string.Join(",", tracked.Value.Select(static f => f.GetType().Name))}|{db.ChangeTracker.Entries().Count()}");
+    },
+    "PercentPromotion,BundlePromotion,PercentPromotion|1|10,,50|6.50|5|1|3|FlatFee,FlatFee|2");
+
 var title = "dune";
 var cheapest = 10m;
 await CheckAsync(
