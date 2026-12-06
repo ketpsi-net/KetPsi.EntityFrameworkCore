@@ -49,6 +49,22 @@ public static class SqlQuery
         return false;
     }
 
+    /// <summary>
+    /// The form of <see cref="IsInterceptable{T}(IQueryable{T})"/> that interceptors call in projects with the opt-in EF
+    /// Core fallback: an EF Core query is one the generator left to EF Core, so the original operator composes it.
+    /// </summary>
+    /// <returns>
+    /// <see langword="true"/> when <paramref name="source"/> is a <see cref="DbSet{TEntity}"/> or a KetPsi query;
+    /// <see langword="false"/> when it is an EF Core query or some other queryable.
+    /// </returns>
+    public static bool IsInterceptableOrEfCore<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        return source is SqlQueryable<T> or DbSet<T>;
+    }
+
     /// <summary>Appends <c>Where</c>.</summary>
     /// <param name="source">The query.</param>
     /// <param name="predicate">The predicate translated at build time.</param>

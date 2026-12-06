@@ -90,8 +90,8 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
             entitySites.Combine(entityModel).Combine(joinEntities).Combine(references),
             static (spc, pair) => EmitReaders(spc, pair.Left.Left.Left, pair.Left.Left.Right, pair.Left.Right, pair.Right));
         context.RegisterSourceOutput(
-            entitySites.Combine(interceptorsEnabled).Combine(references),
-            static (spc, pair) => EmitInterceptors(spc, pair.Left.Left, pair.Left.Right, pair.Right));
+            entitySites.Combine(interceptorsEnabled).Combine(references).Combine(fallback),
+            static (spc, pair) => EmitInterceptors(spc, pair.Left.Left.Left, pair.Left.Left.Right, pair.Left.Right, pair.Right));
     }
 
     /// <summary>The sites that get an interceptor, in source order so the output is stable.</summary>
@@ -122,7 +122,7 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
 
     // Without interceptors enabled the compiler would reject the generated code, and KP0002 already explains why.
     private static void EmitInterceptors(
-        SourceProductionContext context, EquatableArray<CallSite> sites, bool interceptorsEnabled, GenerationReferences references)
+        SourceProductionContext context, EquatableArray<CallSite> sites, bool interceptorsEnabled, GenerationReferences references, FallbackOptions fallback)
     {
         var intercepted = InterceptedSites(sites);
         if (!interceptorsEnabled || !references.HasRuntime || intercepted.Count == 0)
@@ -130,7 +130,7 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
             return;
         }
 
-        context.AddSource(InterceptorEmitter.HintName, InterceptorEmitter.Emit(intercepted));
+        context.AddSource(InterceptorEmitter.HintName, InterceptorEmitter.Emit(intercepted, fallback.Enabled));
     }
 
     /// <summary>

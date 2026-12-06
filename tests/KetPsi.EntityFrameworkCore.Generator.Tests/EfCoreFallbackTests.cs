@@ -50,7 +50,13 @@ public sealed class EfCoreFallbackTests
             """, fallback: true);
 
         Assert.Equal(("KP0010", DiagnosticSeverity.Warning), (Assert.Single(run.Diagnostics).Id, run.Diagnostics[0].Severity));
-        Assert.Equal(1, Count(run.Generated(InterceptorEmitter.HintName), "[global::System.Runtime.CompilerServices.InterceptsLocationAttribute("));
+        var interceptors = run.Generated(InterceptorEmitter.HintName);
+        Assert.Equal(1, Count(interceptors, "[global::System.Runtime.CompilerServices.InterceptsLocationAttribute("));
+
+        // Count reaches the query EF Core composed, and hands it to EF Core's own Count.
+        Assert.Contains("SqlQuery.IsInterceptableOrEfCore(", interceptors, StringComparison.Ordinal);
+        Assert.DoesNotContain("SqlQuery.IsInterceptable(", interceptors, StringComparison.Ordinal);
+        Assert.Empty(run.OutputProblems());
     }
 
     [Fact]
@@ -75,6 +81,13 @@ public sealed class EfCoreFallbackTests
         Assert.NotEmpty(run.Diagnostics);
         Assert.DoesNotContain(run.Result.Results.Single().GeneratedSources, static s => s.HintName == InterceptorEmitter.HintName);
     }
+
+    [Fact]
+    public void Off_InterceptorsRejectEfCoreQueries()
+        => Assert.DoesNotContain(
+            "IsInterceptableOrEfCore",
+            GeneratorHost.Run(TestSources.WithBody("var r = db.Blogs.Count();")).Generated(InterceptorEmitter.HintName),
+            StringComparison.Ordinal);
 
     [Fact]
     public void OnWithPublishAot_IsIgnored_AndSaysSo()
