@@ -10,7 +10,8 @@ namespace KetPsi.EntityFrameworkCore.Generator;
 
 /// <summary>
 /// Intercepts every query operator called on an entity query, so the query runs through KetPsi.EntityFrameworkCore
-/// instead of EF Core's runtime pipeline. Anything it cannot translate is a build error.
+/// instead of EF Core's runtime pipeline. Anything it cannot translate is a build error, or with the opt-in EF Core
+/// fallback, a query EF Core runs as a whole.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class QueryInterceptorGenerator : IIncrementalGenerator
@@ -22,7 +23,7 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
     internal const string InterceptorsPreviewNamespacesProperty = "build_property.InterceptorsPreviewNamespaces";
     internal const string KetPsiInterceptorsNamespacesProperty = "build_property.KetPsiInterceptorsNamespaces";
 
-    // Set by the package's targets so the value never starts with ';', which analyzer config reads as a comment.
+    // Set by the package's targets with the namespaces separated by ',', as the analyzer config drops everything from a ';'.
     private const string NamespaceListPrefix = "list:";
 
     private const string RuntimeReaderRegistry = "KetPsi.EntityFrameworkCore.Infrastructure.EntityReaders";
@@ -62,9 +63,13 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
         var callSites = invocationSites
             .Combine(querySyntaxSites)
             .Select(static (pair, _) => pair.Left.AddRange(pair.Right));
+        var fallback = context.AnalyzerConfigOptionsProvider
+            .Select(static (options, _) => EfCoreFallback.ReadOptions(options.GlobalOptions));
         var entitySites = callSites
             .Combine(entities)
-            .Select(static (pair, _) => ForEntities(pair.Left, pair.Right));
+            .Select(static (pair, _) => ForEntities(pair.Left, pair.Right))
+            .Combine(fallback)
+            .Select(static (pair, _) => EfCoreFallback.Apply(pair.Left, pair.Right));
 
         var interceptorsEnabled = context.AnalyzerConfigOptionsProvider
             .Select(static (options, _) => InterceptorsEnabled(options.GlobalOptions));
@@ -78,13 +83,15 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
             .Select(static (items, _) => items.Select(static c => c!).ToEquatableArray());
         context.RegisterSourceOutput(configurations.Combine(references), static (spc, pair) => EmitQueryFilters(spc, pair.Left, pair.Right));
 
-        context.RegisterSourceOutput(entitySites.Combine(interceptorsEnabled), static (spc, pair) => Report(spc, pair.Left, pair.Right));
+        context.RegisterSourceOutput(
+            entitySites.Combine(interceptorsEnabled).Combine(fallback),
+            static (spc, pair) => Report(spc, pair.Left.Left, pair.Left.Right, pair.Right));
         context.RegisterSourceOutput(
             entitySites.Combine(entityModel).Combine(joinEntities).Combine(references),
             static (spc, pair) => EmitReaders(spc, pair.Left.Left.Left, pair.Left.Left.Right, pair.Left.Right, pair.Right));
         context.RegisterSourceOutput(
-            entitySites.Combine(interceptorsEnabled).Combine(references),
-            static (spc, pair) => EmitInterceptors(spc, pair.Left.Left, pair.Left.Right, pair.Right));
+            entitySites.Combine(interceptorsEnabled).Combine(references).Combine(fallback),
+            static (spc, pair) => EmitInterceptors(spc, pair.Left.Left.Left, pair.Left.Left.Right, pair.Left.Right, pair.Right));
     }
 
     /// <summary>The sites that get an interceptor, in source order so the output is stable.</summary>
@@ -115,7 +122,7 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
 
     // Without interceptors enabled the compiler would reject the generated code, and KP0002 already explains why.
     private static void EmitInterceptors(
-        SourceProductionContext context, EquatableArray<CallSite> sites, bool interceptorsEnabled, GenerationReferences references)
+        SourceProductionContext context, EquatableArray<CallSite> sites, bool interceptorsEnabled, GenerationReferences references, FallbackOptions fallback)
     {
         var intercepted = InterceptedSites(sites);
         if (!interceptorsEnabled || !references.HasRuntime || intercepted.Count == 0)
@@ -123,7 +130,7 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
             return;
         }
 
-        context.AddSource(InterceptorEmitter.HintName, InterceptorEmitter.Emit(intercepted));
+        context.AddSource(InterceptorEmitter.HintName, InterceptorEmitter.Emit(intercepted, fallback.Enabled));
     }
 
     /// <summary>
@@ -278,8 +285,13 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
             .Any(static n => string.Equals(n.Trim(), GeneratedNamespace, StringComparison.Ordinal));
     }
 
-    private static void Report(SourceProductionContext context, EquatableArray<CallSite> sites, bool interceptorsEnabled)
+    private static void Report(SourceProductionContext context, EquatableArray<CallSite> sites, bool interceptorsEnabled, FallbackOptions fallback)
     {
+        if (fallback.IgnoredForAot)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(DiagnosticDescriptors.FallbackIgnoredForAot, Location.None));
+        }
+
         foreach (var site in sites)
         {
             if (site.Diagnostic is { } diagnostic)

@@ -1,11 +1,15 @@
 <Project>
   <!-- Lets the generator check that interceptors are enabled. The list is read after every other import has set it,
-       and prefixed because a value starting with ';' reads as a comment in the analyzer config. -->
+       and separated by ',' because the analyzer config drops everything from a ';' as a comment. -->
   <PropertyGroup>
-    <KetPsiInterceptorsNamespaces>list:$(InterceptorsNamespaces);$(InterceptorsPreviewNamespaces)</KetPsiInterceptorsNamespaces>
+    <KetPsiInterceptorsNamespaces>list:$(InterceptorsNamespaces.Replace(';', ',')),$(InterceptorsPreviewNamespaces.Replace(';', ','))</KetPsiInterceptorsNamespaces>
+    <!-- The opt-in EF Core fallback, which Native AOT builds ignore. Separated by ',': the analyzer config drops
+         everything after a ';' as a comment. -->
+    <KetPsiEfCoreFallbackSettings>settings:fallback=$(KetPsiEfCoreFallback),aot=$(PublishAot)</KetPsiEfCoreFallbackSettings>
   </PropertyGroup>
 
   <ItemGroup>
     <CompilerVisibleProperty Include="KetPsiInterceptorsNamespaces" />
+    <CompilerVisibleProperty Include="KetPsiEfCoreFallbackSettings" />
   </ItemGroup>
 </Project>

@@ -34,6 +34,16 @@ public sealed class SqlQueryTests : IDisposable
     }
 
     [Fact]
+    public void IsInterceptableOrEfCore_LeavesEfCoreQueriesToEfCore()
+    {
+        Assert.True(SqlQuery.IsInterceptableOrEfCore(_db.Blogs));
+        Assert.True(SqlQuery.IsInterceptableOrEfCore(SqlQuery.AsNoTracking(_db.Blogs)));
+        Assert.False(SqlQuery.IsInterceptableOrEfCore(_db.Blogs.AsNoTracking()));
+        Assert.False(SqlQuery.IsInterceptableOrEfCore(new List<Blog>().AsQueryable()));
+        Assert.Throws<ArgumentNullException>("source", () => SqlQuery.IsInterceptableOrEfCore<Blog>(null!));
+    }
+
+    [Fact]
     public void IsInterceptable_NullSource_Throws()
         => Assert.Throws<ArgumentNullException>("source", () => SqlQuery.IsInterceptable<Blog>(null!));
 

@@ -3,8 +3,8 @@ using Microsoft.CodeAnalysis;
 namespace KetPsi.EntityFrameworkCore.Generator.Diagnostics;
 
 /// <summary>
-/// Every diagnostic the generator reports. All are errors: a query the generator cannot translate must not
-/// fall back to EF Core's runtime pipeline.
+/// Every diagnostic the generator reports. All are errors, so a query the generator cannot translate never falls back
+/// to EF Core's runtime pipeline unnoticed; with the opt-in EF Core fallback, such a query is a KP0010 warning.
 /// </summary>
 internal static class DiagnosticDescriptors
 {
@@ -20,6 +20,24 @@ internal static class DiagnosticDescriptors
         "Interceptors are not enabled",
         "Interceptors are not enabled for the namespace '{0}'. Add it to the InterceptorsNamespaces MSBuild property, " +
         "which the KetPsi.EntityFrameworkCore.Generator package does when it is referenced as a package.");
+
+    public static readonly DiagnosticDescriptor QueryRunsThroughEfCore = Warning(
+        "KP0010",
+        "Query runs through EF Core",
+        "This query runs through EF Core's runtime query pipeline, as KetPsiEfCoreFallback is on and KetPsi.EntityFrameworkCore " +
+        "can't translate it: {0}: {1}");
+
+    public static readonly DiagnosticDescriptor QueryCannotFallBack = Error(
+        "KP0011",
+        "Query can't fall back to EF Core",
+        "KetPsi.EntityFrameworkCore can't translate this query ({0}: {1}), and EF Core runs a query in its place only when " +
+        "the query is written as one expression that starts at a DbSet or Database");
+
+    public static readonly DiagnosticDescriptor FallbackIgnoredForAot = Warning(
+        "KP0012",
+        "EF Core fallback ignored under Native AOT",
+        "KetPsiEfCoreFallback is ignored because PublishAot is true: EF Core's runtime query pipeline needs dynamic code, " +
+        "so queries KetPsi.EntityFrameworkCore can't translate stay errors");
 
     public static readonly DiagnosticDescriptor UnsupportedOperator = Error(
         "KP1001",
@@ -160,4 +178,7 @@ internal static class DiagnosticDescriptors
 
     private static DiagnosticDescriptor Error(string id, string title, string messageFormat)
         => new(id, title, messageFormat, Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static DiagnosticDescriptor Warning(string id, string title, string messageFormat)
+        => new(id, title, messageFormat, Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 }

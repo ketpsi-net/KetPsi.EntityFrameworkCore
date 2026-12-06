@@ -118,6 +118,7 @@ public sealed class ModelTests
     [InlineData(QueryInterceptorGenerator.InterceptorsPreviewNamespacesProperty, ";KetPsi.EntityFrameworkCore.Generated", true)]
     [InlineData(QueryInterceptorGenerator.KetPsiInterceptorsNamespacesProperty, "list:;KetPsi.EntityFrameworkCore.Generated", true)]
     [InlineData(QueryInterceptorGenerator.KetPsiInterceptorsNamespacesProperty, "list:A;B", false)]
+    [InlineData(QueryInterceptorGenerator.KetPsiInterceptorsNamespacesProperty, "list:MyApp.Generated,KetPsi.EntityFrameworkCore.Generated,", true)]
     [InlineData(QueryInterceptorGenerator.KetPsiInterceptorsNamespacesProperty, "list:", false)]
     [InlineData(QueryInterceptorGenerator.InterceptorsNamespacesProperty, "KetPsi.EntityFrameworkCore", false)]
     [InlineData(QueryInterceptorGenerator.InterceptorsNamespacesProperty, "", false)]

@@ -745,6 +745,13 @@ public sealed class CommandCounter : DbCommandInterceptor
     private void Record(DbCommand command)
     {
         var text = command.CommandText.TrimStart();
+
+        // TagWith puts its tags before the query as comments.
+        while (text.StartsWith("--", StringComparison.Ordinal) && text.IndexOf('\n', StringComparison.Ordinal) is var end and >= 0)
+        {
+            text = text[(end + 1)..].TrimStart();
+        }
+
         if (text.StartsWith(NoCountOff, StringComparison.OrdinalIgnoreCase))
         {
             text = text[NoCountOff.Length..].TrimStart();

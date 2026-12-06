@@ -1,13 +1,14 @@
 ---
 name: ketpsi-entityframeworkcore
-description: How to write EF Core queries that KetPsi.EntityFrameworkCore translates at build time so they run under Native AOT. Use when adding or changing LINQ queries on a DbContext in a project that references KetPsi.EntityFrameworkCore or KetPsi.EntityFrameworkCore.SqlServer, when fixing KP0xxx/KP1xxx/KP2xxx/KP3xxx build errors, using WhereIf, ToPageAsync or query batches (several queries in one round trip), tracking or query filters, or preparing an EF Core app for PublishAot.
+description: How to write EF Core queries that KetPsi.EntityFrameworkCore translates at build time so they run under Native AOT. Use when adding or changing LINQ queries on a DbContext in a project that references KetPsi.EntityFrameworkCore or KetPsi.EntityFrameworkCore.SqlServer, when fixing KP0xxx/KP1xxx/KP2xxx/KP3xxx build errors, using WhereIf, ToPageAsync or query batches (several queries in one round trip), the opt-in KetPsiEfCoreFallback, tracking or query filters, or preparing an EF Core app for PublishAot.
 ---
 
 # KetPsi.EntityFrameworkCore
 
 A source generator intercepts every EF Core LINQ query call site, translates it to parameterized SQL at build time and
 runs it on the DbContext's own connection with a generated reader. You write **ordinary EF Core LINQ**. Whatever the
-generator cannot translate is a **build error** (`KP` diagnostic); there is no runtime fallback to EF Core's pipeline.
+generator cannot translate is a **build error** (`KP` diagnostic); there is no runtime fallback to EF Core's pipeline,
+unless a project that doesn't publish with Native AOT opts in with `KetPsiEfCoreFallback` (see below).
 
 ## Setup
 
@@ -501,6 +502,17 @@ Same behavior as EF Core:
 - Keyless entities are never tracked.
 - Scalar terminals (`Count`, `Any`) never track.
 
+## EF Core fallback (opt-in, not for Native AOT)
+
+`<KetPsiEfCoreFallback>true</KetPsiEfCoreFallback>` in the project turns untranslatable queries from build errors into
+KP0010 warnings, and EF Core runs each such query as a whole. Prefer rewriting the query so KetPsi translates it; use
+the fallback for queries that can't be rewritten yet.
+
+- Only a query written as **one expression starting at `db.X`, `db.Set<X>()` or `db.Database`** falls back. If the
+  failing operator follows a variable that holds a KetPsi query, the build fails with KP0011: inline the query.
+- `PublishAot` turns the switch off (KP0012): queries must translate for Native AOT.
+- Model diagnostics (KP3xxx) never fall back.
+
 ## Batches and pages
 
 Use these instead of running a count and a page, or several independent queries, one after another:
@@ -637,6 +649,9 @@ use(count.Value, posts.Value, blog.Value);
 | Id | Fix |
 |----|-----|
 | KP0002 | Keep `KetPsi.EntityFrameworkCore.Generated` in `InterceptorsNamespaces` |
+| KP0010 | A warning with `KetPsiEfCoreFallback`: the query runs through EF Core; rewrite it to remove the fallback |
+| KP0011 | Write the query as one expression from the `DbSet` to its terminal so EF Core can run it, or make it translatable |
+| KP0012 | Remove `KetPsiEfCoreFallback` from a Native AOT project, or don't publish it with `PublishAot` |
 | KP1001 | Rewrite without the operator, or load and finish in memory after `ToList()` |
 | KP1002 | Include one navigation per lambda, chain with `ThenInclude`; filter with `Where`, then `OrderBy`/`ThenBy`, then `Skip`/`Take` |
 | KP1004 | Make the `SqlQuery<T>` result a scalar, or a class or record of column properties without navigations, constructible by generated code |

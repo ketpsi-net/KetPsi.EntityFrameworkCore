@@ -32,6 +32,7 @@ namespace KetPsi.EntityFrameworkCore.Generator.Model;
 /// <param name="OrderKey">For ordering operators whose key is computed, such as <c>x =&gt; x.Price * x.Quantity</c>, its translation.</param>
 /// <param name="Update">For <c>ExecuteUpdate</c>, its setters.</param>
 /// <param name="Setter">For a <c>SetProperty</c> call of EF Core 10's setters builder, its setter.</param>
+/// <param name="Chain">The query the call is part of, which the EF Core fallback leaves to EF Core as a whole.</param>
 internal sealed record CallSite(
     string ElementType,
     LocationInfo Location,
@@ -54,7 +55,13 @@ internal sealed record CallSite(
     SqlQueryModel? SqlQuery = null,
     PredicateModel? OrderKey = null,
     UpdateModel? Update = null,
-    SetterModel? Setter = null);
+    SetterModel? Setter = null,
+    QueryChain? Chain = null);
+
+/// <summary>The query a call is part of: one fluent expression, from its source to its last call.</summary>
+/// <param name="Top">The whole expression, which tells the queries apart.</param>
+/// <param name="IsRooted">Whether its calls start at a <c>DbSet</c> or <c>Database</c>, so EF Core can run all of it.</param>
+internal sealed record QueryChain(LocationInfo Top, bool IsRooted);
 
 /// <summary>An aggregate, as the runtime's <c>AggregateFunction</c> and <c>AggregateValueType</c> name it.</summary>
 /// <param name="ValueType">The overload's numeric type, or <c>Column</c> for <c>Min</c> and <c>Max</c>.</param>

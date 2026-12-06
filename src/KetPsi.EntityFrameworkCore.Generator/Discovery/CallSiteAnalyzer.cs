@@ -100,7 +100,9 @@ internal static partial class CallSiteAnalyzer
     {
         try
         {
-            return Classify(invocation, semanticModel, cancellationToken);
+            return Classify(invocation, semanticModel, cancellationToken) is { } site
+                ? site with { Chain = QueryChains.Of(invocation, semanticModel, cancellationToken) }
+                : null;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

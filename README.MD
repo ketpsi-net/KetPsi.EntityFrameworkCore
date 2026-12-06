@@ -42,7 +42,8 @@ Targets `net9.0`, `net10.0` and `net11.0`, each with its own EF Core major versi
 
 - **No new API.** Queries are ordinary EF Core LINQ; the only additions are `WhereIf`, and `ToPageAsync` and query
   batches, which run several queries in one round trip.
-- **Fail at build time.** Unsupported queries are compile errors, not runtime surprises.
+- **Fail at build time.** Unsupported queries are compile errors, not runtime surprises. Apps that don't publish with
+  Native AOT can opt in to let EF Core run them instead, each one a warning.
 - **EF Core semantics.** Results, exceptions, tracking and null handling match EF Core; a differential test suite runs
   every query shape through both against SQL Server.
 - **Safe SQL.** Every value is a typed `DbParameter`.

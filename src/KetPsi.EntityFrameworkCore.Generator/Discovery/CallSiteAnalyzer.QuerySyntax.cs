@@ -35,6 +35,7 @@ internal static partial class CallSiteAnalyzer
             Operator: null,
             IsAsync: false,
             HasPredicate: false,
-            DiagnosticInfo.Create(DiagnosticDescriptors.QuerySyntaxNotSupported, location));
+            DiagnosticInfo.Create(DiagnosticDescriptors.QuerySyntaxNotSupported, location),
+            Chain: QueryChains.Of(query, model, cancellationToken));
     }
 }

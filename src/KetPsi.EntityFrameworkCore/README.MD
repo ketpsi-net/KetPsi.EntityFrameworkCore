@@ -25,7 +25,8 @@ the compiler makes for it.
 
 > **Preview.** Filtering, ordering, paging, tracking, `Include`/`ThenInclude`, projection (`Select`), `Distinct`,
 > aggregates, `GroupBy`, `Join` and the common terminals work today. Anything not supported yet is a
-> **build error** with a `KP` diagnostic, never a silent fallback to EF Core's runtime pipeline.
+> **build error** with a `KP` diagnostic, never a silent fallback to EF Core's runtime pipeline. Apps that don't
+> publish with Native AOT can opt in to let EF Core run those queries instead, each one reported as a warning.
 
 ## Install
 
@@ -227,6 +228,32 @@ with tracked elements. Keys can be computed from the row (`o => o.CreatedAt.Year
 Big = o.Price > 100 }`); those groups are selected from rather than returned. Not supported yet: the group's rows inside
 a `Select` (`g.First()`, `g.ToList()`), aggregates through navigations, and constant keys.
 
+### EF Core fallback (opt-in)
+
+An app that doesn't publish with Native AOT can let EF Core run the queries KetPsi can't translate yet, instead of
+failing the build:
+
+```xml
+<PropertyGroup>
+  <KetPsiEfCoreFallback>true</KetPsiEfCoreFallback>
+</PropertyGroup>
+```
+
+- **Whole queries only.** A query KetPsi can't translate runs through EF Core's runtime pipeline from start to finish:
+  none of its calls are intercepted, so KetPsi and EF Core never share a query. Every other query still runs through
+  KetPsi.
+- **Each fallback is a warning,** KP0010, which names what KetPsi can't translate, so the fallbacks stay visible and
+  countable. Suppress it with `NoWarn` once you accept them.
+- **One expression that starts at a `DbSet`.** A query falls back when it is written as one expression from
+  `db.Blogs`, `db.Set<Blog>()` or `db.Database` to its last call, query syntax included. When the failing operator is
+  called on a variable that already holds a KetPsi query, EF Core can't take over and the build fails with KP0011;
+  write the query in one expression. Calls after a query that fell back, in later statements (`q.Count()`), run
+  through EF Core too.
+- **Native AOT builds ignore it.** With `PublishAot`, the switch has no effect and reports KP0012, because EF Core's
+  runtime pipeline needs dynamic code; untranslatable queries stay build errors.
+- **Model diagnostics stay errors** (KP3xxx): they concern how KetPsi reads entities, which no query can avoid.
+- In a query batch, a query that fell back runs alone after the batch.
+
 ### Batches and pages
 
 `ToPageAsync` reads one page of a query and counts all of its results in one round trip:
@@ -291,6 +318,9 @@ KetPsi itself produces no trim or AOT warnings. EF Core still needs a few things
 |----|---------|
 | KP0001 | The generator failed on a call (please report it) |
 | KP0002 | Interceptors are not enabled for `KetPsi.EntityFrameworkCore.Generated` |
+| KP0010 | Warning: the query runs through EF Core, as `KetPsiEfCoreFallback` is on and KetPsi can't translate it |
+| KP0011 | KetPsi can't translate the query, and EF Core can't run it instead: it isn't one expression that starts at a `DbSet` |
+| KP0012 | Warning: `KetPsiEfCoreFallback` is ignored because `PublishAot` is true |
 | KP1001 | Query operator not supported |
 | KP1002 | Include path not supported: a filter with other operators than Where, OrderBy, ThenBy, Skip and Take in that order, a chain in one lambda, or a string path |
 | KP1004 | `SqlQuery<T>` result type not supported: navigations, a collection, or no constructor generated code can use |

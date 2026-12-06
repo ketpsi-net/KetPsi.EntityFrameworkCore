@@ -6,6 +6,9 @@
   <PropertyGroup>
     <Description>The same differential query catalog compiled with the KetPsi generator, so every query is intercepted.</Description>
     <TargetFrameworks>$(KetPsiTargetFrameworks)</TargetFrameworks>
+    <!-- The queries KetPsi can't translate (FallbackQueries.cs) run through EF Core; the tests check that only they do. -->
+    <KetPsiEfCoreFallback>true</KetPsiEfCoreFallback>
+    <NoWarn>$(NoWarn);KP0010</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

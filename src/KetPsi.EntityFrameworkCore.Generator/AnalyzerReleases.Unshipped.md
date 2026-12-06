@@ -7,6 +7,9 @@ Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
 KP0001 | KetPsi.EntityFrameworkCore | Error | Generator failure
 KP0002 | KetPsi.EntityFrameworkCore | Error | Interceptors are not enabled
+KP0010 | KetPsi.EntityFrameworkCore | Warning | Query runs through EF Core
+KP0011 | KetPsi.EntityFrameworkCore | Error | Query can't fall back to EF Core
+KP0012 | KetPsi.EntityFrameworkCore | Warning | EF Core fallback ignored under Native AOT
 KP1001 | KetPsi.EntityFrameworkCore | Error | Query operator not supported
 KP1002 | KetPsi.EntityFrameworkCore | Error | Include path not supported
 KP1004 | KetPsi.EntityFrameworkCore | Error | Raw SQL result type not supported
