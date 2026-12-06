@@ -899,6 +899,8 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("CustomersWithoutLabels", []);
         cases.Add("CustomerScoreTotals", []);
         cases.Add("CustomerScoreStats", []);
+        cases.Add("CustomersWithLabelsMoreThan", [1]);
+        cases.Add("CustomersScored", [9]);
         cases.Add("CustomersWithTopScoreAbove", [6]);
         cases.Add("CustomerScoreAverages", []);
 #if NET10_0_OR_GREATER

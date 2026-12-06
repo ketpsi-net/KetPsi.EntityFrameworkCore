@@ -30,6 +30,7 @@ internal sealed class PredicateTranslator
     private const string EqualsMethod = "Equals";
     private const string HasValueProperty = "HasValue";
     private const string Enumerable = "System.Linq.Enumerable";
+    private const string MemoryExtensions = "System.MemoryExtensions";
 
     private readonly SemanticModel _model;
     private readonly Func<ExpressionSyntax, string>? _readValue;
@@ -644,8 +645,10 @@ internal sealed class PredicateTranslator
         InvocationExpressionSyntax invocation, IMethodSymbol method, ExpressionSyntax? receiver)
     {
         // Collections are queried on the entity: not over the values of a group or a projection, and not in query filters.
+        // On .NET 11, Min and Max of an array are MemoryExtensions' span methods, which EF Core translates the same way.
+        var containingType = (method.ReducedFrom ?? method).ContainingType.ToDisplayString();
         if (!_allowNavigations || _operands is not null || _readValue is not null
-            || (method.ReducedFrom ?? method).ContainingType.ToDisplayString() != Enumerable)
+            || containingType != Enumerable && !(containingType == MemoryExtensions && method.Name is "Min" or "Max"))
         {
             return null;
         }
@@ -1626,6 +1629,13 @@ internal sealed class PredicateTranslator
         while (StripParentheses(current) is MemberAccessExpressionSyntax access)
         {
             if (_model.GetSymbolInfo(access, _cancellationToken).Symbol is not IPropertySymbol property)
+            {
+                return null;
+            }
+
+            // A member of a primitive collection, such as x.Tags.Count, is no column: the collection's rows are counted.
+            if (chain.Count == 0 && _model.GetTypeInfo(access.Expression, _cancellationToken).Type is { } owner
+                && EntityShapeBuilder.PrimitiveElement(owner) is not null)
             {
                 return null;
             }

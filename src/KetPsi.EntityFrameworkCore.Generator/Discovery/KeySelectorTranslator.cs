@@ -57,9 +57,11 @@ internal static class KeySelectorTranslator
             return null;
         }
 
+        // A member of a primitive collection, such as x.Tags.Count, is computed from its rows, not read from a column.
         for (var i = 0; i < chain.Count - 1; i++)
         {
-            if (EntityShapeBuilder.IsCollectionNavigation(chain[i].Type) || EntityShapeBuilder.NavigationTarget(chain[i].Type) is null)
+            if (EntityShapeBuilder.IsCollectionNavigation(chain[i].Type) || EntityShapeBuilder.NavigationTarget(chain[i].Type) is null
+                || EntityShapeBuilder.PrimitiveElement(chain[i].Type) is not null)
             {
                 return null;
             }

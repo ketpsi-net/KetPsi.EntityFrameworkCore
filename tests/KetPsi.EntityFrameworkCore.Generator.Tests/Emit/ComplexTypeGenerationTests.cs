@@ -136,6 +136,8 @@ public sealed class ComplexTypeGenerationTests
     [InlineData("db.Customers.Where(c => c.Labels.Contains(\"vip\"))", "CollectionTemplate(\"Labels\", new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.ValueComparisonTemplate(new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.PropertyValueTemplate(\"<value>\")")]
     [InlineData("db.Customers.Where(c => c.Scores.Any(s => s > 5))", "\"<value>\"")]
     [InlineData("db.Customers.Where(c => c.Scores.Length > 1)", "CountValueTemplate(new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.CollectionTemplate(\"Scores\")")]
+    [InlineData("db.Customers.OrderBy(c => c.Labels.Count)", "CountValueTemplate(new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.CollectionTemplate(\"Labels\")")]
+    [InlineData("db.Customers.Where(c => c.Labels.Count > 1)", "CountValueTemplate(new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.CollectionTemplate(\"Labels\")")]
     public void MemberPaths_ReadTheNestedColumns(string query, string expected)
     {
         var run = Run(query.Contains(".Select(", StringComparison.Ordinal) ? query + ".ToList()" : query + ".AsNoTracking().ToList()");
@@ -160,6 +162,17 @@ public sealed class ComplexTypeGenerationTests
         Assert.Contains("CollectionAggregateTemplate(new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.CollectionTemplate(\"", interceptors, StringComparison.Ordinal);
         Assert.Contains(function, interceptors, StringComparison.Ordinal);
         Assert.Contains("PropertyValueTemplate(\"<value>\")", interceptors, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("db.Customers.GroupBy(c => c.Labels.Count).Select(g => new { g.Key, Count = g.Count() }).ToList()")]
+    [InlineData("db.Customers.GroupBy(c => new { c.Id, Phones = c.Phones.Count() }).Select(g => g.Key).ToList()")]
+    public void GroupByKeyOfACollection_IsKP2010_AsSqlServerCantGroupBySubqueries(string query)
+    {
+        var diagnostic = Assert.Single(Run(query).Diagnostics);
+
+        Assert.Equal("KP2010", diagnostic.Id);
+        Assert.Contains("can't read a collection", diagnostic.GetMessage(), StringComparison.Ordinal);
     }
 
     [Fact]

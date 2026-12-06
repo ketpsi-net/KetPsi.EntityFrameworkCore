@@ -23,6 +23,8 @@ internal sealed partial class ProjectionTranslator
         "a key must be a property, one through reference navigations, a value the database can compute from them, or an " +
         "anonymous type of those";
     private const string ReasonKeyType = "a computed key must be a number, a string, a boolean, a date or a time, not an enum or a converted type";
+    private const string ReasonKeyCollection =
+        "a key can't read a collection, such as x.Tags.Count or x.Posts.Count(), which SQL Server can't group by";
     private const string KeyCaptures = "keyCaptures";
     private const string ReasonTupleKey = "EF Core cannot translate a ValueTuple.Create key; use an anonymous type, such as x => new { x.A, x.B }";
     private const string ReasonGroupItself =
@@ -385,6 +387,12 @@ internal sealed partial class ProjectionTranslator
                 return null;
             }
 
+            // SQL Server can't group by a subquery, as a collection's count or aggregate is.
+            if (template.Contains("Templates.CollectionTemplate(", StringComparison.Ordinal))
+            {
+                throw new TranslationException(KeyNotSupported(syntax, ReasonKeyCollection));
+            }
+
             for (var i = first; i < slots.Count; i++)
             {
                 slots[i] = writer.ResolveCaptures(slots[i], body).Replace(Captures + "[", KeyCaptures + "[");
@@ -513,7 +521,8 @@ internal sealed partial class ProjectionTranslator
         var owner = entity;
         for (var i = 0; i < path.Count - 1; i++)
         {
-            if (EntityShapeBuilder.IsCollectionNavigation(path[i].Type) || EntityShapeBuilder.NavigationTarget(path[i].Type) is not { } target)
+            if (EntityShapeBuilder.IsCollectionNavigation(path[i].Type) || EntityShapeBuilder.PrimitiveElement(path[i].Type) is not null
+                || EntityShapeBuilder.NavigationTarget(path[i].Type) is not { } target)
             {
                 return null;
             }

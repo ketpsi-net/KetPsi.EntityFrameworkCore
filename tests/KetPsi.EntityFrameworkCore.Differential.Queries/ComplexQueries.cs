@@ -149,6 +149,10 @@ public static partial class Queries
 
     public static List<int> CustomersWithoutLabels(DiffDb db) => db.Customers.Where(c => !c.Labels.Any()).Select(c => c.Id).ToList();
 
+    public static List<int> CustomersWithLabelsMoreThan(DiffDb db, int count) => db.Customers.Where(c => c.Labels.Count > count).OrderBy(c => c.Labels.Count).ThenBy(c => c.Id).Select(c => c.Id).ToList();
+
+    public static List<int> CustomersScored(DiffDb db, int score) => db.Customers.Where(c => c.Scores.Contains(score)).Select(c => c.Id).ToList();
+
     public static object CustomerScoreStats(DiffDb db)
         => db.Customers.Select(c => new { c.Id, Sum = c.Scores.Sum(), Top = (int?)c.Scores.Max(), Low = (int?)c.Scores.Min(), Last = c.Labels.Max() }).ToList();
 
