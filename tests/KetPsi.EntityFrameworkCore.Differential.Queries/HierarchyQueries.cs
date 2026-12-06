@@ -68,6 +68,16 @@ public static partial class Queries
 
     public static object PetsPerKind(DiffDb db) => db.Pets.GroupBy(p => p is Dog).Select(g => new { g.Key, Count = g.Count() }).ToList();
 
+    // Including back the navigation just included is EF Core's NavigationBaseIncludeIgnored warning, an error by default.
+    public static List<Blog> IncludePostsThenBlog(DiffDb db) => db.Blogs.Include(b => b.Posts).ThenInclude(p => p.Blog).ToList();
+
+    public static List<Blog> IncludePostsThenBlogIdentityResolution(DiffDb db)
+        => db.Blogs.AsNoTrackingWithIdentityResolution().Include(b => b.Posts).ThenInclude(p => p.Blog).ToList();
+
+    public static object SelectBlogWithPostsThenBlog(DiffDb db) => db.Blogs.Include(b => b.Posts).ThenInclude(p => p.Blog).Select(b => new { b.Id, Blog = b }).ToList();
+
+    public static List<Post> IncludeBlogThenPostsThenBlog(DiffDb db) => db.Posts.AsNoTracking().Include(p => p.Blog).ThenInclude(b => b.Posts).ThenInclude(p => p.Blog).ToList();
+
     public static int CountDogs(DiffDb db) => db.Dogs.Count();
 
     public static object DeletePuppies(DiffDb db)

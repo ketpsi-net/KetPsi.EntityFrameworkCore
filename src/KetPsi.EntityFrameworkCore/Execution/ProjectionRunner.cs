@@ -248,6 +248,10 @@ internal static class ProjectionRunner
                 includes?.Find(path)?.EnsureNoCycle();
             }
         }
+        else
+        {
+            includes?.IgnoreWalkBacks(QueryRunner.WalkBackReporter(context));
+        }
 
         var statement = SqlBuilder.BuildRows(entity, query.Tail, dialect, includes, filtersFor, rowLimit, bind);
         var ordinals = Ordinals(projection);
@@ -290,6 +294,10 @@ internal static class ProjectionRunner
             {
                 includes?.Find(path)?.EnsureNoCycle();
             }
+        }
+        else
+        {
+            includes?.IgnoreWalkBacks(QueryRunner.WalkBackReporter(context));
         }
 
         var statement = SqlBuilder.BuildRows(entity, query.Tail, dialect, includes, filtersFor, rowLimit, bind);

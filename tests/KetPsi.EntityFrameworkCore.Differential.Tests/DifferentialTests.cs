@@ -964,6 +964,10 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("PaymentsPerKind", []);
         cases.Add("MediaKinds", []);
         cases.Add("PetsPerKind", []);
+        cases.Add("IncludePostsThenBlog", []);
+        cases.Add("IncludeBlogThenPostsThenBlog", []);
+        cases.Add("IncludePostsThenBlogIdentityResolution", []);
+        cases.Add("SelectBlogWithPostsThenBlog", []);
         cases.Add("MediaFirstFilm", []);
         cases.Add("FindMedia", [4]);
         cases.Add("MediaPage", [2]);
