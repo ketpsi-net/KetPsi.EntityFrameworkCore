@@ -136,7 +136,8 @@ their own (`OwnsMany`) load with their owner without an `Include`, as in EF Core
 and `SelectMany` like collection navigations. JSON columns (`ToJson()` on owned types, and on complex types and
 complex collections on EF Core 10 and later) are parsed by generated code, members are queried with `JSON_VALUE` and
 collections with `OPENJSON`, as in EF Core. Primitive collections (`List<string>`, `int[]`) are JSON arrays, queried
-with `OPENJSON` too: `Contains`, `Any`, `Count`.
+with `OPENJSON` too: `Contains`, `Any`, `Count`, `Length`, and `Sum`, `Average`, `Min` and `Max` of their values
+(`c.Scores.Max()`, `c.Scores.Where(s => s > 3).Sum()`), in filters, orderings and projections.
 
 Not supported yet: converters on class types other than `string` and `byte[]` (KP3002), and navigations inside query
 filters. Many-to-many navigations are included, projected and joined through their join
@@ -234,8 +235,9 @@ and `OrderBy` on the groups, before or after the `Select`, become `HAVING` and `
 aggregates and terminals can follow the `Select`. `Count` and `Any` of the groups run on the database. Returning the
 groups themselves (`ToList`, `foreach`) reads the rows ordered by the key and groups them in memory, as EF Core does,
 with tracked elements. Keys can be computed from the row (`o => o.CreatedAt.Year`, `o => new { o.CreatedAt.Year,
-Big = o.Price > 100 }`); those groups are selected from rather than returned. Not supported yet: the group's rows inside
-a `Select` (`g.First()`, `g.ToList()`), aggregates through navigations, and constant keys.
+Big = o.Price > 100 }`, a type test `a => a is Cat`); those groups are selected from rather than returned. Not supported
+yet: the group's rows inside a `Select` (`g.First()`, `g.ToList()`), aggregates through navigations, constant keys, and
+keys that read a collection (`x => x.Tags.Count`).
 
 ### EF Core fallback (opt-in)
 
@@ -286,7 +288,7 @@ await batch.ExecuteAsync(ct);                  // then count.Value, latest.Value
 ```
 
 - **Terminals:** `ToList`, `ToArray`, `First`, `FirstOrDefault`, `Single`, `SingleOrDefault`, `Count`, `LongCount`,
-  `Any`, `Min` and `Max`, and `Sum` and `Average` of `int`, `long`, `decimal` and `double`, over entities,
+  `Any`, `Min` and `Max`, and `Sum` and `Average` of `int`, `long`, `decimal`, `double` and `float`, nullable or not, over entities,
   projections, joins and groups selected from. `Execute` runs the batch synchronously.
 - **As if each query ran alone:** tracking, identity resolution, includes and query filters work as they do for the
   query on its own, and an entity two queries read is one tracked instance. `First` of no rows and `Single` of several
@@ -340,7 +342,7 @@ KetPsi itself produces no trim or AOT warnings. EF Core still needs a few things
 | KP1009 | Query syntax over a query, which interceptors cannot replace; use method syntax |
 | KP2001–KP2008 | Expression, navigation, method, `EF.Functions`, collection, property comparison, value or order key not translatable; a value is KP2007 only when the generated code can't compute it, such as a call to a private method |
 | KP2009 | Projection not supported: a projected collection with other operators or reading the projected row, a `Min` or `Max` of an enum or converted type, an instance method or `this`, a computed aggregate selector, or a type the generated code cannot reach |
-| KP2010 | `GroupBy` key not supported: a constant, entity, enum or converted computed, or `ValueTuple.Create` key |
+| KP2010 | `GroupBy` key not supported: a constant, entity, enum or converted computed, `ValueTuple.Create` key, or one that reads a collection |
 | KP2011 | Group expression not supported: the group's rows (`g.First()`, `g.ToList()`), an aggregate through a navigation or with a computed selector |
 | KP2012 | Join not supported: an inner sequence that is not a filtered `DbSet`, an inner key through a navigation, a computed key, a `RightJoin` whose outer query is not a filtered `DbSet`, or a `SelectMany` collection with other operators than `Where`, `OrderBy`, `ThenBy`, `Skip` and `Take` in that order |
 | KP2013 | `ExecuteUpdate` setter not supported: a property through a navigation or not mapped |
