@@ -44,12 +44,16 @@ internal static class ModelBinder
     {
         var clrType = entityType.ClrType;
 
-        // Table-per-hierarchy maps a hierarchy to one table; table-per-type and table-per-concrete-type are not supported.
+        // Table-per-hierarchy maps a hierarchy to one table; table-per-type and table-per-concrete-type to a table per
+        // type, which a query reads through a derived table with the columns one table would have.
         var isHierarchy = entityType.BaseType is not null || entityType.GetDerivedTypes().Any();
-        if (isHierarchy && (entityType.GetRootType().GetMappingStrategy() ?? RelationalAnnotationNames.TphMappingStrategy) != RelationalAnnotationNames.TphMappingStrategy)
+        var strategy = (entityType.GetRootType().GetMappingStrategy() ?? RelationalAnnotationNames.TphMappingStrategy) switch
         {
-            throw new NotSupportedException(Format(ExceptionMessages.EntityInheritanceNotSupported, clrType));
-        }
+            _ when !isHierarchy => HierarchyStrategy.Tph,
+            RelationalAnnotationNames.TptMappingStrategy => HierarchyStrategy.Tpt,
+            RelationalAnnotationNames.TpcMappingStrategy => HierarchyStrategy.Tpc,
+            _ => HierarchyStrategy.Tph,
+        };
 
         // An owned type is read through its owner, as EF Core queries it: an owned collection in a table of its own is
         // loaded with it, an owned type in the owner's row is part of the owner's.
@@ -58,17 +62,34 @@ internal static class ModelBinder
             throw new NotSupportedException(Format(ExceptionMessages.OwnedEntityNotSupported, clrType));
         }
 
+        // An abstract type of a table-per-concrete-type mapping has no table: its rows are in its derived types' tables.
+        var byTable = strategy != HierarchyStrategy.Tph;
         var table = entityType.GetTableName()
-            ?? throw new NotSupportedException(Format(ExceptionMessages.EntityNotMappedToTable, clrType));
+            ?? (byTable ? "" : throw new NotSupportedException(Format(ExceptionMessages.EntityNotMappedToTable, clrType)));
         var schema = entityType.GetSchema();
         var storeObject = StoreObjectIdentifier.Table(table, schema);
 
         // The entity's properties, inherited ones included, then those of the types derived from it, whose columns its
-        // rows can have; a property of two sibling types can have a column of its own each, such as Dog_Color.
+        // rows can have; a property of two sibling types can have a column of its own each, such as Dog_Color. With a
+        // table per type, each property's column is in a table of its own type, and is named in the derived table that
+        // joins them with a name of its own, such as Color and Color0.
         var bound = new Dictionary<IProperty, BoundProperty>(ReferenceEqualityComparer.Instance);
+        var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var property in entityType.GetProperties().Concat(entityType.GetDerivedTypes().SelectMany(static t => t.GetDeclaredProperties())))
         {
-            bound.Add(property, BindProperty(property, storeObject, clrType, table));
+            if (!byTable)
+            {
+                bound.Add(property, BindProperty(property, storeObject, clrType, table));
+                continue;
+            }
+
+            var owner = TableOf(entityType, property, strategy);
+            var column = BindProperty(property, StoreObjectIdentifier.Table(owner.GetTableName()!, owner.GetSchema()), clrType, owner.GetTableName()!);
+            bound.Add(property, column with
+            {
+                ColumnName = Alias(aliases, column.ColumnName),
+                IsNullable = column.IsNullable || !entityType.GetProperties().Contains(property),
+            });
         }
 
         // Complex types and owned types in the entity's table are columns of its row, named with their path.
@@ -127,7 +148,21 @@ internal static class ModelBinder
             .Concat(nested.SelectMany(static n => n.AllProperties))
             .Concat(json.Select(static j => j.Container).Where(columns.Add))
             .ToArray();
-        var hierarchy = isHierarchy ? BindHierarchy(entityType, bound, nested) : null;
+        BoundHierarchy? hierarchy = null;
+        if (byTable)
+        {
+            if (nested.Count > 0 || json.Count > 0)
+            {
+                throw new NotSupportedException(Format(ExceptionMessages.HierarchyNestedNotSupported, clrType));
+            }
+
+            hierarchy = BindTableHierarchy(entityType, strategy, bound, Alias(aliases, "Discriminator"));
+            properties = [.. properties, hierarchy.Discriminator];
+        }
+        else if (isHierarchy)
+        {
+            hierarchy = BindHierarchy(entityType, bound, nested);
+        }
 
         return new BoundEntity(
             clrType,
@@ -352,6 +387,82 @@ internal static class ModelBinder
         }
 
         return new BoundHierarchy(root.ClrType, bound[discriminator], types, filter);
+    }
+
+    /// <summary>
+    /// The tables of a table-per-type or table-per-concrete-type entity, and the discriminator the derived table computes
+    /// from them, valued with the type names EF Core gives them.
+    /// </summary>
+    /// <remarks>
+    /// Table-per-type joins the tables of the entity and its base types, which every row has, then those of its derived
+    /// types, which a row of such a type has too. Table-per-concrete-type unions the tables of its concrete types, each
+    /// with every column of its type.
+    /// </remarks>
+    private static BoundHierarchy BindTableHierarchy(IEntityType entityType, HierarchyStrategy strategy, Dictionary<IProperty, BoundProperty> bound, string discriminatorColumn)
+    {
+        var types = entityType.GetDerivedTypesInclusive()
+            .Where(static t => !t.ClrType.IsAbstract)
+            .Select(t => new BoundConcreteType(
+                t.ClrType,
+                t.GetDiscriminatorValue(),
+                t.GetProperties().Select(p => bound[p]).ToDictionary(static p => p.Name, StringComparer.Ordinal)))
+            .ToArray();
+        var discriminator = new BoundProperty(
+            BoundHierarchy.ComputedDiscriminatorName, discriminatorColumn, "nvarchar(max)", IsNullable: true, typeof(string), IsShadow: false);
+        var key = entityType.FindPrimaryKey()?.Properties ?? [];
+
+        BoundTable Table(IEntityType type, bool isRequired, IEnumerable<IProperty> properties)
+        {
+            var storeObject = StoreObjectIdentifier.Table(type.GetTableName()!, type.GetSchema());
+            return new BoundTable(
+                type.GetTableName()!,
+                type.GetSchema(),
+                type.ClrType,
+                isRequired,
+                type.ClrType.IsAbstract ? null : type.GetDiscriminatorValue(),
+                [.. key.Select(k => k.GetColumnName(storeObject)!)],
+                [.. properties.Select(p => (bound[p], p.GetColumnName(storeObject)!))]);
+        }
+
+        IReadOnlyList<BoundTable> tables;
+        if (strategy == HierarchyStrategy.Tpt)
+        {
+            var bases = new List<IEntityType>();
+            for (var type = entityType; type is not null; type = type.BaseType)
+            {
+                bases.Insert(0, type);
+            }
+
+            tables = [.. bases.Where(static t => t.GetTableName() is not null).Select(t => Table(t, isRequired: true, t.GetDeclaredProperties())),
+                .. entityType.GetDerivedTypes().Where(static t => t.GetTableName() is not null).Select(t => Table(t, isRequired: false, t.GetDeclaredProperties()))];
+        }
+        else
+        {
+            tables = [.. entityType.GetDerivedTypesInclusive()
+                .Where(static t => !t.ClrType.IsAbstract && t.GetTableName() is not null)
+                .Select(t => Table(t, isRequired: false, t.GetProperties()))];
+        }
+
+        return new BoundHierarchy(entityType.GetRootType().ClrType, discriminator, types, Filter: null, strategy, tables);
+    }
+
+    // The type whose table has the property's column: for table-per-type the type that declares it, for
+    // table-per-concrete-type the first concrete type with it, whose table has every column of its type.
+    private static IEntityType TableOf(IEntityType entityType, IProperty property, HierarchyStrategy strategy)
+        => strategy == HierarchyStrategy.Tpt
+            ? (IEntityType)property.DeclaringType
+            : entityType.GetDerivedTypesInclusive().First(t => !t.ClrType.IsAbstract && t.GetTableName() is not null && t.GetProperties().Contains(property));
+
+    // A name no other column of the derived table has: the column's own, or with a number after it, as EF Core names them.
+    private static string Alias(HashSet<string> aliases, string column)
+    {
+        var alias = column;
+        for (var i = 0; !aliases.Add(alias); i++)
+        {
+            alias = column + i.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return alias;
     }
 
     private static BoundForeignKey BindForeignKey(IForeignKey foreignKey, Dictionary<IProperty, BoundProperty> bound)

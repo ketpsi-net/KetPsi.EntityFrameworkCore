@@ -23,6 +23,12 @@ public interface ISqlDialect
     /// <summary>Quotes an identifier, escaping any quote characters inside it.</summary>
     string QuoteIdentifier(string identifier);
 
+    /// <summary>
+    /// The literal for a string, such as the discriminator values a table-per-type or table-per-concrete-type query
+    /// computes; SQL Server's <c>N'...'</c>, with quotes doubled, by default.
+    /// </summary>
+    string StringLiteral(string value) => "N'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
+
     /// <summary>Returns the quoted table name, qualified with the schema when there is one.</summary>
     string QualifyTable(string table, string? schema);
 

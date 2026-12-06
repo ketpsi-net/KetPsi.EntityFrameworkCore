@@ -33,7 +33,19 @@ internal static class ExceptionMessages
         "Unable to materialize entity instance of type '{0}'. No discriminators matched the discriminator value '{1}'.";
 
     public const string EntityInheritanceNotSupported =
-        "The entity type '{0}' is part of an inheritance hierarchy mapped table-per-type or table-per-concrete-type, which KetPsi.EntityFrameworkCore does not support yet; table-per-hierarchy is supported.";
+        "The entity type '{0}' is part of an inheritance hierarchy without a discriminator, which KetPsi.EntityFrameworkCore does not support.";
+
+    public const string HierarchyNestedNotSupported =
+        "The entity type '{0}' is part of a hierarchy mapped table-per-type or table-per-concrete-type and has complex, owned or JSON members, or a primitive collection, which KetPsi.EntityFrameworkCore does not support in such a hierarchy yet.";
+
+    public const string FromSqlOnHierarchy =
+        "Using '{0}' on DbSet of '{1}' is not supported since '{1}' is part of hierarchy and does not contain a discriminator property.";
+
+    public const string HierarchyDeleteNotSupported =
+        "ExecuteDelete can't delete rows of '{0}', which is part of a hierarchy mapped {1}: EF Core deletes only the rows of a leaf type of a table-per-concrete-type mapping, whose rows are in one table, and KetPsi.EntityFrameworkCore does the same. Load the entities and remove them, or delete from that table with SQL.";
+
+    public const string HierarchyUpdateNotSupported =
+        "ExecuteUpdate can't set properties of '{0}' in more than one table of its hierarchy, mapped {1}: EF Core updates one table in a statement, and KetPsi.EntityFrameworkCore does the same. Set the properties of each table in an ExecuteUpdate of its own, or of a leaf type for table-per-concrete-type.";
 
     public const string OwnedEntityNotSupported =
         "The entity type '{0}' is owned, or owns other entity types, which KetPsi.EntityFrameworkCore does not support yet.";
