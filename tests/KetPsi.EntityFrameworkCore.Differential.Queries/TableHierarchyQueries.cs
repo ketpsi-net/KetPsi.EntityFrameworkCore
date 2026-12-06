@@ -55,6 +55,13 @@ public static partial class Queries
 
     public static object MediaCounts(DiffDb db) => new { All = db.Media.Count(), Films = db.Films.Count(), Books = db.Media.Count(m => m is Book), Any = db.Books.Any(b => b.Pages > 400) };
 
+    public static object MediaPerKind(DiffDb db) => db.Media.GroupBy(m => m is Film).Select(g => new { g.Key, Count = g.Count(), Last = g.Max(m => m.Year) }).ToList();
+
+    public static object PaymentsPerKind(DiffDb db)
+        => db.Payments.GroupBy(p => new { Bank = p is BankPayment, Big = p.Amount > 20m }).Select(g => new { g.Key.Bank, g.Key.Big, Total = g.Sum(p => p.Amount) }).ToList();
+
+    public static object MediaKinds(DiffDb db) => db.Media.OrderBy(m => m.Id).Select(m => new { m.Id, IsFilm = m is Film, IsSeries = m is Series }).ToList();
+
     public static object MediaPerShelf(DiffDb db) => db.Media.GroupBy(m => m.ShelfId).Select(g => new { g.Key, Count = g.Count(), Last = g.Max(m => m.Year) }).ToList();
 
     public static Film MediaFirstFilm(DiffDb db) => db.Films.OrderBy(f => f.Id).First();

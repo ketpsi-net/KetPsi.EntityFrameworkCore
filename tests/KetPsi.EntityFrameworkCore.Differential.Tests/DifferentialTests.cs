@@ -960,6 +960,10 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("MediaPaged", [1, 2]);
         cases.Add("MediaCounts", []);
         cases.Add("MediaPerShelf", []);
+        cases.Add("MediaPerKind", []);
+        cases.Add("PaymentsPerKind", []);
+        cases.Add("MediaKinds", []);
+        cases.Add("PetsPerKind", []);
         cases.Add("MediaFirstFilm", []);
         cases.Add("FindMedia", [4]);
         cases.Add("MediaPage", [2]);

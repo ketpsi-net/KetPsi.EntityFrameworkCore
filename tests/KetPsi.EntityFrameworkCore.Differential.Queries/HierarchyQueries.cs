@@ -66,6 +66,8 @@ public static partial class Queries
 
     public static List<Pet> PetsWithShelter(DiffDb db) => db.Pets.AsNoTracking().Include(p => p.Shelter).ToList();
 
+    public static object PetsPerKind(DiffDb db) => db.Pets.GroupBy(p => p is Dog).Select(g => new { g.Key, Count = g.Count() }).ToList();
+
     public static int CountDogs(DiffDb db) => db.Dogs.Count();
 
     public static object DeletePuppies(DiffDb db)

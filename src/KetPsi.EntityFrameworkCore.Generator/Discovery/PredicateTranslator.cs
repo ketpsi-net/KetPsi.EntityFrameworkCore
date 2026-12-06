@@ -967,6 +967,10 @@ internal sealed class PredicateTranslator
                 // A condition used as a value is true or false.
                 return $"new {Templates}.PredicateValueTemplate({TranslatePredicate(syntax, path: "")})";
 
+            // A type test used as a value, such as a GroupBy key x is Cat, tests the discriminator.
+            case IIsTypeOperation or IIsPatternOperation:
+                return $"new {Templates}.PredicateValueTemplate({TranslatePredicate(syntax, path: "")})";
+
             case IBinaryOperation binary:
                 return TranslateBinary(binary);
 
