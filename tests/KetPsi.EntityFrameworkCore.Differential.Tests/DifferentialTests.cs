@@ -922,6 +922,15 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("BatchFirstOfNone", []);
         cases.Add("BatchSingleOfMany", []);
         cases.Add("BatchAverageOfNone", []);
+        cases.Add("FallbackTagged", [3]);
+        cases.Add("FallbackTaggedAsync", []);
+        cases.Add("FallbackElementAt", [1]);
+        cases.Add("FallbackElementAtPastTheEnd", []);
+        cases.Add("FallbackQuerySyntax", [2]);
+        cases.Add("FallbackIgnoringAutoIncludes", []);
+        cases.Add("FallbackAcrossStatements", [3]);
+        cases.Add("FallbackInBatch", [3]);
+        cases.Add("FallbackPage", [2]);
         cases.Add("CorrelatedPosts", []);
         cases.Add("CorrelatedPostsDefault", []);
         cases.Add("CorrelatedBelowRating", []);
@@ -978,10 +987,11 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         Assert.Equal(TrackingCases.Contains(key), !stockTracking.StartsWith("tracked:\n\nwritten:", StringComparison.Ordinal));
         Assert.Equal(query.StartsWith("Load", StringComparison.Ordinal), !stockTracking.EndsWith("written:\n", StringComparison.Ordinal));
 
-        // EF Core ran the stock query; the intercepted one never reached EF Core's query pipeline.
+        // EF Core ran the stock query; the intercepted one never reached EF Core's query pipeline, unless EF Core runs it in its place.
         // A query EF Core rejects while compiling it, such as an include cycle without tracking, sends nothing.
         Assert.True(stockReads > 0 || stock.StartsWith("throws ", StringComparison.Ordinal), "Stock EF Core executed no query.");
-        Assert.Equal(0, interceptedReads);
+        // A query KetPsi can't translate runs through EF Core in the intercepted build too, with the EF Core fallback.
+        Assert.Equal(query.StartsWith("Fallback", StringComparison.Ordinal), interceptedReads > 0);
     }
 
     // The cases that leave entities in the change tracker; every other case must leave it empty.
@@ -1002,7 +1012,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "IncludeLabelPosts()", "SelectPostTagEntities()", "IncludeFilteredPosts(p101)", "IncludeSecondPost()", "IncludeFilteredTags(news)",
         "IncludeFilterAfterTracking()", "IncludeCatToy()", "IncludeDogCollars()", "IncludeShelterPetsThenToy()", "CollarsIncludeDogThenShelter()",
         "CatsOfTypeIncludeToy()", "PetToys()", "CorrelatedEntities()", "NavigationFirstPosts()", "RightJoinEntities()", "CustomersTracked()", "ShipmentsWithCustomer()", "CustomerFirstTracked()", "CustomersPaged(1, 2)", "CustomerSingleTracked(3)",
-        "ShipmentCustomerPhones()", "CustomersWithPrefsTracked()", "PageTracked()", "BatchTracked(2)",
+        "ShipmentCustomerPhones()", "CustomersWithPrefsTracked()", "PageTracked()", "BatchTracked(2)", "FallbackTagged(3)",
     };
 
     // Queries whose results have a defined order; other results are compared sorted by Id.
@@ -1023,6 +1033,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "GadgetsPagedByTotal", "AuthorsOrderedByBlogCount", "BlogsOrderedByPostCount", "BlogsPagedByPostCount",
         "CategoriesOrderedByAverageRating", "BlogCountsPaged", "BlogPostsPaged", "GadgetMonthsPaged", "GadgetsOrderedByMonthAndDay", "GadgetsOrderedByDistanceFromTen",
         "CatsOrderedByLives", "PetsOrderedByLives", "LeftJoinPaged", "SelectManyThenOrder", "IncludePostTagsPaged",
+        "FallbackTaggedAsync", "FallbackQuerySyntax", "FallbackIgnoringAutoIncludes",
     };
 
     private static string Key(string query, object?[] arguments)

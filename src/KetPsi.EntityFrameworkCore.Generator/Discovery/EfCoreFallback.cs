@@ -14,8 +14,8 @@ internal static class EfCoreFallback
 {
     internal const string SettingsProperty = "build_property.KetPsiEfCoreFallbackSettings";
 
-    // Set by the package's targets as "settings:fallback=<KetPsiEfCoreFallback>;aot=<PublishAot>", prefixed because a
-    // value starting with ';' reads as a comment in the analyzer config.
+    // Set by the package's targets as "settings:fallback=<KetPsiEfCoreFallback>,aot=<PublishAot>": the analyzer config
+    // drops everything from a ';' or '#' as a comment, so the parts are separated by ',' and prefixed.
     private const string SettingsPrefix = "settings:";
 
     /// <summary>Reads the fallback switch and whether the project publishes with Native AOT.</summary>
@@ -28,7 +28,7 @@ internal static class EfCoreFallback
 
         var requested = false;
         var publishAot = false;
-        foreach (var part in value.Substring(SettingsPrefix.Length).Split(';'))
+        foreach (var part in value.Substring(SettingsPrefix.Length).Split(','))
         {
             var separator = part.IndexOf('=');
             if (separator < 0)

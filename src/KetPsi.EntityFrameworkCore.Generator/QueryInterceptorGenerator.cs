@@ -23,7 +23,7 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
     internal const string InterceptorsPreviewNamespacesProperty = "build_property.InterceptorsPreviewNamespaces";
     internal const string KetPsiInterceptorsNamespacesProperty = "build_property.KetPsiInterceptorsNamespaces";
 
-    // Set by the package's targets so the value never starts with ';', which analyzer config reads as a comment.
+    // Set by the package's targets with the namespaces separated by ',', as the analyzer config drops everything from a ';'.
     private const string NamespaceListPrefix = "list:";
 
     private const string RuntimeReaderRegistry = "KetPsi.EntityFrameworkCore.Infrastructure.EntityReaders";

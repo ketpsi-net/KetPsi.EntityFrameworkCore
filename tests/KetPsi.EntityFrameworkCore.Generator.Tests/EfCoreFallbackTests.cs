@@ -100,10 +100,10 @@ public sealed class EfCoreFallbackTests
     }
 
     [Theory]
-    [InlineData("settings:fallback=true;aot=", true, false)]
-    [InlineData("settings:fallback=True;aot=true", true, true)]
-    [InlineData("settings:fallback=;aot=true", false, true)]
-    [InlineData("settings:fallback=false;aot=false", false, false)]
+    [InlineData("settings:fallback=true,aot=", true, false)]
+    [InlineData("settings:fallback=True,aot=true", true, true)]
+    [InlineData("settings:fallback=,aot=true", false, true)]
+    [InlineData("settings:fallback=false,aot=false", false, false)]
     [InlineData("fallback=true", false, false)]
     public void Settings_AreReadFromTheTargetsProperty(string value, bool requested, bool publishAot)
     {
@@ -116,7 +116,7 @@ public sealed class EfCoreFallbackTests
         => GeneratorHost.Run(GeneratorHost.Compile(TestSources.WithBody(body)), new Dictionary<string, string>
         {
             [QueryInterceptorGenerator.InterceptorsNamespacesProperty] = QueryInterceptorGenerator.GeneratedNamespace,
-            [EfCoreFallback.SettingsProperty] = $"settings:fallback={fallback};aot={publishAot}",
+            [EfCoreFallback.SettingsProperty] = $"settings:fallback={fallback},aot={publishAot}",
         });
 
     private static int Count(string text, string value)
