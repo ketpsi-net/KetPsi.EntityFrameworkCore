@@ -147,6 +147,48 @@ internal static class SeedData
     // Each type of the hierarchy, a dog and a cat of the same color (stored in different columns), a pet without a
     // shelter, null colors, and a pet the root's filter hides. A cat with a toy and one without, two dogs with collars
     // and one without.
+    public static IEnumerable<Shelf> Shelves() =>
+    [
+        new() { Id = 1, Name = "Front" },
+        new() { Id = 2, Name = "Back" },
+        new() { Id = 3, Name = "Empty" },
+    ];
+
+    public static IEnumerable<Publisher> Publishers() =>
+    [
+        new() { Id = 1, Name = "Ace" },
+        new() { Id = 2, Name = "Orbit" },
+    ];
+
+    // Media of every type, one archived, which the root's filter hides, and one on no shelf.
+    public static IEnumerable<Media> Media() =>
+    [
+        new Book { Id = 1, Title = "Dune", Year = 1965, Pages = 412, Format = "paper", PublisherId = 1, ShelfId = 1 },
+        new Book { Id = 2, Title = "Emma", Year = 1815, Pages = 300, ShelfId = 2 },
+        new Film { Id = 3, Title = "Alien", Year = 1979, Minutes = 117, Format = "dvd", ShelfId = 1 },
+        new Series { Id = 4, Title = "Lost", Year = 2004, Minutes = 45, Format = "dvd", Seasons = 6, ShelfId = 2 },
+        new Book { Id = 5, Title = "Old", Year = 1900, Pages = 10, IsArchived = true, PublisherId = 2, ShelfId = 1 },
+        new Film { Id = 6, Title = "Up", Year = 2009, Minutes = 96, Format = "stream" },
+    ];
+
+    public static IEnumerable<Invoice> Invoices() =>
+    [
+        new() { Id = 1, Number = "INV-1" },
+        new() { Id = 2, Number = "INV-2" },
+        new() { Id = 3, Number = "INV-3" },
+    ];
+
+    // Payments of every type, keys unique across their tables, one void, which the root's filter hides.
+    public static IEnumerable<Payment> Payments() =>
+    [
+        new CardPayment { Id = 1, Amount = 10.50m, InvoiceId = 1, Last4 = "4242", Reference = "c1" },
+        new BankPayment { Id = 2, Amount = 25.00m, InvoiceId = 1, Iban = "DE00", Reference = "b2" },
+        new WirePayment { Id = 3, Amount = 100.00m, InvoiceId = 2, Iban = "FR11", Swift = "ABCD" },
+        new CardPayment { Id = 4, Amount = 5.25m, InvoiceId = 2, Last4 = "1111" },
+        new BankPayment { Id = 5, Amount = 7.00m, InvoiceId = 3, Iban = "NL22", Reference = "b5" },
+        new CardPayment { Id = 6, Amount = 1.00m, InvoiceId = 3, Last4 = "0000", IsVoid = true },
+    ];
+
     public static IEnumerable<Pet> Pets() =>
     [
         new Cat { Id = 1, Name = "Tom", Lives = 9, Color = "black", ShelterId = 1, ToyId = 1 },

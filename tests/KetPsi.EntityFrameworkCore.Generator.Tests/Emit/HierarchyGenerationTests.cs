@@ -104,6 +104,9 @@ public sealed class HierarchyGenerationTests
         Assert.Contains("file sealed class Zoo_Dog_Reader", generated, StringComparison.Ordinal);
         Assert.Contains("file sealed class Zoo_Puppy_Reader", generated, StringComparison.Ordinal);
         Assert.DoesNotContain("Zoo_Animal_Reader", generated, StringComparison.Ordinal);
+
+        // A query of the abstract root can still be made from its type, as a query batch makes one of its DbSet.
+        Assert.Contains("EntityReaders.RegisterQuery<global::Zoo.Animal>();", generated, StringComparison.Ordinal);
     }
 
     [Fact]

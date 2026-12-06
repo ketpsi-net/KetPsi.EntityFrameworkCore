@@ -285,7 +285,7 @@ public sealed class QueryBatch
 
     /// <summary>
     /// The query as KetPsi runs it, or <see langword="null"/> for a query KetPsi didn't translate. A <c>DbSet</c> on its
-    /// own is a query of its entities when KetPsi has a reader for them.
+    /// own is a query of its entities when the generated code registered their type.
     /// </summary>
     private static IKetPsiQuery<T>? AsKetPsi<T>(IQueryable<T> query)
     {
@@ -296,9 +296,9 @@ public sealed class QueryBatch
 
         if (query is IInfrastructure<IServiceProvider> set
             && query.Expression is EntityQueryRootExpression { EntityType.HasSharedClrType: false }
-            && EntityReaders.FindOperations(typeof(T)) is { } operations)
+            && EntityReaders.CreateQuery(typeof(T), set.GetService<ICurrentDbContext>().Context) is IKetPsiQuery<T> fromSet)
         {
-            return operations.CreateQuery(set.GetService<ICurrentDbContext>().Context) as IKetPsiQuery<T>;
+            return fromSet;
         }
 
         return null;

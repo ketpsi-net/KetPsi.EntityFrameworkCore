@@ -111,7 +111,8 @@ public sealed class TableHierarchyTests : IDisposable
     {
         var sql = Delete(_tpc, _tpc.Set<Cat>(), new ComparisonTemplate("Lives", ComparisonOperator.GreaterThan, 0), 3);
 
-        Assert.StartsWith("DELETE FROM [t2] FROM (SELECT ", sql, StringComparison.Ordinal);
+        // EF Core 11's dialect sends SET NOCOUNT OFF first.
+        Assert.Contains("DELETE FROM [t2] FROM (SELECT ", sql, StringComparison.Ordinal);
         Assert.Contains(
             ") AS [t1] INNER JOIN [Cats] AS [t2] ON [t2].[Id] = [t1].[Id] INNER JOIN (SELECT [t0].[Id] FROM (SELECT ",
             sql,
@@ -137,7 +138,7 @@ public sealed class TableHierarchyTests : IDisposable
     {
         var sql = Update(_tpt, _tpt.Set<Cat>(), new UpdateSetter("Name", new PropertyValueTemplate("Color"), []));
 
-        Assert.StartsWith("UPDATE [t2] SET [t2].[Name] = [t1].[Color] FROM (SELECT ", sql, StringComparison.Ordinal);
+        Assert.Contains("UPDATE [t2] SET [t2].[Name] = [t1].[Color] FROM (SELECT ", sql, StringComparison.Ordinal);
         Assert.Contains(") AS [t1] INNER JOIN [Animal] AS [t2] ON [t2].[Id] = [t1].[Id] INNER JOIN (SELECT [t0].[Id] FROM ", sql, StringComparison.Ordinal);
     }
 

@@ -18,6 +18,9 @@ public static class EntityReaders
     // Included entities are only known by their runtime type, so they are looked up here.
     private static readonly ConcurrentDictionary<Type, EntityOperations> Operations = new();
 
+    // Queries of every entity type the generated code knows, abstract ones included, for code that only has its type.
+    private static readonly ConcurrentDictionary<Type, Func<DbContext, IQueryable>> Queries = new();
+
     /// <summary>
     /// Registers the reader for <typeparamref name="T"/> unless one is already registered. Every assembly that
     /// queries an entity generates its own reader, and readers generated for the same entity are equivalent,
@@ -30,16 +33,30 @@ public static class EntityReaders
 
         Interlocked.CompareExchange(ref Holder<T>.Reader, reader, comparand: null);
         Operations.TryAdd(typeof(T), new EntityOperations<T>(Holder<T>.Reader));
+        Queries.TryAdd(typeof(T), Query<T>);
     }
+
+    /// <summary>
+    /// Registers an entity type without a reader of its own, such as the abstract root of a hierarchy, whose rows are
+    /// read as their derived types, so a query of it can be created from its type alone.
+    /// </summary>
+    public static void RegisterQuery<[DynamicallyAccessedMembers(EntityMembers.Required)] T>()
+        where T : class
+        => Queries.TryAdd(typeof(T), Query<T>);
+
+    /// <summary>A query of every <paramref name="entityType"/> entity, as its DbSet, or <see langword="null"/> when the type isn't registered.</summary>
+    internal static IQueryable? CreateQuery(Type entityType, DbContext context)
+        => Queries.TryGetValue(entityType, out var create) ? create(context) : null;
+
+    private static IQueryable Query<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(DbContext context)
+        where T : class
+        => new SqlQueryable<T>(context, new RootNode(typeof(T)));
 
     /// <exception cref="InvalidOperationException">No reader is registered for <typeparamref name="T"/>.</exception>
     internal static IEntityReader<T> Get<T>()
         => Holder<T>.Reader
             ?? throw new InvalidOperationException(
                 string.Format(CultureInfo.InvariantCulture, ExceptionMessages.EntityReaderNotRegistered, typeof(T)));
-
-    /// <summary>The operations of <paramref name="entityType"/>, or <see langword="null"/> when no reader is registered for it.</summary>
-    internal static EntityOperations? FindOperations(Type entityType) => Operations.GetValueOrDefault(entityType);
 
     /// <exception cref="InvalidOperationException">No reader is registered for <paramref name="entityType"/>.</exception>
     internal static EntityOperations GetOperations(Type entityType)
@@ -65,9 +82,6 @@ internal abstract class EntityOperations
 
     /// <summary>Returns the entity the context already tracks under <paramref name="key"/>, or <see langword="null"/>.</summary>
     public abstract object? FindTracked(DbContext context, object?[] key);
-
-    /// <summary>Returns a query of every entity of the type, as its <c>DbSet</c> on <paramref name="context"/>.</summary>
-    public abstract IQueryable CreateQuery(DbContext context);
 }
 
 internal sealed class EntityOperations<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IEntityReader<T> reader) : EntityOperations
@@ -78,6 +92,4 @@ internal sealed class EntityOperations<[DynamicallyAccessedMembers(EntityMembers
     public override object Read(DbDataReader row, ReadOnlySpan<int> ordinals) => reader.Read(row, ordinals);
 
     public override object? FindTracked(DbContext context, object?[] key) => context.Set<T>().Local.FindEntryUntyped(key)?.Entity;
-
-    public override IQueryable CreateQuery(DbContext context) => new SqlQueryable<T>(context, new RootNode(typeof(T)));
 }
