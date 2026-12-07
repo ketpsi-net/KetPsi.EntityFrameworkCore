@@ -96,6 +96,18 @@ public static partial class Queries
         return average.Value;
     }
 
+    public static async Task<object> BatchOfNullableAggregates(DiffDb db, int rating)
+    {
+        var batch = db.CreateQueryBatch();
+        var views = batch.Sum(db.Blogs.Where(b => b.Rating >= rating).Select(b => b.Views));
+        var averageViews = batch.Average(db.Blogs.Where(b => b.Rating >= rating).Select(b => b.Views));
+        var cost = batch.Sum(db.Gadgets.Select(g => g.Cost));
+        var averageCost = batch.Average(db.Gadgets.Where(g => g.Price > 1000m).Select(g => g.Cost));
+        var discount = batch.Average(db.Gadgets.Select(g => g.Discount));
+        await batch.ExecuteAsync();
+        return new { Views = views.Value, AverageViews = averageViews.Value, Cost = cost.Value, AverageCost = averageCost.Value, Discount = discount.Value };
+    }
+
     private static object Describe<T>(Page<T> page)
         => new { page.Items, page.PageNumber, page.PageSize, page.TotalCount, page.TotalPages, page.HasPreviousPage, page.HasNextPage };
 }

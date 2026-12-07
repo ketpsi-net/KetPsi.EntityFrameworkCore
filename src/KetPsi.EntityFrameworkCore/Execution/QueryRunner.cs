@@ -9,6 +9,9 @@ using KetPsi.EntityFrameworkCore.Infrastructure;
 using KetPsi.EntityFrameworkCore.Query;
 using KetPsi.EntityFrameworkCore.Sql;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace KetPsi.EntityFrameworkCore.Execution;
 
@@ -284,6 +287,10 @@ internal static class QueryRunner
         {
             includes.EnsureNoCycle();
         }
+        else
+        {
+            includes.IgnoreWalkBacks(WalkBackReporter(context));
+        }
 
         var statement = SqlBuilder.BuildRows(entity, query.Tail, dialect, includes, filtersFor, rowLimit, bind);
         return new IncludedQuery(statement, new IncludeLoader(context, dialect, tracking, filtersFor, bind));
@@ -315,6 +322,23 @@ internal static class QueryRunner
             entity, query.Tail, dialect, IncludeTree.FromChain(entity, query.Tail, bind), FiltersFor(context, query.Tail), setters, bind);
         return (dialect, statement);
     }
+
+    /// <summary>
+    /// Reports a navigation included back to the one just included through EF Core's own logger, as EF Core reports
+    /// it: its <c>NavigationBaseIncludeIgnored</c> warning, which throws unless the context configures it otherwise.
+    /// </summary>
+    internal static Action<BoundEntity, BoundNavigation> WalkBackReporter(DbContext context) => (entity, navigation) =>
+    {
+        var found = context.Model.GetEntityTypes()
+            .Where(type => type.ClrType == entity.ClrType && !type.HasSharedClrType)
+            .SelectMany(static type => type.GetDerivedTypesInclusive())
+            .Select(type => (INavigationBase?)type.FindNavigation(navigation.Name) ?? type.FindSkipNavigation(navigation.Name))
+            .FirstOrDefault(static found => found is not null);
+        if (found is not null)
+        {
+            context.GetService<IDiagnosticsLogger<DbLoggerCategory.Query>>().NavigationBaseIncludeIgnored(found);
+        }
+    };
 
     /// <summary>The root's entity: bound against the model, or the result columns of <c>Database.SqlQuery</c>.</summary>
     internal static BoundEntity RootEntity(Func<Type, BoundEntity> bind, RootNode root) => root.Unmapped ?? bind(root.EntityType);

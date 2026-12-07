@@ -30,6 +30,7 @@ internal sealed class PredicateTranslator
     private const string EqualsMethod = "Equals";
     private const string HasValueProperty = "HasValue";
     private const string Enumerable = "System.Linq.Enumerable";
+    private const string MemoryExtensions = "System.MemoryExtensions";
 
     private readonly SemanticModel _model;
     private readonly Func<ExpressionSyntax, string>? _readValue;
@@ -644,8 +645,10 @@ internal sealed class PredicateTranslator
         InvocationExpressionSyntax invocation, IMethodSymbol method, ExpressionSyntax? receiver)
     {
         // Collections are queried on the entity: not over the values of a group or a projection, and not in query filters.
+        // On .NET 11, Min and Max of an array are MemoryExtensions' span methods, which EF Core translates the same way.
+        var containingType = (method.ReducedFrom ?? method).ContainingType.ToDisplayString();
         if (!_allowNavigations || _operands is not null || _readValue is not null
-            || (method.ReducedFrom ?? method).ContainingType.ToDisplayString() != Enumerable)
+            || containingType != Enumerable && !(containingType == MemoryExtensions && method.Name is "Min" or "Max"))
         {
             return null;
         }
@@ -767,7 +770,12 @@ internal sealed class PredicateTranslator
             (selector, source) = (selectLambdas[0], selected);
         }
 
-        if (selector is null || CollectionSource(source) is not var (navigation, conditions))
+        // A primitive collection's values are aggregated themselves, such as x.Scores.Sum() or x.Scores.Max().
+        var element = (method.ReducedFrom is not null ? method.ReceiverType : method.Parameters.FirstOrDefault()?.Type) is INamedTypeSymbol { TypeArguments.Length: 1 } enumerable
+            ? enumerable.TypeArguments[0]
+            : null;
+        var aggregatesValues = selector is null && element is not null && EntityShapeBuilder.IsReadableScalar(element);
+        if (selector is null && !aggregatesValues || CollectionSource(source) is not var (navigation, conditions))
         {
             return ReadsCollection(source) ? throw Fail(DiagnosticDescriptors.CollectionNotSupported, invocation) : null;
         }
@@ -775,7 +783,7 @@ internal sealed class PredicateTranslator
         // Sum and Average work in the selector's numeric type; Min and Max in the column's.
         var valueType = method.Name is "Min" or "Max"
             ? "Column"
-            : Underlying((_model.GetSymbolInfo(StripParentheses(selector), _cancellationToken).Symbol as IMethodSymbol)?.ReturnType)?.SpecialType switch
+            : Underlying(aggregatesValues ? element : (_model.GetSymbolInfo(StripParentheses(selector!), _cancellationToken).Symbol as IMethodSymbol)?.ReturnType)?.SpecialType switch
             {
                 SpecialType.System_Int32 => "Int32",
                 SpecialType.System_Int64 => "Int64",
@@ -785,12 +793,12 @@ internal sealed class PredicateTranslator
                 _ => throw Fail(DiagnosticDescriptors.ExpressionNotSupported, invocation),
             };
 
-        var value = InScope(selector, TranslateValue);
+        var value = aggregatesValues ? $"new {Templates}.PropertyValueTemplate(\"{PrimitiveValue}\")" : InScope(selector!, TranslateValue);
 
         // SQL can't aggregate a subquery, such as x.Posts.Sum(p => p.Comments.Count()).
         if (value.Contains($"{Templates}.CollectionTemplate("))
         {
-            throw Fail(DiagnosticDescriptors.CollectionNotSupported, selector);
+            throw Fail(DiagnosticDescriptors.CollectionNotSupported, selector ?? invocation);
         }
 
         return $"new {Templates}.CollectionAggregateTemplate({Collection(navigation, conditions)}, " +
@@ -960,6 +968,10 @@ internal sealed class PredicateTranslator
 
             case IBinaryOperation binary when IsCondition(binary.OperatorKind) || IsLogical(binary):
                 // A condition used as a value is true or false.
+                return $"new {Templates}.PredicateValueTemplate({TranslatePredicate(syntax, path: "")})";
+
+            // A type test used as a value, such as a GroupBy key x is Cat, tests the discriminator.
+            case IIsTypeOperation or IIsPatternOperation:
                 return $"new {Templates}.PredicateValueTemplate({TranslatePredicate(syntax, path: "")})";
 
             case IBinaryOperation binary:
@@ -1617,6 +1629,13 @@ internal sealed class PredicateTranslator
         while (StripParentheses(current) is MemberAccessExpressionSyntax access)
         {
             if (_model.GetSymbolInfo(access, _cancellationToken).Symbol is not IPropertySymbol property)
+            {
+                return null;
+            }
+
+            // A member of a primitive collection, such as x.Tags.Count, is no column: the collection's rows are counted.
+            if (chain.Count == 0 && _model.GetTypeInfo(access.Expression, _cancellationToken).Type is { } owner
+                && EntityShapeBuilder.PrimitiveElement(owner) is not null)
             {
                 return null;
             }

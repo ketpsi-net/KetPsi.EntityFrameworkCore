@@ -107,6 +107,31 @@ internal sealed class IncludeTree(BoundEntity entity)
         }
     }
 
+    /// <summary>
+    /// Drops each reference navigation included right after its inverse, with what is included after it, as EF Core
+    /// ignores it in queries that track or resolve identities, where fix-up sets it anyway; a collection included back
+    /// loads, as in EF Core. <paramref name="report"/> reports each one first, as EF Core's
+    /// <c>NavigationBaseIncludeIgnored</c> warning, an error by default.
+    /// </summary>
+    /// <param name="report">Reports the navigation, declared on the entity it is included from.</param>
+    public void IgnoreWalkBacks(Action<BoundEntity, BoundNavigation> report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+
+        foreach (var branch in _branches)
+        {
+            var target = branch.Target;
+            if (branch.Navigation.InverseName is { } inverse
+                && target._branches.FindIndex(b => b.Navigation.Name == inverse && !b.Navigation.IsCollection) is var index and >= 0)
+            {
+                report(target.Entity, target._branches[index].Navigation);
+                target._branches.RemoveAt(index);
+            }
+
+            target.IgnoreWalkBacks(report);
+        }
+    }
+
     // A navigation's filter is set by the first include that has one; another one must be the same, as in EF Core.
     private IncludeTree GetOrAdd(string navigationName, Func<Type, BoundEntity> bindEntity, IncludeFilter? filter)
     {

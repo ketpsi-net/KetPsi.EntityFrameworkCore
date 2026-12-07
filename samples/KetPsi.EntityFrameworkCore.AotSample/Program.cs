@@ -746,6 +746,21 @@ await CheckAsync(
     },
     "PercentPromotion,BundlePromotion,PercentPromotion|1|10,,50|6.50|5|1|3|FlatFee,FlatFee|2");
 
+await CheckAsync(
+    "Type tests as GroupBy keys, aggregates of primitive collections, and nullable aggregates in a batch",
+    async db =>
+    {
+        var kinds = string.Join(",", db.Promotions.GroupBy(p => p is BundlePromotion).Select(g => new { g.Key, Count = g.Count() }).ToList()
+            .OrderBy(static g => g.Key).Select(static g => Invariant($"{g.Key}:{g.Count}")));
+        var keywords = string.Join(",", db.Products.Where(p => p.Keywords.Count > 0).OrderBy(p => p.Id).Select(p => p.Keywords.Max()).ToList());
+        var batch = db.CreateQueryBatch();
+        var stock = batch.Sum(db.Products.Select(p => p.Stock));
+        var average = batch.Average(db.Products.Where(p => p.Price > 1000m).Select(p => p.Stock));
+        await batch.ExecuteAsync(cancellationToken);
+        return Invariant($"{kinds}|{keywords}|{stock.Value == db.Products.Sum(p => p.Stock)}|{average.Value is null}");
+    },
+    "False:2,True:1|scifi,game,classic|True|True");
+
 var title = "dune";
 var cheapest = 10m;
 await CheckAsync(

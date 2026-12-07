@@ -163,6 +163,66 @@ public sealed class QueryBatch
     public BatchResult<double> Average(IQueryable<double> query)
         => AddAggregate<double, double>(query, AggregateFunction.Average, AggregateValueType.Double, static (q, isAsync, ct) => isAsync ? q.AverageAsync(ct) : Task.FromResult(Queryable.Average(q)));
 
+    /// <summary>Adds <c>Sum</c> of a query projected to one property.</summary>
+    /// <exception cref="ArgumentException"><paramref name="query"/> is a query of another context.</exception>
+    public BatchResult<int?> Sum(IQueryable<int?> query)
+        => AddAggregate<int?, int?>(query, AggregateFunction.Sum, AggregateValueType.Int32, static (q, isAsync, ct) => isAsync ? q.SumAsync(ct) : Task.FromResult(Queryable.Sum(q)));
+
+    /// <summary>Adds <c>Sum</c> of a query projected to one property.</summary>
+    /// <exception cref="ArgumentException"><paramref name="query"/> is a query of another context.</exception>
+    public BatchResult<long?> Sum(IQueryable<long?> query)
+        => AddAggregate<long?, long?>(query, AggregateFunction.Sum, AggregateValueType.Int64, static (q, isAsync, ct) => isAsync ? q.SumAsync(ct) : Task.FromResult(Queryable.Sum(q)));
+
+    /// <summary>Adds <c>Sum</c> of a query projected to one property.</summary>
+    /// <exception cref="ArgumentException"><paramref name="query"/> is a query of another context.</exception>
+    public BatchResult<decimal?> Sum(IQueryable<decimal?> query)
+        => AddAggregate<decimal?, decimal?>(query, AggregateFunction.Sum, AggregateValueType.Decimal, static (q, isAsync, ct) => isAsync ? q.SumAsync(ct) : Task.FromResult(Queryable.Sum(q)));
+
+    /// <summary>Adds <c>Sum</c> of a query projected to one property.</summary>
+    /// <exception cref="ArgumentException"><paramref name="query"/> is a query of another context.</exception>
+    public BatchResult<double?> Sum(IQueryable<double?> query)
+        => AddAggregate<double?, double?>(query, AggregateFunction.Sum, AggregateValueType.Double, static (q, isAsync, ct) => isAsync ? q.SumAsync(ct) : Task.FromResult(Queryable.Sum(q)));
+
+    /// <summary>Adds <c>Sum</c> of a query projected to one property.</summary>
+    /// <exception cref="ArgumentException"><paramref name="query"/> is a query of another context.</exception>
+    public BatchResult<float> Sum(IQueryable<float> query)
+        => AddAggregate<float, float>(query, AggregateFunction.Sum, AggregateValueType.Single, static (q, isAsync, ct) => isAsync ? q.SumAsync(ct) : Task.FromResult(Queryable.Sum(q)));
+
+    /// <summary>Adds <c>Sum</c> of a query projected to one property.</summary>
+    /// <exception cref="ArgumentException"><paramref name="query"/> is a query of another context.</exception>
+    public BatchResult<float?> Sum(IQueryable<float?> query)
+        => AddAggregate<float?, float?>(query, AggregateFunction.Sum, AggregateValueType.Single, static (q, isAsync, ct) => isAsync ? q.SumAsync(ct) : Task.FromResult(Queryable.Sum(q)));
+
+    /// <summary>Adds <c>Average</c> of a query projected to one property; null when the query has no rows.</summary>
+    /// <exception cref="ArgumentException"><paramref name="query"/> is a query of another context.</exception>
+    public BatchResult<double?> Average(IQueryable<int?> query)
+        => AddAggregate<int?, double?>(query, AggregateFunction.Average, AggregateValueType.Int32, static (q, isAsync, ct) => isAsync ? q.AverageAsync(ct) : Task.FromResult(Queryable.Average(q)));
+
+    /// <summary>Adds <c>Average</c> of a query projected to one property; null when the query has no rows.</summary>
+    /// <exception cref="ArgumentException"><paramref name="query"/> is a query of another context.</exception>
+    public BatchResult<double?> Average(IQueryable<long?> query)
+        => AddAggregate<long?, double?>(query, AggregateFunction.Average, AggregateValueType.Int64, static (q, isAsync, ct) => isAsync ? q.AverageAsync(ct) : Task.FromResult(Queryable.Average(q)));
+
+    /// <summary>Adds <c>Average</c> of a query projected to one property; null when the query has no rows.</summary>
+    /// <exception cref="ArgumentException"><paramref name="query"/> is a query of another context.</exception>
+    public BatchResult<decimal?> Average(IQueryable<decimal?> query)
+        => AddAggregate<decimal?, decimal?>(query, AggregateFunction.Average, AggregateValueType.Decimal, static (q, isAsync, ct) => isAsync ? q.AverageAsync(ct) : Task.FromResult(Queryable.Average(q)));
+
+    /// <summary>Adds <c>Average</c> of a query projected to one property; null when the query has no rows.</summary>
+    /// <exception cref="ArgumentException"><paramref name="query"/> is a query of another context.</exception>
+    public BatchResult<double?> Average(IQueryable<double?> query)
+        => AddAggregate<double?, double?>(query, AggregateFunction.Average, AggregateValueType.Double, static (q, isAsync, ct) => isAsync ? q.AverageAsync(ct) : Task.FromResult(Queryable.Average(q)));
+
+    /// <summary>Adds <c>Average</c> of a query projected to one property; its value throws when the query has no rows.</summary>
+    /// <exception cref="ArgumentException"><paramref name="query"/> is a query of another context.</exception>
+    public BatchResult<float> Average(IQueryable<float> query)
+        => AddAggregate<float, float>(query, AggregateFunction.Average, AggregateValueType.Single, static (q, isAsync, ct) => isAsync ? q.AverageAsync(ct) : Task.FromResult(Queryable.Average(q)));
+
+    /// <summary>Adds <c>Average</c> of a query projected to one property; null when the query has no rows.</summary>
+    /// <exception cref="ArgumentException"><paramref name="query"/> is a query of another context.</exception>
+    public BatchResult<float?> Average(IQueryable<float?> query)
+        => AddAggregate<float?, float?>(query, AggregateFunction.Average, AggregateValueType.Single, static (q, isAsync, ct) => isAsync ? q.AverageAsync(ct) : Task.FromResult(Queryable.Average(q)));
+
     /// <summary>Runs the batch's queries and sets their results.</summary>
     /// <exception cref="InvalidOperationException">The batch has already run.</exception>
     /// <exception cref="System.Data.Common.DbException">A statement failed; the results stay unset.</exception>
