@@ -167,12 +167,12 @@ public sealed class ComplexTypeGenerationTests
     [Theory]
     [InlineData("db.Customers.GroupBy(c => c.Labels.Count).Select(g => new { g.Key, Count = g.Count() }).ToList()")]
     [InlineData("db.Customers.GroupBy(c => new { c.Id, Phones = c.Phones.Count() }).Select(g => g.Key).ToList()")]
-    public void GroupByKeyOfACollection_IsKP2010_AsSqlServerCantGroupBySubqueries(string query)
+    public void GroupByKeyOfACollection_IsComputedInADerivedTable_AsInEfCore(string query)
     {
-        var diagnostic = Assert.Single(Run(query).Diagnostics);
+        var run = Run(query);
 
-        Assert.Equal("KP2010", diagnostic.Id);
-        Assert.Contains("can't read a collection", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Empty(run.Diagnostics);
+        Assert.Empty(run.OutputProblems());
     }
 
     [Fact]

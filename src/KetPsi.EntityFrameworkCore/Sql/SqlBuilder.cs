@@ -526,9 +526,18 @@ internal sealed class SqlBuilder
                 EnsureNotProjected();
                 WrapIf(State.HasPaging || State.Distinct);
                 State.Ordering.Clear();
-                State.Keys = [.. group.KeyPaths.Select((path, i) => group.KeyValues?[i] is { } computed
+                var groupKeys = group.KeyPaths.Select((path, i) => group.KeyValues?[i] is { } computed
                     ? ComputedKey(computed, group.KeySlots)
-                    : ResolveKey(path))];
+                    : ResolveKey(path)).ToList();
+
+                // SQL Server can't group by a constant or a subquery, such as a collection's count: EF Core computes the
+                // keys in a derived table first, and groups by its columns.
+                if (group.KeyValues?.Any(static v => v is not null && !ReadsTheRow(v)) == true || groupKeys.Exists(static k => IsSubquery(k.Column)))
+                {
+                    groupKeys = KeysOfDerivedTable(groupKeys);
+                }
+
+                State.Keys = groupKeys;
                 break;
             case HavingNode having:
                 EnsureGroupsNotPaged();
@@ -942,6 +951,41 @@ internal sealed class SqlBuilder
             : type == typeof(Guid) ? "uniqueidentifier"
             : "nvarchar(max)";
         return new GroupKey(Computed(value.Sql), new BoundProperty(GroupValueName, GroupValueName, storeType, value.IsNullable || value.IsNull, type, IsShadow: false));
+    }
+
+    // Whether a value reads a column of the row, as a key SQL Server can group by must.
+    private static bool ReadsTheRow(ValueTemplate template)
+    {
+        var reads = false;
+        _ = Renamed(template, (name, depth) =>
+        {
+            reads |= depth == 0;
+            return name;
+        }, depth: 0);
+        return reads;
+    }
+
+    private static bool IsSubquery(SqlColumn column) => column.IsComputed && column.Sql.Contains("SELECT ", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Selects the rows' columns and the keys in a derived table, which the query then reads from, and returns the
+    /// keys as its columns: the grouping of EF Core for keys SQL Server can't group by themselves.
+    /// </summary>
+    private List<GroupKey> KeysOfDerivedTable(List<GroupKey> keys)
+    {
+        var inner = State;
+        List<SqlColumn> selected = [.. _entity.Properties.Select(p => RootColumn(p, inner.Alias))];
+        var first = selected.Count;
+        selected.AddRange(keys.Select(static k => k.Column with { Name = "Key" }));
+        var names = UniqueNames(selected);
+        var selectList = string.Join(
+            ", ", selected.Select((c, i) => names[i] == c.Name && !c.IsComputed && i < first ? c.Sql : c.Sql + " AS " + _dialect.QuoteIdentifier(names[i])));
+        var source = "(" + RenderSelect(inner, selectList, includeOrdering: false) + ")";
+        _state = new SelectState(source, NextAlias(), isDerived: true);
+        return [.. keys.Select((k, i) => k with
+        {
+            Column = new SqlColumn(State.Alias + "." + _dialect.QuoteIdentifier(names[first + i]), names[first + i], Converted: k.Column.Converted),
+        })];
     }
 
     private GroupKey ResolveKey(string path)

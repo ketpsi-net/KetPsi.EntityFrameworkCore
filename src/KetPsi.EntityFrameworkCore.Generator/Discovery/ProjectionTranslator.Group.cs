@@ -23,8 +23,6 @@ internal sealed partial class ProjectionTranslator
         "a key must be a property, one through reference navigations, a value the database can compute from them, or an " +
         "anonymous type of those";
     private const string ReasonKeyType = "a computed key must be a number, a string, a boolean, a date or a time, not an enum or a converted type";
-    private const string ReasonKeyCollection =
-        "a key can't read a collection, such as x.Tags.Count or x.Posts.Count(), which SQL Server can't group by";
     private const string KeyCaptures = "keyCaptures";
     private const string ReasonTupleKey = "EF Core cannot translate a ValueTuple.Create key; use an anonymous type, such as x => new { x.A, x.B }";
     private const string ReasonGroupItself =
@@ -359,13 +357,11 @@ internal sealed partial class ProjectionTranslator
         var slots = new List<string>();
         var writer = new CapturedValueWriter(model, parameter, cancellationToken);
 
-        // A part that is not a property is computed by the database, as EF Core groups by it.
+        // A part that is not a property is computed by the database, as EF Core groups by it. A constant, or a value that
+        // reads a collection, is computed in a derived table first, which the rows are grouped from, as EF Core does.
         KeyPart? Computed(string? memberName, IOperation value)
         {
-            // A constant key groups every row together, which SQL Server can't group by; EF Core selects it first.
-            if (value.Type is not { } type || value.Syntax is not ExpressionSyntax syntax
-                || !syntax.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
-                    .Any(name => SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(name, cancellationToken).Symbol, parameter)))
+            if (value.Type is not { } type || value.Syntax is not ExpressionSyntax syntax)
             {
                 return null;
             }
@@ -385,12 +381,6 @@ internal sealed partial class ProjectionTranslator
             catch (TranslationException)
             {
                 return null;
-            }
-
-            // SQL Server can't group by a subquery, as a collection's count or aggregate is.
-            if (template.Contains("Templates.CollectionTemplate(", StringComparison.Ordinal))
-            {
-                throw new TranslationException(KeyNotSupported(syntax, ReasonKeyCollection));
             }
 
             for (var i = first; i < slots.Count; i++)

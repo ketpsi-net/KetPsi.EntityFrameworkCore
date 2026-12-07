@@ -131,7 +131,7 @@ internal sealed class CapturedValueWriter
     private static bool IsName(ExpressionSyntax expression)
         => expression.Parent is MemberAccessExpressionSyntax access && access.Name == expression
             || expression.Parent is MemberBindingExpressionSyntax
-            || expression.Parent is NameColonSyntax;
+            || expression.Parent is NameColonSyntax or NameEqualsSyntax;
 
     private string NameOf(ITypeSymbol type, SyntaxNode syntax)
         => type.IsAnonymousType || !IsAccessible(type)

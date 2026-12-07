@@ -4,6 +4,29 @@ namespace KetPsi.EntityFrameworkCore.Differential;
 
 public static partial class Queries
 {
+    // A constant key, or one that reads a collection, is computed in a derived table and grouped by its column there.
+    public static object GadgetsByConstant(DiffDb db)
+        => db.Gadgets.GroupBy(g => 1).Select(g => new { g.Key, Count = g.Count(), Quantity = g.Sum(x => x.Quantity) }).ToList();
+
+    public static object GadgetsByConstantNoRows(DiffDb db)
+        => db.Gadgets.Where(g => g.Id > 100).GroupBy(g => 1).Select(g => new { g.Key, Count = g.Count() }).ToList();
+
+    public static object GadgetsByConstantAndCategory(DiffDb db, string label)
+        => db.Gadgets.GroupBy(g => new { Label = label, g.CategoryId }).Select(g => new { g.Key.Label, g.Key.CategoryId, Count = g.Count() }).ToList();
+
+    public static object CustomersByLabelCount(DiffDb db)
+        => db.Customers.GroupBy(c => c.Labels.Count).Select(g => new { g.Key, Count = g.Count() }).OrderBy(x => x.Key).ToList();
+
+    public static object BlogsByPostCount(DiffDb db)
+        => db.Blogs.GroupBy(b => b.Posts.Count()).Select(g => new { g.Key, Count = g.Count() }).OrderBy(x => x.Key).ToList();
+
+    public static object BlogsByPostCountHaving(DiffDb db)
+        => db.Blogs.GroupBy(b => b.Posts.Count(p => p.Title != "")).Where(g => g.Count() > 0).OrderByDescending(g => g.Key)
+            .Select(g => new { g.Key, Max = g.Max(b => b.Rating) }).ToList();
+
+    public static object BlogsByAuthorAndPostCount(DiffDb db)
+        => db.Blogs.GroupBy(b => new { b.AuthorId, Posts = b.Posts.Count() }).Select(g => new { g.Key.AuthorId, g.Key.Posts, Count = g.Count() }).ToList();
+
     public static object GadgetsByCreatedYear(DiffDb db)
         => db.Gadgets.GroupBy(g => g.CreatedAt.Year).Select(g => new { g.Key, Count = g.Count(), Quantity = g.Sum(x => x.Quantity) }).ToList();
 

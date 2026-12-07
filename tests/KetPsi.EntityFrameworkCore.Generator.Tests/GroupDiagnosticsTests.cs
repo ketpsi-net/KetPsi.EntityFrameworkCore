@@ -41,6 +41,8 @@ public sealed class GroupDiagnosticsTests
     [InlineData("var q = db.Blogs.GroupBy(b => b.Status); var r = q.Select(g => g.Count()).ToList();")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.IsActive).Where(g => g.Key).Select(g => g.Key).ToList();")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Views).Where(g => g.Key.HasValue).Select(g => g.Key).ToList();")]
+    [InlineData("var r = db.Blogs.GroupBy(b => 1).Select(g => new { g.Key, Count = g.Count() }).ToList();")]
+    [InlineData("var r = db.Blogs.GroupBy(b => b.Posts.Count()).Select(g => new { g.Key, Count = g.Count() }).ToList();")]
     public void SupportedGroupBy_GeneratesCompilingCode(string body)
     {
         var run = GeneratorHost.Run(TestSources.WithBody(body));
@@ -49,8 +51,17 @@ public sealed class GroupDiagnosticsTests
         Assert.Empty(run.OutputProblems());
     }
 
+    [Fact]
+    public void AnonymousKey_NumbersTheCapturedVariables_NotTheMemberNames()
+    {
+        var generated = GeneratorHost.Run(TestSources.WithBody(
+                "var label = \"all\"; var r = db.Blogs.GroupBy(b => new { Label = label, b.Rating }).Select(g => new { g.Key.Label, Count = g.Count() }).ToList();"))
+            .Generated(KetPsi.EntityFrameworkCore.Generator.Emit.InterceptorEmitter.HintName);
+
+        Assert.Contains("(((string)keyCaptures[0]!))", generated, StringComparison.Ordinal);
+    }
+
     [Theory]
-    [InlineData("var r = db.Blogs.GroupBy(b => 1).Select(g => g.Count()).ToList();", "KP2010", "1")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Rating > 3).ToList();", "KP1008", "ToList")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Author).Select(g => g.Count()).ToList();", "KP2010", "b.Author")]
     [InlineData("var r = db.Blogs.GroupBy(b => ValueTuple.Create(b.Status, b.Rating)).Select(g => g.Count()).ToList();", "KP2010", "ValueTuple.Create(b.Status, b.Rating)")]
