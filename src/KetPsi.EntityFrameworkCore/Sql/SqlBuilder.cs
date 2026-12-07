@@ -74,6 +74,10 @@ internal sealed class SqlBuilder
     // While an aggregate of a group is rendered, navigations are joined with LEFT JOIN, required ones included.
     private bool _leftJoinsOnly;
 
+    // How deep the filters read through navigations, which filters that read each other would make endless.
+    private const int MaxThroughDepth = 16;
+    private int _throughDepth;
+
     // Whether the predicate or value being rendered reads the queried entity's paths, so a related collection can be
     // queried through them.
     private bool _readsCollections;
@@ -676,7 +680,7 @@ internal sealed class SqlBuilder
         }
 
         var filters = _filtersFor(inner)
-            .Select(filter => RenderPredicate(inner.BindPredicate(filter.Predicate), filter.Values, negated: false, alias))
+            .Select(filter => RenderPredicate(BindFilter(inner, filter), filter.Values, negated: false, alias))
             .ToList();
         if (join.Kind == JoinKind.Cross)
         {
@@ -805,7 +809,7 @@ internal sealed class SqlBuilder
 
         foreach (var filter in _filtersFor(inner))
         {
-            predicates.Add(RenderPredicate(inner.BindPredicate(filter.Predicate), filter.Values, negated: false, alias));
+            predicates.Add(RenderPredicate(BindFilter(inner, filter), filter.Values, negated: false, alias));
         }
 
         if (predicates.Count > 0)
@@ -1142,7 +1146,7 @@ internal sealed class SqlBuilder
         // Query filters restrict the entity set itself, so they apply before any operator, like in EF Core.
         foreach (var filter in _filters)
         {
-            var predicate = _entity.BindPredicate(filter.Predicate);
+            var predicate = BindFilter(_entity, filter);
             _state.Predicates.Add(RenderPredicate(predicate, filter.Values, negated: false, _state.Alias));
         }
     }
@@ -2036,7 +2040,7 @@ internal sealed class SqlBuilder
         // Filtering the joined rows in ON is the same as joining a filtered table, as EF Core does.
         foreach (var filter in _filtersFor(targetEntity))
         {
-            conditions.Add(RenderPredicate(targetEntity.BindPredicate(filter.Predicate), filter.Values, negated: false, alias));
+            conditions.Add(RenderPredicate(BindFilter(targetEntity, filter), filter.Values, negated: false, alias));
         }
 
         State.Joins.Add(
@@ -2818,7 +2822,7 @@ internal sealed class SqlBuilder
         var state = inner._state = new SelectState(TableSource(target), NextAlias());
         foreach (var filter in _filtersFor(target))
         {
-            state.Predicates.Add(inner.RenderPredicate(target.BindPredicate(filter.Predicate), filter.Values, negated: false, state.Alias));
+            state.Predicates.Add(inner.RenderPredicate(BindFilter(target, filter), filter.Values, negated: false, state.Alias));
         }
 
         if (skip is not null)
@@ -2835,7 +2839,7 @@ internal sealed class SqlBuilder
 
             foreach (var filter in _filtersFor(join))
             {
-                conditions.Add(RenderPredicate(join.BindPredicate(filter.Predicate), filter.Values, negated: false, joinAlias));
+                conditions.Add(RenderPredicate(BindFilter(join, filter), filter.Values, negated: false, joinAlias));
             }
 
             state.Joins.Add("INNER JOIN " + _dialect.QualifyTable(join.Table, join.Schema) + " AS " + joinAlias + " ON " + string.Join(" AND ", conditions));
@@ -3389,9 +3393,50 @@ internal sealed class SqlBuilder
     }
 
     private string Column(BoundProperty property, string alias)
-        => property.JsonPath is { } path
-            ? _dialect.JsonValue(alias + "." + _dialect.QuoteIdentifier(property.ColumnName), path, property.StoreType)
-            : alias + "." + _dialect.QuoteIdentifier(property.ColumnName);
+        => property.Through is { } through
+            ? ThroughColumn(through, alias)
+            : property.JsonPath is { } path
+                ? _dialect.JsonValue(alias + "." + _dialect.QuoteIdentifier(property.ColumnName), path, property.StoreType)
+                : alias + "." + _dialect.QuoteIdentifier(property.ColumnName);
+
+    // A query filter binds its names through reference navigations; the filters of an entity without navigations bind
+    // as any predicate does.
+    private BoundPredicate BindFilter(BoundEntity entity, ResolvedQueryFilter filter)
+        => _bindEntity is { } bind ? entity.BindFilter(filter.Predicate, bind) : entity.BindPredicate(filter.Predicate);
+
+    /// <summary>
+    /// A column a query filter reads through a reference navigation, as EF Core expands it: the target's row of the
+    /// filtered row's key, which the target's own query filters apply to, so a missing or filtered target reads null.
+    /// </summary>
+    private string ThroughColumn(BoundReference through, string alias)
+    {
+        if (++_throughDepth > MaxThroughDepth)
+        {
+            throw new InvalidOperationException(ExceptionMessages.QueryFilterCycle);
+        }
+
+        try
+        {
+            var (navigation, target, read) = through;
+            var source = NextAlias();
+            var conditions = new List<string>();
+            for (var i = 0; i < navigation.SourceKey.Count; i++)
+            {
+                conditions.Add(Column(target.GetProperty(navigation.TargetKey[i]), source) + " = " + Column(navigation.SourceKey[i], alias));
+            }
+
+            foreach (var filter in _filtersFor(target))
+            {
+                conditions.Add(RenderPredicate(BindFilter(target, filter), filter.Values, negated: false, source));
+            }
+
+            return "(SELECT " + Column(read, source) + " FROM " + TableSource(target) + " AS " + source + " WHERE " + string.Join(" AND ", conditions) + ")";
+        }
+        finally
+        {
+            _throughDepth--;
+        }
+    }
 
     private Func<BoundProperty, string> ColumnsAt(string alias) => property => Column(property, alias);
 

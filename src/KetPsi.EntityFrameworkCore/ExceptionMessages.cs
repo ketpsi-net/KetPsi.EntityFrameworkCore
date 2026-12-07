@@ -32,6 +32,9 @@ internal static class ExceptionMessages
     public const string FunctionWithParameters =
         "The entity type '{0}' is mapped to the table-valued function '{1}', which takes parameters: query it with FromExpression, which only EF Core runs, as KetPsi.EntityFrameworkCore reads parameterless functions only.";
 
+    public const string QueryFilterCycle =
+        "The query filters read each other through navigations without end; EF Core rejects such a cycle too. Remove the navigation from one of the filters.";
+
     public const string WriteOfView =
         "'ExecuteUpdate' or 'ExecuteDelete' was called on entity type '{0}', but that entity type is not mapped to a table.";
 

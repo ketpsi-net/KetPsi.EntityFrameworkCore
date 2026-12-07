@@ -196,8 +196,8 @@ on a `DbSet`, but after any KetPsi operator they run the query and finish in mem
   (`b.Posts.Sum(p => p.Comments.Count())`), and collections after a `Select`, a `Join` or `GroupBy`, in query
   filters, or of an outer row inside a collection's condition (KP2005); `<<` and `>>`, and concatenating anything but strings and integers, which C# formats
   differently from SQL (KP2001).
-- Navigations are not supported yet inside query filters (KP3005) and inside the expressions on groups (KP2002), such
-  as `g.Count(p => p.Blog.IsActive)`.
+- Navigations are not supported yet inside the expressions on groups' count predicates (KP2002), such as
+  `g.Count(p => p.Blog.IsActive)`.
 - Null semantics follow C#: `!(b.Views > 10)` keeps rows with null `Views`; two nullable properties are equal when
   both are null; arithmetic with a null is null; a null string concatenates as an empty one. SQL Server's own rules
   still apply where EF Core has them too: string comparisons follow the column's collation (usually case-insensitive),
@@ -668,7 +668,11 @@ use(count.Value, posts.Value, blog.Value);
   converters, so a result or property only a converter can store is KP1004.
 - Query filters (`HasQueryFilter`) are translated at build time with the same predicate rules (KP3005 otherwise) and
   always apply unless `IgnoreQueryFilters()` is used. Values read from the context (for example a tenant id field)
-  are fine.
+  are fine. A filter can read through reference navigations (`p => !p.Blog.IsDeleted`, `a => a.Category == null ||
+  a.Category.Name != "x"`), as EF Core expands them: the related row, with its own filters, is read by key, so a
+  missing or filtered-out optional one reads null, and a required one drops the row, as EF Core's inner join does.
+  Collections in a filter (`b => b.Posts.Any()`) are not supported yet (KP2005); filters that read each other through
+  navigations without end throw, as EF Core rejects the cycle.
 
 ## Native AOT checklist
 

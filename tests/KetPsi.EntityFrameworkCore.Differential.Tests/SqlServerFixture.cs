@@ -40,6 +40,7 @@ public sealed class SqlServerFixture : IAsyncLifetime
         db.TicketNotes.AddRange(SeedData.TicketNotes());
         db.GadgetCategories.AddRange(SeedData.GadgetCategories());
         db.Gadgets.AddRange(SeedData.Gadgets());
+        db.Accessories.AddRange(SeedData.Accessories());
         db.Shelters.AddRange(SeedData.Shelters());
         var labels = SeedData.Labels().ToDictionary(static l => l.Id);
         db.Labels.AddRange(labels.Values);

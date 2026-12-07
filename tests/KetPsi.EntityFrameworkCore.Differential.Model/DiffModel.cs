@@ -495,6 +495,9 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
     /// <summary>Keyless rows of a view.</summary>
     public DbSet<GadgetStat> GadgetStats => Set<GadgetStat>();
 
+    /// <summary>Accessories, whose query filter reads through a required and an optional navigation.</summary>
+    public DbSet<Accessory> Accessories => Set<Accessory>();
+
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         optionsBuilder.UseSqlServer(connectionString);
@@ -690,6 +693,17 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             a.ToFunction("ActiveGadgets");
         });
         modelBuilder.Entity<GadgetStat>().HasNoKey().ToView("GadgetStats", "diff");
+
+        // A query filter through navigations: a required one, which drops the rows whose gadget it filters out, and an
+        // optional one to a filtered entity, which reads null for a hidden category.
+        modelBuilder.Entity<Accessory>(a =>
+        {
+            a.ToTable("Accessories", "diff");
+            a.Property(x => x.Id).ValueGeneratedNever();
+            a.HasOne(x => x.Gadget).WithMany().HasForeignKey(x => x.GadgetId).IsRequired();
+            a.HasOne(x => x.Category).WithMany().HasForeignKey(x => x.CategoryId).OnDelete(DeleteBehavior.NoAction);
+            a.HasQueryFilter(x => x.Gadget.Quantity > 0 && (x.Category == null || x.Category.Name != "Toys"));
+        });
 
         modelBuilder.Entity<Payment>(p =>
         {
@@ -926,6 +940,22 @@ public sealed class ActiveGadget
     public int Id { get; set; }
 
     public string Name { get; set; } = "";
+}
+
+/// <summary>An accessory of a gadget, in a category or not.</summary>
+public sealed class Accessory
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public int GadgetId { get; set; }
+
+    public Gadget Gadget { get; set; } = null!;
+
+    public int? CategoryId { get; set; }
+
+    public GadgetCategory? Category { get; set; }
 }
 
 /// <summary>A keyless row of a view.</summary>
