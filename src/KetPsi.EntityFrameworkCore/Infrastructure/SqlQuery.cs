@@ -1090,6 +1090,34 @@ public static class SqlQuery
         return new SqlQueryable<T>(set.GetService<ICurrentDbContext>().Context, new RootNode(typeof(T), new RawSql(sql, parameters ?? [], alwaysFormat: false)));
     }
 
+    /// <summary>
+    /// Starts a query at a table-valued function: the method of the context, named <paramref name="methodName"/>, that
+    /// EF Core maps with <c>HasDbFunction</c> and runs through <c>FromExpression</c>. Each argument becomes a parameter.
+    /// <see langword="null"/> when the model maps no function to the method, which then runs as it is.
+    /// </summary>
+    public static IQueryable<T>? FromFunction<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(DbContext context, string methodName, object?[] arguments)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentException.ThrowIfNullOrEmpty(methodName);
+        ArgumentNullException.ThrowIfNull(arguments);
+
+        var contextType = context.GetType();
+        var function = context.Model.GetDbFunctions().FirstOrDefault(f => !f.IsScalar && f.Parameters.Count == arguments.Length
+                && f.MethodInfo is { } method && method.Name == methodName && method.DeclaringType?.IsAssignableFrom(contextType) == true);
+        if (function is null)
+        {
+            return null;
+        }
+
+        // The function's name is part of the format, so its braces are escaped; each argument is a placeholder.
+        var name = "[" + (function.Schema ?? "dbo").Replace("]", "]]", StringComparison.Ordinal) + "].["
+            + function.Name.Replace("]", "]]", StringComparison.Ordinal) + "]";
+        name = name.Replace("{", "{{", StringComparison.Ordinal).Replace("}", "}}", StringComparison.Ordinal);
+        var placeholders = string.Join(", ", Enumerable.Range(0, arguments.Length).Select(static i => "{" + i.ToString(CultureInfo.InvariantCulture) + "}"));
+        return new SqlQueryable<T>(context, new RootNode(typeof(T), new RawSql("SELECT * FROM " + name + "(" + placeholders + ")", arguments, alwaysFormat: true)));
+    }
+
     /// <summary>Deletes the rows the query selects and returns how many were deleted: <c>ExecuteDelete</c>.</summary>
     public static int ExecuteDelete<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source)
         where T : class

@@ -47,9 +47,11 @@ internal sealed class BoundEntity
         bool isOwned = false,
         IReadOnlyList<BoundJson>? json = null,
         string? source = null,
-        bool isView = false)
+        bool isView = false,
+        string? functionWithParameters = null)
     {
         Source = source;
+        FunctionWithParameters = functionWithParameters;
         IsView = isView;
         ClrType = clrType;
         Table = table;
@@ -207,6 +209,12 @@ internal sealed class BoundEntity
 
     /// <summary>Whether the entity is mapped to a view and to no table.</summary>
     public bool IsView { get; }
+
+    /// <summary>
+    /// The table-valued function with parameters the entity is mapped to, which only a query that starts at the
+    /// function's method on the context reads; <see langword="null"/> for any other entity.
+    /// </summary>
+    public string? FunctionWithParameters { get; }
 
     /// <summary>
     /// The name a navigation named <paramref name="name"/> in a string include path is found by: the entity's own, or that

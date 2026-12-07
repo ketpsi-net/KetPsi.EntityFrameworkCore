@@ -831,7 +831,7 @@ internal sealed partial class ProjectionTranslator
             _lastLeafValue = null;
             return true;
         }
-        else if (operation is IInvocationOperation invocation && IsGroupRooted(SourceOf(invocation)))
+        else if (operation is IInvocationOperation invocation && (IsGroupRooted(SourceOf(invocation)) || IsStatistic(invocation)))
         {
             code = ReadAggregate(invocation, out valueCode);
         }
@@ -1068,10 +1068,45 @@ internal sealed partial class ProjectionTranslator
                     ? ReadColumn(PropertyShape(owner, property, syntax), ordinal, throughNavigation: false, asNullable: false)
                     : ReadNumber(method.ReturnType, ordinal, syntax);
 
+            case "StandardDeviationSample" or "StandardDeviationPopulation" or "VarianceSample" or "VariancePopulation" when IsStatistic(invocation):
+                // A statistic of EF.Functions over the group's values: the group itself with an element selector, or
+                // a Select of it.
+                var statisticValues = Strip(arguments[1].Value);
+                LambdaExpressionSyntax? statisticSelector;
+                if (IsGroup(statisticValues))
+                {
+                    statisticSelector = null;
+                }
+                else if (statisticValues is IInvocationOperation { TargetMethod.Name: "Select", Arguments.Length: 2 } statisticSelect && IsGroup(SourceOf(statisticSelect)))
+                {
+                    statisticSelector = Lambda(statisticSelect.Arguments.First(static a => a.Parameter?.Ordinal == 1).Value);
+                }
+                else
+                {
+                    throw FailGroup(syntax, ReasonGroupOperator);
+                }
+
+                var statistic = $"{AggregateFunctionType}.{method.Name}";
+                var inDouble = $"{AggregateValueTypeType}.Double";
+                if (ComputedSelector(statisticSelector) is { } computedStatistic)
+                {
+                    return ReadNumber(method.ReturnType, Ordinal(Register($"{GroupValueType}.Aggregate({statistic}, {computedStatistic}, {inDouble})", hasPredicate: true)), syntax);
+                }
+
+                var (statisticProperty, _) = ElementProperty(statisticSelector, syntax);
+                valueCode = $"{GroupValueType}.Aggregate({statistic}, \"{statisticProperty.Name}\", {inDouble})";
+                return ReadNumber(method.ReturnType, Ordinal(Register(valueCode, hasPredicate: false)), syntax);
+
             default:
                 throw FailGroup(syntax, ReasonGroupOperator);
         }
     }
+
+    // A statistical aggregate of EF.Functions, such as EF.Functions.StandardDeviationSample(g.Select(x => x.Price)).
+    private static bool IsStatistic(IInvocationOperation invocation)
+        => invocation.TargetMethod is { Name: "StandardDeviationSample" or "StandardDeviationPopulation" or "VarianceSample" or "VariancePopulation" } method
+            && (method.ReducedFrom ?? method).Parameters.FirstOrDefault()?.Type.ToDisplayString() == "Microsoft.EntityFrameworkCore.DbFunctions"
+            && invocation.Arguments.Length == 2;
 
     private string Count(string valueCode, bool hasPredicate, string isLong)
     {

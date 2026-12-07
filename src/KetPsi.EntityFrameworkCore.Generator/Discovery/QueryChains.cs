@@ -69,6 +69,13 @@ internal static class QueryChains
                 return true;
             }
 
+            // A table-valued function's method of the context, which EF Core runs through FromExpression.
+            if (expression is InvocationExpressionSyntax && model.GetSymbolInfo(expression, cancellationToken).Symbol is IMethodSymbol method
+                && CallSiteAnalyzer.IsTableValuedFunction(method, cancellationToken))
+            {
+                return true;
+            }
+
             switch (expression)
             {
                 // An operator called as a static method, such as Queryable.Reverse(source), takes its source first.

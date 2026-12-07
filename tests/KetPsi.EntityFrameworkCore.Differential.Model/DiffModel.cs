@@ -505,6 +505,9 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
     /// <summary>Keyless rows of a view.</summary>
     public DbSet<GadgetStat> GadgetStats => Set<GadgetStat>();
 
+    /// <summary>The gadgets of more than a quantity whose name starts with a prefix: a table-valued function with parameters.</summary>
+    public IQueryable<Gadget> GadgetsOver(int min, string prefix) => FromExpression(() => GadgetsOver(min, prefix));
+
     /// <summary>Accessories, whose query filter reads through a required and an optional navigation.</summary>
     public DbSet<Accessory> Accessories => Set<Accessory>();
 
@@ -515,6 +518,10 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
     public DbSet<Driver> Drivers => Set<Driver>();
 
     public DbSet<Store> Stores => Set<Store>();
+
+    public DbSet<Club> Clubs => Set<Club>();
+
+    public DbSet<Member> Members => Set<Member>();
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
@@ -711,6 +718,7 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             a.ToFunction("ActiveGadgets");
         });
         modelBuilder.Entity<GadgetStat>().HasNoKey().ToView("GadgetStats", "diff");
+        modelBuilder.HasDbFunction(typeof(DiffDb).GetMethod(nameof(GadgetsOver), [typeof(int), typeof(string)])!);
 
         // A query filter through navigations: a required one, which drops the rows whose gadget it filters out, and an
         // optional one to a filtered entity, which reads null for a hidden category.
@@ -863,6 +871,19 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
                 o.Property(x => x.City).HasMaxLength(20);
             });
             s.OwnsOne(x => x.Dock, d => d.Property(x => x.City).HasMaxLength(20));
+        });
+        modelBuilder.Entity<Club>(c =>
+        {
+            c.ToTable("Clubs", "diff");
+            c.Property(x => x.Id).ValueGeneratedNever();
+            c.Property(x => x.Name).HasMaxLength(20);
+            c.HasQueryFilter(x => x.Members.Any(m => m.IsActive));
+        });
+        modelBuilder.Entity<Member>(m =>
+        {
+            m.ToTable("Members", "diff");
+            m.Property(x => x.Id).ValueGeneratedNever();
+            m.Property(x => x.Name).HasMaxLength(20);
         });
     }
 }
@@ -1061,6 +1082,30 @@ public sealed class Store
     public Office? Office { get; set; }
 
     public Location? Dock { get; set; }
+}
+
+/// <summary>An entity whose query filter reads a collection: a club shows when one of its members is active.</summary>
+public sealed class Club
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public List<Member> Members { get; set; } = [];
+}
+
+/// <summary>A member of a club, without a query filter of its own.</summary>
+public sealed class Member
+{
+    public int Id { get; set; }
+
+    public int ClubId { get; set; }
+
+    public Club Club { get; set; } = null!;
+
+    public string Name { get; set; } = "";
+
+    public bool IsActive { get; set; }
 }
 
 /// <summary>An owned type in a table of its own (<c>OwnsOne</c> with <c>ToTable</c>).</summary>

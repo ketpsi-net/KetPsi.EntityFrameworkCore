@@ -20,6 +20,24 @@ public static partial class Queries
     public static object ActiveGadgetsOfFunction(DiffDb db)
         => db.ActiveGadgets.OrderBy(a => a.Id).ToList();
 
+    public static object GadgetsOfFunction(DiffDb db, int min, string prefix)
+        => db.GadgetsOver(min, prefix).AsNoTracking().OrderBy(g => g.Id).ToList();
+
+    public static object GadgetsOfFunctionTracked(DiffDb db)
+        => db.GadgetsOver(0, "").Where(g => g.Price > 5m).OrderByDescending(g => g.Price).ToList();
+
+    public static object GadgetsOfFunctionProjected(DiffDb db, int min)
+        => db.GadgetsOver(min, "").Where(g => g.Category.Name != "x").OrderBy(g => g.Name).Select(g => new { g.Id, g.Name, Category = g.Category.Name }).ToList();
+
+    public static object GadgetsOfFunctionCount(DiffDb db, int min)
+        => db.GadgetsOver(min, "D").Count();
+
+    public static object GadgetsOfFunctionInVariable(DiffDb db)
+    {
+        var gadgets = db.GadgetsOver(2, "");
+        return gadgets.AsNoTracking().OrderBy(g => g.Id).Select(g => g.Name).ToList();
+    }
+
     public static object GadgetStatsOfKeylessView(DiffDb db)
         => db.GadgetStats.Where(s => s.Quantity > 1).OrderBy(s => s.Name).ToList();
 

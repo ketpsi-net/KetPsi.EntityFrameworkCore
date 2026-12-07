@@ -91,8 +91,9 @@ internal static partial class CallSiteAnalyzer
     }
 
     public static bool IsCandidate(SyntaxNode node, CancellationToken cancellationToken)
-        => node is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax memberAccess }
-            && OperatorNames.Contains(memberAccess.Name.Identifier.ValueText);
+        => node is InvocationExpressionSyntax invocation
+            && (invocation.Expression is MemberAccessExpressionSyntax memberAccess && OperatorNames.Contains(memberAccess.Name.Identifier.ValueText)
+                || IsFunctionCandidate(invocation));
 
     public static CallSite? Analyze(GeneratorSyntaxContext context, CancellationToken cancellationToken)
         => Analyze((InvocationExpressionSyntax)context.Node, context.SemanticModel, cancellationToken);
@@ -235,7 +236,7 @@ internal static partial class CallSiteAnalyzer
         var family = GetFamily(method.ContainingType);
         if (family == Family.None)
         {
-            return null;
+            return ClassifyFunction(operation, invocation, semanticModel, cancellationToken);
         }
 
         // A call inside an expression tree, such as the set of a SelectMany's collection selector, is never run: the

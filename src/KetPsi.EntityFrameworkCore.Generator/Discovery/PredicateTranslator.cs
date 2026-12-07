@@ -113,6 +113,10 @@ internal sealed class PredicateTranslator
     /// Values of the row the lambda reads other than through its parameter, such as <c>g.Key</c> in a count predicate
     /// of a group: the template of each, or <see langword="null"/> for anything else.
     /// </param>
+    /// <param name="readsCollections">
+    /// Whether the predicate can query the entity's collections although <paramref name="readValue"/> reads its values,
+    /// as a query filter can.
+    /// </param>
     public static (PredicateModel? Predicate, DiagnosticInfo? Diagnostic) Translate(
         LambdaExpressionSyntax lambda,
         SemanticModel model,
@@ -121,7 +125,8 @@ internal sealed class PredicateTranslator
         Func<ExpressionSyntax, PredicateOperand?>? operands = null,
         List<string>? valueSlots = null,
         bool allowNavigations = false,
-        Func<ExpressionSyntax, string?>? rowValues = null)
+        Func<ExpressionSyntax, string?>? rowValues = null,
+        bool readsCollections = false)
     {
         var parameterSyntax = lambda switch
         {
@@ -140,6 +145,7 @@ internal sealed class PredicateTranslator
         var translator = new PredicateTranslator(model, parameter, readValue, operands, valueSlots, allowNavigations, cancellationToken)
         {
             _rowValues = rowValues,
+            _collectionsWithValues = readsCollections,
         };
         try
         {
@@ -1418,10 +1424,18 @@ internal sealed class PredicateTranslator
                     && EntityFrameworkMajor() >= 11:
                 return Function(extreme.Name == "Max" ? "Greatest" : "Least", pair[0].Value, pair[1].Value);
 
+            // EF.Functions.Greatest and Least of their values, written as arguments: GREATEST and LEAST, which EF Core
+            // translates from 11 on, as it does Math.Max and Math.Min.
+            case IInvocationOperation { TargetMethod: { Name: "Greatest" or "Least" } extremes, Arguments: { Length: 2 } extremeArguments }
+                when IsDbFunction(extremes) && extremeArguments[1].Value is IArrayCreationOperation { Initializer.ElementValues: { Length: > 0 } elements }
+                    && EntityFrameworkMajor() >= 11:
+                return Function(extremes.Name, [.. elements]);
+
             // The SQL Server functions of EF.Functions, as EF Core translates them.
             case IInvocationOperation { TargetMethod: var server, Arguments: var serverArguments } when IsDbFunction(server)
                 && server.Name is "DateFromParts" or "DateTimeFromParts" or "DateTime2FromParts" or "DateTimeOffsetFromParts" or "SmallDateTimeFromParts"
-                    or "TimeFromParts" or "DataLength" or "IsDate" or "IsNumeric" or "Collate" or "Random" or "AtTimeZone" or "Contains" or "FreeText":
+                    or "TimeFromParts" or "DataLength" or "IsDate" or "IsNumeric" or "Collate" or "Random" or "AtTimeZone" or "Contains" or "FreeText"
+                    or "PatIndex":
                 return Function(server.Name == "Contains" ? "FullTextContains" : server.Name, [.. serverArguments.Skip(1).Select(static a => a.Value)]);
 
             case IInvocationOperation { Instance: null, TargetMethod: var method, Arguments: var arguments } when IsMathType(method.ContainingType):
@@ -1446,7 +1460,7 @@ internal sealed class PredicateTranslator
                 when name.StartsWith("DateDiff", System.StringComparison.Ordinal)
                     && (method.ReducedFrom ?? method).Parameters.FirstOrDefault()?.Type.ToDisplayString() == DbFunctions
                     && name is "DateDiffYear" or "DateDiffMonth" or "DateDiffWeek" or "DateDiffDay" or "DateDiffHour" or "DateDiffMinute"
-                        or "DateDiffSecond" or "DateDiffMillisecond":
+                        or "DateDiffSecond" or "DateDiffMillisecond" or "DateDiffMicrosecond" or "DateDiffNanosecond":
                 return Function(name, diff[1].Value, diff[2].Value);
 
             default:

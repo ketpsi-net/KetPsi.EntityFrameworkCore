@@ -30,7 +30,7 @@ internal static class ExceptionMessages
         "The entity type '{0}' is not mapped to a table, a view, SQL or a table-valued function, so there is nothing to query, as in EF Core.";
 
     public const string FunctionWithParameters =
-        "The entity type '{0}' is mapped to the table-valued function '{1}', which takes parameters: query it with FromExpression, which only EF Core runs, as KetPsi.EntityFrameworkCore reads parameterless functions only.";
+        "The entity type '{0}' is mapped to the table-valued function '{1}', which takes parameters: start the query at the function's method on the context, which returns FromExpression of a call to itself.";
 
     public const string QueryFilterCycle =
         "The query filters read each other through navigations without end; EF Core rejects such a cycle too. Remove the navigation from one of the filters.";

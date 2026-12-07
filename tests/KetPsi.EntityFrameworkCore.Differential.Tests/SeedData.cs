@@ -224,6 +224,15 @@ internal static class SeedData
         new() { Id = 3, DogId = 3, Color = "red" },
     ];
 
+    // A club with an active member, one with only inactive ones and one without members, which its filter hides.
+    public static IEnumerable<Club> Clubs() =>
+    [
+        new Club { Id = 1, Name = "c1", Members = [new Member { Id = 1, Name = "m1", IsActive = true }, new Member { Id = 2, Name = "m2" }] },
+        new Club { Id = 2, Name = "c2", Members = [new Member { Id = 3, Name = "m3" }] },
+        new Club { Id = 3, Name = "c3" },
+        new Club { Id = 4, Name = "c4", Members = [new Member { Id = 4, Name = "m4", IsActive = true }] },
+    ];
+
     // Stores with an office in a table of its own or none, and a dock of a type customers own too.
     public static IEnumerable<Store> Stores() =>
     [

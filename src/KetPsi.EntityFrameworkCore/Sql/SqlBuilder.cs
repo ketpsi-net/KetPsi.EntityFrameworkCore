@@ -738,7 +738,7 @@ internal sealed class SqlBuilder
         }
 
         var filters = _filtersFor(inner)
-            .Select(filter => RenderPredicate(BindFilter(inner, filter), filter.Values, negated: false, alias))
+            .Select(filter => RenderFilter(inner, filter, alias))
             .ToList();
         if (join.Kind == JoinKind.Cross)
         {
@@ -873,7 +873,7 @@ internal sealed class SqlBuilder
 
         foreach (var filter in _filtersFor(inner))
         {
-            predicates.Add(RenderPredicate(BindFilter(inner, filter), filter.Values, negated: false, alias));
+            predicates.Add(RenderFilter(inner, filter, alias));
         }
 
         if (predicates.Count > 0)
@@ -1238,6 +1238,7 @@ internal sealed class SqlBuilder
         (string StoreType, Type ClrType) result = (value.Function, value.ValueType) switch
         {
             (AggregateFunction.Min or AggregateFunction.Max, _) => (property.StoreType, property.ClrType),
+            (>= AggregateFunction.StandardDeviationSample, _) => ("float", typeof(double)),
             (AggregateFunction.Average, AggregateValueType.Int32 or AggregateValueType.Int64 or AggregateValueType.Double) => ("float", typeof(double)),
             (_, AggregateValueType.Int32) => ("int", typeof(int)),
             (_, AggregateValueType.Int64) => ("bigint", typeof(long)),
@@ -1247,7 +1248,8 @@ internal sealed class SqlBuilder
             _ => throw new ArgumentOutOfRangeException(nameof(value), value.ValueType, ExceptionMessages.GroupAggregateNeedsNumericType),
         };
 
-        var nullable = value.Function != AggregateFunction.Sum && property.IsNullable;
+        // A statistic of one value is null, of a sample, as SQL Server computes it.
+        var nullable = value.Function >= AggregateFunction.StandardDeviationSample || value.Function != AggregateFunction.Sum && property.IsNullable;
         return new BoundProperty(GroupValueName, GroupValueName, result.StoreType, nullable, result.ClrType, IsShadow: false);
     }
 
@@ -1302,8 +1304,7 @@ internal sealed class SqlBuilder
         // Query filters restrict the entity set itself, so they apply before any operator, like in EF Core.
         foreach (var filter in _filters)
         {
-            var predicate = BindFilter(_entity, filter);
-            _state.Predicates.Add(RenderPredicate(predicate, filter.Values, negated: false, _state.Alias));
+            _state.Predicates.Add(RenderFilter(_entity, filter, _state.Alias));
         }
     }
 
@@ -2261,7 +2262,7 @@ internal sealed class SqlBuilder
         // Filtering the joined rows in ON is the same as joining a filtered table, as EF Core does.
         foreach (var filter in _filtersFor(targetEntity))
         {
-            conditions.Add(RenderPredicate(BindFilter(targetEntity, filter), filter.Values, negated: false, alias));
+            conditions.Add(RenderFilter(targetEntity, filter, alias));
         }
 
         State.Joins.Add(
@@ -2857,6 +2858,13 @@ internal sealed class SqlBuilder
                 return Date(SqlDateFunction.DiffSeconds, typeof(int), sql[0], sql[1]);
             case ValueFunction.DateDiffMillisecond:
                 return Date(SqlDateFunction.DiffMilliseconds, typeof(int), sql[0], sql[1]);
+            case ValueFunction.DateDiffMicrosecond:
+                return Date(SqlDateFunction.DiffMicroseconds, typeof(int), sql[0], sql[1]);
+            case ValueFunction.DateDiffNanosecond:
+                return Date(SqlDateFunction.DiffNanoseconds, typeof(int), sql[0], sql[1]);
+            case ValueFunction.PatIndex:
+                // PATINDEX of a max-length string is a bigint; the method returns an int.
+                return new SqlValue("CAST(PATINDEX(" + sql[0] + ", " + sql[1] + ") AS int)", isNullable, typeof(int), readsRow);
             case ValueFunction.Now:
                 return Date(SqlDateFunction.Now, typeof(DateTime));
             case ValueFunction.UtcNow:
@@ -3029,7 +3037,7 @@ internal sealed class SqlBuilder
             var setState = setBuilder._state = new SelectState(TableSource(setTarget), NextAlias());
             foreach (var filter in _filtersFor(setTarget))
             {
-                setState.Predicates.Add(setBuilder.RenderPredicate(BindFilter(setTarget, filter), filter.Values, negated: false, setState.Alias));
+                setState.Predicates.Add(setBuilder.RenderFilter(setTarget, filter, setState.Alias));
             }
 
             if (collection.Predicate is { } setPredicate)
@@ -3062,7 +3070,7 @@ internal sealed class SqlBuilder
         var state = inner._state = new SelectState(TableSource(target), NextAlias());
         foreach (var filter in _filtersFor(target))
         {
-            state.Predicates.Add(inner.RenderPredicate(BindFilter(target, filter), filter.Values, negated: false, state.Alias));
+            state.Predicates.Add(inner.RenderFilter(target, filter, state.Alias));
         }
 
         if (skip is not null)
@@ -3079,7 +3087,7 @@ internal sealed class SqlBuilder
 
             foreach (var filter in _filtersFor(join))
             {
-                conditions.Add(RenderPredicate(BindFilter(join, filter), filter.Values, negated: false, joinAlias));
+                conditions.Add(RenderFilter(join, filter, joinAlias));
             }
 
             state.Joins.Add("INNER JOIN " + _dialect.QualifyTable(join.Table, join.Schema) + " AS " + joinAlias + " ON " + string.Join(" AND ", conditions));
@@ -3563,7 +3571,9 @@ internal sealed class SqlBuilder
     /// hierarchy, a derived table with the columns of every type and a discriminator, as one table would have them.
     /// </summary>
     private string TableSource(BoundEntity entity)
-        => entity.Source
+        => entity.FunctionWithParameters is { } function
+            ? throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.FunctionWithParameters, entity.ClrType, function))
+            : entity.Source
             ?? (entity.Hierarchy is { Tables: { } tables } hierarchy
                 ? "(" + HierarchySource(entity, hierarchy, tables) + ")"
                 : _dialect.QualifyTable(entity.Table, entity.Schema));
@@ -3662,6 +3672,21 @@ internal sealed class SqlBuilder
         => _bindEntity is { } bind ? entity.BindFilter(filter.Predicate, bind) : entity.BindPredicate(filter.Predicate);
 
     /// <summary>
+    /// A query filter of <paramref name="entity"/>, whose rows are at <paramref name="alias"/>: a collection it reads is
+    /// a subquery correlated with those rows, as EF Core writes it.
+    /// </summary>
+    private string RenderFilter(BoundEntity entity, ResolvedQueryFilter filter, string alias)
+    {
+        var builder = new SqlBuilder(this, entity)
+        {
+            _state = new SelectState(TableSource(entity), alias),
+            _readsCollections = true,
+            _throughDepth = _throughDepth,
+        };
+        return builder.RenderPredicate(BindFilter(entity, filter), filter.Values, negated: false, alias);
+    }
+
+    /// <summary>
     /// A column a query filter reads through a reference navigation, as EF Core expands it: the target's row of the
     /// filtered row's key, which the target's own query filters apply to, so a missing or filtered target reads null.
     /// </summary>
@@ -3684,7 +3709,7 @@ internal sealed class SqlBuilder
 
             foreach (var filter in _filtersFor(target))
             {
-                conditions.Add(RenderPredicate(BindFilter(target, filter), filter.Values, negated: false, source));
+                conditions.Add(RenderFilter(target, filter, source));
             }
 
             return "(SELECT " + Column(read, source) + " FROM " + TableSource(target) + " AS " + source + " WHERE " + string.Join(" AND ", conditions) + ")";

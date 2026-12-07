@@ -92,4 +92,10 @@ public enum SqlDateFunction
 
     /// <summary>The current local date at midnight: no argument.</summary>
     Today,
+
+    /// <summary>The number of microsecond boundaries between two dates: the start, then the end.</summary>
+    DiffMicroseconds,
+
+    /// <summary>The number of nanosecond boundaries between two dates: the start, then the end.</summary>
+    DiffNanoseconds,
 }

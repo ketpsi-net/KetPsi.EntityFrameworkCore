@@ -133,7 +133,7 @@ internal static class ModelConfigurationAnalyzer
         var contextType = EnclosingContext(invocation, model, cancellationToken);
         var reader = new ContextValueReader(model, contextType, cancellationToken);
         // A filter can read through reference navigations, as EF Core expands them; collections are not translated in one.
-        var (predicate, diagnostic) = PredicateTranslator.Translate(lambda, model, cancellationToken, reader.Read, allowNavigations: true);
+        var (predicate, diagnostic) = PredicateTranslator.Translate(lambda, model, cancellationToken, reader.Read, allowNavigations: true, readsCollections: true);
         if (diagnostic is not null)
         {
             return new ModelConfiguration(null, diagnostic);

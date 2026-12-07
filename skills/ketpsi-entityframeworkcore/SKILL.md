@@ -181,7 +181,7 @@ on a `DbSet`, but after any KetPsi operator they run the query and finish in mem
     truncated to a whole number, as EF Core's `DATEADD` does: `AddDays(1.5)` adds one day.
   - `DateTime.Now`, `UtcNow` and `Today` are the database's clock (`GETDATE()`), as in EF Core, not the app's.
   - `EF.Functions.DateDiffYear`, `DateDiffMonth`, `DateDiffWeek`, `DateDiffDay`, `DateDiffHour`, `DateDiffMinute`,
-    `DateDiffSecond` and `DateDiffMillisecond`.
+    `DateDiffSecond`, `DateDiffMillisecond`, `DateDiffMicrosecond` and `DateDiffNanosecond`.
   - `Math.Abs`, `Round(x)` and `Round(x, decimals)` (halves away from zero, as SQL rounds them), `Truncate`, `Floor`,
     `Ceiling`, `Pow`, `Sqrt`, `Log`, `Log10`, `Exp`, `Sign`, `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan` and
     `Atan2`, and `decimal.Round`, `Floor`, `Ceiling` and `Truncate`.
@@ -190,18 +190,20 @@ on a `DbSet`, but after any KetPsi operator they run the query and finish in mem
   - The SQL Server functions of `EF.Functions`: `DateFromParts`, `DateTimeFromParts`, `DateTime2FromParts`,
     `DateTimeOffsetFromParts`, `SmallDateTimeFromParts`, `TimeFromParts` (the precision written as a constant, as SQL
     Server takes it), `DataLength`, `IsDate`, `IsNumeric`, `Collate(value, "Latin1_General_CS_AS")` (a constant
-    collation name), `Random()`, `AtTimeZone`, and the full-text `Contains` and `FreeText`, with a language term or not
-    (they need a full-text index, as in EF Core).
+    collation name), `Random()`, `AtTimeZone`, `PatIndex(pattern, value)`, and the full-text `Contains` and
+    `FreeText`, with a language term or not (they need a full-text index, as in EF Core).
+  - `EF.Functions.Greatest(a, b, ...)` and `Least(...)` are `GREATEST` and `LEAST` with EF Core 11, which translates
+    them; EF Core 9 and 10 throw for them, and KetPsi reports KP2004 there.
   - Not translated, as in EF Core (KP2003): `DayOfWeek`, `Ticks`, `AddTicks`, `new DateTime(...)` of the row's values,
     subtracting dates, `Math.Log(x, base)`, `MidpointRounding` overloads and `MathF`. A `new DateTime(2026, 1, 3)` that
     reads no column is a value, as anywhere else.
 - Not translatable: comparing a navigation with another navigation (KP2002), or with a value as a whole (`p.Blog == blog`,
   `NotSupportedException` when the query runs; compare the keys); `StringComparison` overloads,
   `ToUpperInvariant`, `Trim(chars)`, `PadLeft`, the indexer `Name[0]`, `ToString()` of enums, dates and decimals, and
-  other methods (KP2003); the other `EF.Functions`, such as `DateDiffMicrosecond` (KP2004); other collection queries, such as
+  other methods (KP2003); the other `EF.Functions` (KP2004); other collection queries, such as
   `Distinct()`, `First()`, `Take()` or `Contains(entity)` on a collection, an aggregate of a subquery
-  (`b.Posts.Sum(p => p.Comments.Count())`), and collections after a `Select`, a `Join` or `GroupBy`, in query
-  filters, or of an outer row inside a collection's condition (KP2005); `<<` and `>>`, and concatenating anything but strings and integers, which C# formats
+  (`b.Posts.Sum(p => p.Comments.Count())`), and collections after a `Select`, a `Join` or `GroupBy`, or of an outer
+  row inside a collection's condition (KP2005); `<<` and `>>`, and concatenating anything but strings and integers, which C# formats
   differently from SQL (KP2001).
 - Null semantics follow C#: `!(b.Views > 10)` keeps rows with null `Views`; two nullable properties are equal when
   both are null; arithmetic with a null is null; a null string concatenates as an empty one. SQL Server's own rules
@@ -534,7 +536,10 @@ var stats = await db.Posts
   references (`g.Max(p => p.Blog.Rating)`, joined with `LEFT JOIN` so the group keeps rows without one, as EF Core's
   correlated subquery does) or a collection of it (`g.Sum(p => p.Comments.Count)`, computed in a derived table first,
   which SQL Server needs to aggregate it, as EF Core does), and
-  `g.Select(x => x.Property).Distinct().Count()` (`COUNT(DISTINCT ...)`). With an element selector that reads one
+  `g.Select(x => x.Property).Distinct().Count()` (`COUNT(DISTINCT ...)`), and the statistics of `EF.Functions`:
+  `StandardDeviationSample`, `StandardDeviationPopulation`, `VarianceSample` and `VariancePopulation` of `g` with an
+  element selector or of `g.Select(x => x.Price)` (`STDEV`, `STDEVP`, `VAR`, `VARP`, a `double?`, as EF Core reads
+  them). With an element selector that reads one
   property, `g.Sum()`, `g.Max()` and the rest work without a selector. The SQL is EF Core's.
 - A `Select` on the groups can compute in C# from those values (`g.Key + "!"`, `g.Count() * 2`), as projections do.
   EF Core 10 computes some of these in SQL instead: `g.Key + "!"` on an enum key gives `"0!"` there and `"Draft!"`
@@ -719,7 +724,14 @@ use(count.Value, posts.Value, blog.Value);
     `NotSupportedException`.
 - Entities not mapped to a table are read as EF Core reads them: from the view of `ToView` (keyless or not; it wins
   over a table mapped too), the SQL of `ToSqlQuery` (a derived table), and the parameterless table-valued function of
-  `ToFunction` (`[dbo].[Fn]()`); a function with parameters, queried through `FromExpression`, is not supported.
+  `ToFunction` (`[dbo].[Fn]()`).
+- A table-valued function with parameters is queried through its method on the context, as EF Core maps it with
+  `HasDbFunction`: `public IQueryable<Gadget> GadgetsOver(int min) => FromExpression(() => GadgetsOver(min));`, then
+  `db.GadgetsOver(5).Where(...)`. The call becomes `SELECT * FROM [dbo].[GadgetsOver](@p0)` in a derived table, each
+  argument a parameter, and any operator, tracking and the entity's query filters compose over it, as over `FromSql`.
+  A method of a context in another assembly, whose body the generator can't read, is intercepted when it returns
+  `IQueryable<T>`, and runs as it is when the model maps no function to it. An entity mapped only to such a function
+  can't be read any other way: a set of it throws `NotSupportedException`, as EF Core can't query it either.
   `ExecuteUpdate` and `ExecuteDelete` can't write SQL or a function, as EF Core can't, nor a view from EF Core 10 on,
   as EF Core 10 rejects it (EF Core 9 writes through it, and so does KetPsi there).
 - Not supported yet: converters on class types other than `string` and `byte[]`, on a non-generic
@@ -730,6 +742,8 @@ use(count.Value, posts.Value, blog.Value);
   are fine. A filter can read through reference navigations (`p => !p.Blog.IsDeleted`, `a => a.Category == null ||
   a.Category.Name != "x"`), as EF Core expands them: the related row, with its own filters, is read by key, so a
   missing or filtered-out optional one reads null, and a required one drops the row, as EF Core's inner join does.
+  A filter can read a collection too (`c => c.Members.Any(m => m.IsActive)`, `b => b.Posts.Count > 0`), as a
+  correlated subquery, with the related entity's own filters.
   Collections in a filter (`b => b.Posts.Any()`) are not supported yet (KP2005); filters that read each other through
   navigations without end throw, as EF Core rejects the cycle.
 

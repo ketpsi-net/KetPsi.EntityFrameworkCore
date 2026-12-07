@@ -237,6 +237,18 @@ internal static class InterceptorEmitter
             return;
         }
 
+        if (site.Operator == OperatorKind.FromFunction)
+        {
+            // The function's method on the context, whose arguments are the function's; a method the model maps no
+            // function to runs as it is.
+            var values = string.Join(", ", parameters.Skip(1).Select(static p => p.Name));
+            writer
+                .Line($"return {SqlQuery}.FromFunction<{site.ElementType}>({source}, \"{signature.Name}\", new object?[] {{ {values} }})")
+                .Line($"    ?? {source}.{signature.Name}({values});")
+                .Close();
+            return;
+        }
+
         if (site.Operator is OperatorKind.FromSql or OperatorKind.FromSqlRaw)
         {
             // FromSql is an extension of the set, which is always a KetPsi query's root.

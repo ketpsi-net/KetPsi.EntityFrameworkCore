@@ -52,4 +52,7 @@ internal enum OperatorKind
     TagWith,
     TagWithCallSite,
     AsAsyncEnumerable,
+
+    /// <summary>A table-valued function's method of the context, which starts a query at the function.</summary>
+    FromFunction,
 }

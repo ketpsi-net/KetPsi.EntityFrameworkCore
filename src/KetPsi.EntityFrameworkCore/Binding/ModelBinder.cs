@@ -72,6 +72,8 @@ internal static class ModelBinder
         // An entity mapped to SQL, a table-valued function or a view is read from it, as EF Core queries it.
         var byTable = strategy != HierarchyStrategy.Tph;
         var (table, schema, storeObject, source, isView) = QuerySource(entityType, byTable);
+        var functionWithParameters = entityType.GetFunctionName() is { } mappedFunction
+            && entityType.Model.FindDbFunction(mappedFunction) is { Parameters.Count: > 0 } ? mappedFunction : null;
 
         // The entity's properties, inherited ones included, then those of the types derived from it, whose columns its
         // rows can have; a property of two sibling types can have a column of its own each, such as Dog_Color. With a
@@ -205,7 +207,8 @@ internal static class ModelBinder
             isOwned: entityType.IsOwned(),
             json: json,
             source: source,
-            isView: isView);
+            isView: isView,
+            functionWithParameters: functionWithParameters);
     }
 
     /// <summary>
@@ -222,15 +225,13 @@ internal static class ModelBinder
 
         if (entityType.GetFunctionName() is { } functionName)
         {
-            // A function with parameters is queried through FromExpression, which only EF Core can run.
-            var function = entityType.Model.FindDbFunction(functionName);
-            if (function is null || function.Parameters.Count > 0)
-            {
-                throw new NotSupportedException(Format(ExceptionMessages.FunctionWithParameters, entityType.ClrType, functionName));
-            }
-
+            // A function with parameters is read only from a query that starts at its method on the context, which
+            // passes its arguments; its source is never selected from.
+            var function = entityType.Model.FindDbFunction(functionName)
+                ?? throw new NotSupportedException(Format(ExceptionMessages.FunctionWithParameters, entityType.ClrType, functionName));
             var name = "[" + (function.Schema ?? "dbo").Replace("]", "]]", StringComparison.Ordinal) + "].["
-                + function.Name.Replace("]", "]]", StringComparison.Ordinal) + "]()";
+                + function.Name.Replace("]", "]]", StringComparison.Ordinal) + "]"
+                + (function.Parameters.Count == 0 ? "()" : "");
             return (function.Name, function.Schema, StoreObjectIdentifier.DbFunction(functionName), name, false);
         }
 

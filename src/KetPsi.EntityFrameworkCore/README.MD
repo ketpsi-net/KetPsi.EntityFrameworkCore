@@ -47,7 +47,7 @@ targets `net9.0`, `net10.0` and `net11.0` with EF Core 9, 10 and 11; EF Core 8 i
 | Ordering | `OrderBy`, `OrderByDescending`, `ThenBy`, `ThenByDescending` on a property of the entity or of a reference navigation, or a value computed from them (`p => p.Price * p.Quantity`) |
 | Paging | `Skip`, `Take`, in any order and combination, as EF Core translates them |
 | Tracking | `AsTracking()`, `AsTracking(behavior)`, `AsNoTracking()`, `AsNoTrackingWithIdentityResolution()`, and the context's `QueryTrackingBehavior` |
-| Query filters | Model query filters always apply, reading through reference navigations too (`p => !p.Blog.IsDeleted`); `IgnoreQueryFilters()` (and, on EF Core 10 and later, `IgnoreQueryFilters(["name"])`) |
+| Query filters | Model query filters always apply, reading through reference navigations (`p => !p.Blog.IsDeleted`) and collections (`c => c.Members.Any(m => m.IsActive)`) too; `IgnoreQueryFilters()` (and, on EF Core 10 and later, `IgnoreQueryFilters(["name"])`) |
 | Related data | `Include(x => x.Navigation)`, chains (`Include(x => x.A.B)`), string paths (`Include("A.B")`), `ThenInclude(x => x.Navigation)`; `AsSplitQuery()` and `AsSingleQuery()` are accepted |
 | Tags and streams | `TagWith` and `TagWithCallSite` as SQL comments before the statement; `AsAsyncEnumerable()` for `await foreach` |
 | Projection | `Select` to anonymous types, records and constructors, object initializers, `ValueTuple.Create` or one member, reading properties, reference navigations and entities, with computed members; then `Skip`, `Take`, `Distinct`, aggregates and terminals |
@@ -56,7 +56,7 @@ targets `net9.0`, `net10.0` and `net11.0` with EF Core 9, 10 and 11; EF Core 8 i
 | Joins | `Join` of a filtered `DbSet` on properties or anonymous types of them, with a result selector; then `Where`, `OrderBy`, `Select` and further joins through its result, paging and terminals |
 | Grouping | `GroupBy` on properties, ones through reference navigations, entities, complex types, computed values, or an anonymous type of them, with an element or result selector too; then `Where`, `OrderBy`/`ThenBy`, a `Select` of keys, aggregates and the groups' rows, `Count`, `LongCount`, `Any`, `ToList` and `ToArray` on the groups |
 | Raw SQL | `FromSql`, `FromSqlInterpolated` and `FromSqlRaw` on a set, sent as written or composed over with any operator; `Database.SqlQuery<T>` and `SqlQueryRaw<T>` for scalars and unmapped classes and records |
-| Views and SQL | Entities mapped with `ToView`, `ToSqlQuery` or a parameterless `ToFunction`, keyless or not, read from them as EF Core reads them |
+| Views and SQL | Entities mapped with `ToView`, `ToSqlQuery` or a parameterless `ToFunction`, keyless or not, read from them as EF Core reads them; table-valued functions with parameters through their `FromExpression` method on the context (`db.GadgetsOver(5).Where(...)`) |
 | Bulk delete | `ExecuteDelete` and `ExecuteDeleteAsync` after the filtering, ordering and paging operators, and after a `Select` or `Join` of an entity (`Select(p => p.Blog)`), without loading or tracking the rows |
 | Bulk update | `ExecuteUpdate` and `ExecuteUpdateAsync` with constant, variable and computed values (`p => p.Views + 1`), on EF Core 9's expression and on EF Core 10's delegate setters, including conditional `SetProperty` calls; of a referenced entity (`p => p.Blog.Name`), and after `Select` and `Join` through the projected entities (`x => x.p.Title`), one table per statement as in EF Core |
 | Lookup by key | `Find` and `FindAsync`, which return a tracked entity without a query, as EF Core does |
@@ -76,11 +76,13 @@ targets `net9.0`, `net10.0` and `net11.0` with EF Core 9, 10 and 11; EF Core 8 i
   `ToString()` of strings and integers; and `EF.Functions.Like`.
 - Date and math functions as EF Core translates them: date parts (`p.CreatedAt.Year`), `Date`, `TimeOfDay`, the
   `Add` methods (`DATEADD`, whole amounts), `DateTime.Now`, `UtcNow` and `Today` as the database's clock,
-  `EF.Functions.DateDiff*`, `DateOnly.FromDateTime`, and `Math.Abs`, `Round`, `Truncate`, `Floor`, `Ceiling`, `Pow`,
+  `EF.Functions.DateDiff*` (to `DateDiffNanosecond`), `DateOnly.FromDateTime`, and `Math.Abs`, `Round`, `Truncate`, `Floor`, `Ceiling`, `Pow`,
   `Sqrt`, `Log`, `Log10`, `Exp`, `Sign` and the trigonometric functions; `Math.Max` and `Math.Min` with EF Core 11
-  (`GREATEST`, `LEAST`).
+  (`GREATEST`, `LEAST`), and `EF.Functions.Greatest` and `Least` with EF Core 11.
 - The SQL Server functions of `EF.Functions`: `DateFromParts` and the other `*FromParts`, `DataLength`, `IsDate`,
-  `IsNumeric`, `Collate`, `Random`, `AtTimeZone`, and the full-text `Contains` and `FreeText`.
+  `IsNumeric`, `Collate`, `Random`, `AtTimeZone`, `PatIndex`, and the full-text `Contains` and `FreeText`; the
+  statistics `EF.Functions.StandardDeviationSample`, `StandardDeviationPopulation`, `VarianceSample` and
+  `VariancePopulation` of a group's values.
 - `string.Equals(value)`, enums, nullable properties.
 - `list.Contains(b.Property)` over arrays and lists, sent as one JSON parameter through `OPENJSON`.
 - Related collections: `Any` and `All` (`b.Posts.Any(p => p.Rating >= b.MinRating)`), counts (`b.Posts.Count`,
@@ -193,6 +195,10 @@ any other operator, or a query filter, wraps it in a derived table. Composing ov
 var blogs = db.Blogs.FromSql($"SELECT * FROM dbo.Blogs WHERE Rating >= {minimum}").Where(b => b.IsActive).ToList();
 var ids = db.Database.SqlQuery<int>($"SELECT Id AS Value FROM dbo.Blogs").Where(id => id > minimum).ToList();
 ```
+
+A table-valued function with parameters, mapped with `HasDbFunction` to a method of the context that returns
+`FromExpression(() => Method(its parameters))`, starts a query the same way: `db.GadgetsOver(5).Where(g => g.IsActive)`
+selects from `[dbo].[GadgetsOver](@p0)`, with tracking, query filters and any operator over it.
 
 `Database.SqlQuery<T>` reads a scalar from its first column, or from `Value` when composed over, and a class or record
 from the columns named like its properties, as EF Core does. Its results are never tracked.
