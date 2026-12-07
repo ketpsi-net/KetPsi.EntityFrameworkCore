@@ -236,9 +236,10 @@ aggregates and terminals can follow the `Select`. `Count` and `Any` of the group
 groups themselves (`ToList`, `foreach`) reads the rows ordered by the key and groups them in memory, as EF Core does,
 with tracked elements. Keys can be computed from the row (`o => o.CreatedAt.Year`, `o => new { o.CreatedAt.Year,
 Big = o.Price > 100 }`, a type test `a => a is Cat`), constant (`o => 1`) or read a collection (`b => b.Posts.Count()`,
-`x => x.Tags.Count`), which are computed in a derived table first and grouped by its column, as EF Core does; those
-groups are selected from rather than returned. Not supported yet: the group's rows inside a `Select` (`g.First()`,
-`g.ToList()`) and aggregates through navigations.
+`x => x.Tags.Count`), which are computed in a derived table first and grouped by its column, as EF Core does; their
+groups can be returned too. `GroupBy` right after a `Select` groups the entities with the `Select` as the element
+selector, as EF Core does: `Select(o => new { o.CategoryId, o.Price }).GroupBy(x => x.CategoryId)`. Not supported yet:
+the group's rows inside a `Select` (`g.First()`, `g.ToList()`) and aggregates through navigations.
 
 ### EF Core fallback (opt-in)
 

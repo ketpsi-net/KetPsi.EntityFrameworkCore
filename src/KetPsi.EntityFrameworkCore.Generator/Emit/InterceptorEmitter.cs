@@ -791,7 +791,7 @@ internal static class InterceptorEmitter
         switch (group.Kind)
         {
             case GroupCallKind.GroupBy:
-                WriteGroupBy(writer, group.GroupBy!, source, fallback, values, typeParameters);
+                WriteGroupBy(writer, group.GroupBy!, source, fallback, values, typeParameters, afterSelect: site.ProjectedFrom is not null);
                 return;
 
             case GroupCallKind.ProjectedWhere or GroupCallKind.ProjectedOrder:
@@ -846,14 +846,16 @@ internal static class InterceptorEmitter
     }
 
     private static void WriteGroupBy(
-        CodeWriter writer, GroupByModel groupBy, string source, string fallback, string values, EquatableArray<string> typeParameters)
+        CodeWriter writer, GroupByModel groupBy, string source, string fallback, string values, EquatableArray<string> typeParameters, bool afterSelect)
     {
         var entity = groupBy.EntityType;
         var key = typeParameters[1];
         var element = typeParameters.Contains("TElement") ? "TElement" : typeParameters[0];
+
+        // After a Select, the query is the projection, which the entities are grouped through.
         writer
-            .Line($"var query = ({Queryable}<{entity}>)(object){source};")
-            .Open($"if (!{SqlQuery}.IsInterceptable(query))")
+            .Line(afterSelect ? $"var query = {source};" : $"var query = ({Queryable}<{entity}>)(object){source};")
+            .Open($"if (!{(afterSelect ? SqlProjection : SqlQuery)}.IsInterceptable(query))")
             .Line($"return {fallback};")
             .Close()
             .Line();
@@ -879,10 +881,16 @@ internal static class InterceptorEmitter
         }
 
         writer
-            .Line($"var groups = {SqlGrouping}.GroupBy<{entity}, {key}, {element}>(")
+            .Line(afterSelect
+                ? $"var groups = {SqlGrouping}.GroupByProjection<{typeParameters[0]}, {key}, {element}>("
+                : $"var groups = {SqlGrouping}.GroupBy<{entity}, {key}, {element}>(")
             .Line("    query,")
             .Line($"    {Strings(groupBy.KeyPaths)},");
-        if (groupBy.KeyValues.Count > 0)
+        if (afterSelect && groupBy.KeyValues.Count == 0)
+        {
+            writer.Line("    null,").Line("    null,");
+        }
+        else if (groupBy.KeyValues.Count > 0)
         {
             // The computed parts of the key, and the values their templates read.
             writer

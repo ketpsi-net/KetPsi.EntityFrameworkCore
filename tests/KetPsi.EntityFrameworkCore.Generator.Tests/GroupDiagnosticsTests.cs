@@ -42,6 +42,9 @@ public sealed class GroupDiagnosticsTests
     [InlineData("var r = db.Blogs.GroupBy(b => b.IsActive).Where(g => g.Key).Select(g => g.Key).ToList();")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Views).Where(g => g.Key.HasValue).Select(g => g.Key).ToList();")]
     [InlineData("var r = db.Blogs.GroupBy(b => 1).Select(g => new { g.Key, Count = g.Count() }).ToList();")]
+    [InlineData("var r = db.Blogs.GroupBy(b => b.Rating > 3).ToList();")]
+    [InlineData("var r = db.Blogs.Select(b => new { b.Status, b.Rating }).GroupBy(x => x.Status).Select(g => new { g.Key, Max = g.Max(x => x.Rating) }).ToList();")]
+    [InlineData("var r = db.Blogs.Select(b => new { b.Status, b.Name }).GroupBy(x => x.Status).ToList();")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Posts.Count()).Select(g => new { g.Key, Count = g.Count() }).ToList();")]
     public void SupportedGroupBy_GeneratesCompilingCode(string body)
     {
@@ -62,7 +65,6 @@ public sealed class GroupDiagnosticsTests
     }
 
     [Theory]
-    [InlineData("var r = db.Blogs.GroupBy(b => b.Rating > 3).ToList();", "KP1008", "ToList")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Author).Select(g => g.Count()).ToList();", "KP2010", "b.Author")]
     [InlineData("var r = db.Blogs.GroupBy(b => ValueTuple.Create(b.Status, b.Rating)).Select(g => g.Count()).ToList();", "KP2010", "ValueTuple.Create(b.Status, b.Rating)")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Status).Select(g => g.OrderBy(b => b.Id).First()).ToList();", "KP2011", "g.OrderBy(b => b.Id).First()")]
@@ -76,7 +78,7 @@ public sealed class GroupDiagnosticsTests
     [InlineData("var r = db.Blogs.GroupBy(b => new { b.Status, b.Rating }).OrderBy(g => g.Key).Select(g => g.Count()).ToList();", "KP2011", "g.Key")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Rating).Select(g => new { g.Key, Label = g.Key + \"!\" }).Where(x => x.Label != \"\").ToList();", "KP2011", "x.Label")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Rating).Select(g => new { g.Key, C = g.Count() }).Take(2).Where(x => x.C > 1).ToList();", "KP1007", "Where")]
-    [InlineData("var r = db.Blogs.Select(b => new { b.Status }).GroupBy(x => x.Status).Select(g => g.Count()).ToList();", "KP1007", "GroupBy")]
+    [InlineData("var r = db.Blogs.Select(b => new { b.Status }).Skip(1).GroupBy(x => x.Status).Select(g => g.Count()).ToList();", "KP1007", "GroupBy")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Rating).Skip(1).ToList();", "KP1008", "Skip")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Rating).First();", "KP1008", "First")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Rating).ExecuteDelete();", "KP1008", "ExecuteDelete")]

@@ -72,12 +72,12 @@ public sealed class SqlBuilderGroupTests : SqlBuilderTestBase, IDisposable
     }
 
     [Fact]
-    public void ComputedKey_GroupRows_AreNotSupported()
+    public void ComputedKey_GroupRows_ReadTheKeyAsItIsGroupedBy()
     {
         var groups = SqlGrouping.GroupBy<Item, object, Item>(
             Items, [""], [new FunctionValueTemplate(ValueFunction.Abs, new PropertyValueTemplate(nameof(Item.Id)))], [], static (_, _, _) => null!, [], [""], static (_, _, entities) => (Item)entities[0]!);
 
-        Assert.Throws<NotSupportedException>(() => GroupRowsSql(groups, nameof(Item.Id)));
+        Assert.Equal("SELECT ABS([t0].[Id]), [t0].[Name] FROM " + Table + " ORDER BY ABS([t0].[Id])", GroupRowsSql(groups, "", nameof(Item.Name)));
         Assert.Throws<ArgumentException>(() => SqlGrouping.GroupBy<Item, object, Item>(
             Items, [""], [null], [], static (_, _, _) => null!, [], [""], static (_, _, entities) => (Item)entities[0]!));
     }

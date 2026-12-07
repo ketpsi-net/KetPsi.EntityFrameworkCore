@@ -44,8 +44,6 @@ internal static partial class CallSiteAnalyzer
     private const string ReasonGroupsAfterFilter =
         "groups filtered or ordered by the database are only read through a Select of their key and aggregates";
     private const string GroupingType = "System.Linq.IGrouping<TKey, TElement>";
-    private const string ReasonGroupsWithComputedKey =
-        "the groups of a computed key are only read through a Select of their key and aggregates";
 
     // Names of every method the classification below handles; anything else is not looked at.
     private static readonly HashSet<string> OperatorNames = new(StringComparer.Ordinal)
@@ -416,6 +414,13 @@ internal static partial class CallSiteAnalyzer
                 : site.AfterGroupSelect(method.Name == "Where" ? OperatorKind.Where : OrderKind(method.Name), grouped);
         }
 
+        // GroupBy right after a Select of the entity query groups the entities, with the Select as their element selector.
+        if (family == Family.Queryable && method.Name == "GroupBy" && parameters.Skip(1).All(static p => IsLambdaParameter(p.Type))
+            && site.GroupByAfterSelect() is { } groupByAfterSelect)
+        {
+            return groupByAfterSelect;
+        }
+
         // ExecuteUpdate and ExecuteDelete write the entities the projection selects, through its members.
         if (family == Family.EntityFramework && method.Name is "ExecuteUpdate" or "ExecuteUpdateAsync" or "ExecuteDelete" or "ExecuteDeleteAsync")
         {
@@ -761,6 +766,12 @@ internal static partial class CallSiteAnalyzer
             return null;
         }
 
+        if (SelectBefore(groupBy, semanticModel, queryableInterface, location, cancellationToken) is var (select, root))
+        {
+            var (selected, _) = ProjectionTranslator.TranslateGroupBy(groupBy, root, semanticModel, location, cancellationToken, select);
+            return new GroupSource(EntityDiscovery.TypeName(root), selected);
+        }
+
         if (ProjectedFrom(source, semanticModel, queryableInterface, location, cancellationToken) is { } projected)
         {
             return new GroupSource(projected.EntityType, Group: null);
@@ -768,6 +779,28 @@ internal static partial class CallSiteAnalyzer
 
         var (group, _) = ProjectionTranslator.TranslateGroupBy(groupBy, entity, semanticModel, location, cancellationToken);
         return new GroupSource(EntityDiscovery.TypeName(entity), group);
+    }
+
+    /// <summary>
+    /// For a <c>GroupBy</c> right after a <c>Select</c> of the entity query, that <c>Select</c>'s lambda and the entity;
+    /// otherwise <see langword="null"/>.
+    /// </summary>
+    private static (LambdaExpressionSyntax Select, INamedTypeSymbol Entity)? SelectBefore(
+        IInvocationOperation groupBy, SemanticModel semanticModel, INamedTypeSymbol queryableInterface, LocationInfo location, CancellationToken cancellationToken)
+    {
+        if (GetSource(groupBy) is not IInvocationOperation { TargetMethod.Name: "Select" } select
+            || GetFamily(select.TargetMethod.ContainingType) != Family.Queryable
+            || !IsSelector(select.TargetMethod.Parameters[1].Type)
+            || GetSource(select) is not { Type: { } sourceType } selectSource
+            || GetElementType(sourceType, queryableInterface) is not INamedTypeSymbol entity
+            || IsGrouping(entity)
+            || ProjectedFrom(selectSource, semanticModel, queryableInterface, location, cancellationToken) is not null)
+        {
+            return null;
+        }
+
+        var lambda = select.Arguments.FirstOrDefault(static a => a.Parameter?.Ordinal == 1)?.Value.Syntax as ExpressionSyntax;
+        return lambda is null ? null : PredicateTranslator.StripParentheses(lambda) is LambdaExpressionSyntax selector ? (selector, entity) : null;
     }
 
     // The operators that can follow GroupBy on its groups; anything else is reported.
@@ -806,9 +839,7 @@ internal static partial class CallSiteAnalyzer
             case Family.Enumerable when parameters.Length == 1 && name is "ToList" or "ToArray":
                 return grouped.IsFiltered
                     ? site.Reject(DiagnosticDescriptors.OperatorOnGroupsNotSupported, method.Name, ReasonGroupsAfterFilter)
-                    : group.KeyParts.Any(static p => p.IsComputed)
-                        ? site.Reject(DiagnosticDescriptors.OperatorOnGroupsNotSupported, method.Name, ReasonGroupsWithComputedKey)
-                        : site.OnGroups(name == "ToList" ? OperatorKind.ToList : OperatorKind.ToArray, group, lambdaOrdinal: null, isAsync);
+                    : site.OnGroups(name == "ToList" ? OperatorKind.ToList : OperatorKind.ToArray, group, lambdaOrdinal: null, isAsync);
             case Family.Enumerable or Family.DbSet:
                 // Enumerating the groups runs the query.
                 return null;
@@ -1269,8 +1300,18 @@ internal static partial class CallSiteAnalyzer
                 declared.TypeParameters.Select(static t => t.Name).ToEquatableArray());
         }
 
+        /// <summary>
+        /// A <c>GroupBy</c> right after a <c>Select</c> of the entity query, which groups the entities with the
+        /// <c>Select</c> as the element selector; <see langword="null"/> when the query is not that.
+        /// </summary>
+        public CallSite? GroupByAfterSelect()
+            => semanticModel.Compilation.GetTypeByMetadataName(KnownTypes.QueryableInterface) is { } queryable
+                && SelectBefore(operation, semanticModel, queryable, location, cancellationToken) is var (select, entity)
+                    ? GroupBy(entity, select)
+                    : null;
+
         /// <summary>A <c>GroupBy</c> of the entity query, with its key, element and result selector translated.</summary>
-        public CallSite GroupBy()
+        public CallSite GroupBy(INamedTypeSymbol? groupedEntity = null, LambdaExpressionSyntax? select = null)
         {
             foreach (var argument in operation.Arguments.Where(static a => a.Parameter?.Ordinal > 0))
             {
@@ -1280,7 +1321,8 @@ internal static partial class CallSiteAnalyzer
                 }
             }
 
-            var (group, diagnostic) = ProjectionTranslator.TranslateGroupBy(operation, elementSymbol, semanticModel, location, cancellationToken);
+            var (group, diagnostic) = ProjectionTranslator.TranslateGroupBy(
+                operation, groupedEntity ?? elementSymbol, semanticModel, location, cancellationToken, select);
             if (diagnostic is not null || group is null)
             {
                 return diagnostic is null ? Unsupported() : Failed(diagnostic);
@@ -1296,7 +1338,7 @@ internal static partial class CallSiteAnalyzer
                 Result = model.Result is { } result ? result with { CaptureParameter = signature.Parameters[signature.Parameters.Count - 1].Name } : null,
             };
 
-            return Group(OperatorKind.GroupBy, new GroupCallModel(GroupCallKind.GroupBy, GroupBy: model), isAsync: false, hasPredicate: false);
+            return Group(OperatorKind.GroupBy, new GroupCallModel(GroupCallKind.GroupBy, GroupBy: model), isAsync: false, hasPredicate: false, groupedEntity);
         }
 
         /// <summary>An operator on the groups of a <c>GroupBy</c>.</summary>
@@ -1362,9 +1404,9 @@ internal static partial class CallSiteAnalyzer
         }
 
         // An intercepted GroupBy or operator on its groups. Its interceptor is generic, since a key can be anonymous.
-        private CallSite Group(OperatorKind kind, GroupCallModel call, bool isAsync, bool hasPredicate)
+        private CallSite Group(OperatorKind kind, GroupCallModel call, bool isAsync, bool hasPredicate, INamedTypeSymbol? groupedEntity = null)
         {
-            var entity = kind == OperatorKind.GroupBy ? EntityShapeBuilder.Build(elementSymbol, semanticModel.Compilation, location) : null;
+            var entity = kind == OperatorKind.GroupBy ? EntityShapeBuilder.Build(groupedEntity ?? elementSymbol, semanticModel.Compilation, location) : null;
 
             // The caller builds the lambdas' decimal operators by reflection; the interceptor keeps them for it.
             var usesDecimalOperators = operation.Arguments

@@ -486,8 +486,6 @@ internal sealed class SqlBuilder
                 WrapIf(State.Limit is not null || State.Distinct);
                 State.Limit = AddParameter(take.Count, property: null);
                 break;
-            case ProjectionNode when State.Keys is not null && State.Keys.Any(static k => k.Column.IsComputed):
-                throw new NotSupportedException(ExceptionMessages.GroupRowsWithComputedKey);
             case ProjectionNode projection when State.Keys is not null:
                 // The groups themselves: EF Core reads each row's key and element ordered by the key, and groups them in
                 // memory. Groups filtered or ordered by an aggregate can only be selected from.
@@ -496,9 +494,11 @@ internal sealed class SqlBuilder
                     throw new NotSupportedException(ExceptionMessages.GroupRowsAfterGroupOperators);
                 }
 
+                // A computed key is read as it is grouped by: its expression, or its column of the derived table.
                 State.Ordering.AddRange(State.Keys.Select(static k => new Ordering(k.Column, Descending: false)));
+                var keyColumns = State.Keys.Select(static k => k.Column).ToList();
                 State.Keys = null;
-                State.Pending = new Projection(projection.Columns, projection.EntityPaths, [], []);
+                State.Pending = new Projection(projection.Columns, projection.EntityPaths, [], [], KeyColumns: keyColumns);
                 break;
             case ProjectionNode projection:
                 // Distinct entity rows are made distinct before they are projected. A projection not selected yet is
@@ -1515,8 +1515,8 @@ internal sealed class SqlBuilder
         // Navigations join the rows the operators selected, so paging moves into a derived table first.
         WrapIf(wrapForNavigations && State.HasPaging && Joins(projection));
 
-        var columns = new List<SqlColumn>();
-        foreach (var path in projection.Columns)
+        var columns = new List<SqlColumn>(projection.KeyColumns ?? []);
+        foreach (var path in projection.Columns.Skip(columns.Count))
         {
             columns.Add(ResolveColumn(path));
         }
@@ -3328,7 +3328,8 @@ internal sealed class SqlBuilder
         IReadOnlyList<string> EntityPaths,
         IReadOnlyList<ValueTemplate> Values,
         IReadOnlyList<object?> ValueSlots,
-        bool HasCollections = false);
+        bool HasCollections = false,
+        IReadOnlyList<SqlColumn>? KeyColumns = null);
 
     /// <summary>A table a navigation path reaches, and whether it has a row for every row of the query.</summary>
     private sealed record JoinTarget(string Alias, BoundEntity Entity, bool AlwaysExists);

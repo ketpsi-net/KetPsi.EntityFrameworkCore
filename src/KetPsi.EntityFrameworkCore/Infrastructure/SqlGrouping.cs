@@ -128,6 +128,50 @@ public static class SqlGrouping
         return new GroupedQueryable<TKey, TElement>(query.Context, group, keyReader, elementReader);
     }
 
+    /// <summary>
+    /// Appends <c>GroupBy</c> right after a <c>Select</c> of the entity query: the entities are grouped, with the
+    /// <c>Select</c> as their element selector, as EF Core groups them; the key paths are the entity's, which the
+    /// generator wrote through the projected members.
+    /// </summary>
+    /// <param name="source">The projected query, whose last operator is the <c>Select</c>.</param>
+    /// <param name="keyPaths">The property paths of the key parts; an empty one for a computed part.</param>
+    /// <param name="keyValues">The computed parts of the key, or <see langword="null"/> when none is.</param>
+    /// <param name="keySlots">The values the computed parts read.</param>
+    /// <param name="keyReader">Builds the key from its columns.</param>
+    /// <param name="elementPropertyNames">The columns of the elements.</param>
+    /// <param name="elementEntityPaths">The entities of the elements.</param>
+    /// <param name="elementReader">Builds an element from its columns and entities.</param>
+    /// <exception cref="InvalidOperationException">The query is not a projection right after its <c>Select</c>.</exception>
+    public static IQueryable<IGrouping<TKey, TElement>> GroupByProjection<TSource, TKey, TElement>(
+        IQueryable<TSource> source,
+        IReadOnlyList<string> keyPaths,
+        IReadOnlyList<ValueTemplate?>? keyValues,
+        object?[]? keySlots,
+        ProjectionReader<TKey> keyReader,
+        IReadOnlyList<string> elementPropertyNames,
+        IReadOnlyList<string> elementEntityPaths,
+        ProjectionReader<TElement> elementReader)
+    {
+        ArgumentNullException.ThrowIfNull(keyPaths);
+        ArgumentNullException.ThrowIfNull(keyReader);
+        ArgumentNullException.ThrowIfNull(elementPropertyNames);
+        ArgumentNullException.ThrowIfNull(elementEntityPaths);
+        ArgumentNullException.ThrowIfNull(elementReader);
+        if (keyPaths.Count == 0 || keyValues is not null && keyValues.Count != keyPaths.Count)
+        {
+            throw new ArgumentException(ExceptionMessages.GroupKeyRequired, nameof(keyPaths));
+        }
+
+        var query = SqlProjection.ToProjected(source);
+        if (query.Tail is not ProjectionNode { Parent: { } entities })
+        {
+            throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.NotAProjectedQuery, source.GetType()));
+        }
+
+        var group = new GroupByNode(entities, [.. keyPaths], [.. elementPropertyNames], [.. elementEntityPaths], keyValues is null ? null : [.. keyValues], keySlots);
+        return new GroupedQueryable<TKey, TElement>(query.Context, group, keyReader, elementReader);
+    }
+
     /// <summary>Appends <c>Where</c> on the groups: the predicate becomes a <c>HAVING</c> condition.</summary>
     /// <param name="source">The grouped query.</param>
     /// <param name="predicate">The predicate over <paramref name="operands"/>: property name <c>"0"</c> is <c>operands[0]</c>.</param>

@@ -107,6 +107,33 @@ public static partial class Queries
     // The groups themselves: read ordered by the key and grouped in memory, with tracked elements.
     public static List<IGrouping<Status, Blog>> Groups(DiffDb db) => db.Blogs.GroupBy(b => b.Status).ToList();
 
+    // The groups of a computed key: each row's key is read as it is grouped by, its expression or its derived column.
+    public static List<IGrouping<int, Gadget>> GroupsOfComputedKey(DiffDb db) => db.Gadgets.GroupBy(g => g.CreatedAt.Day % 2).ToList();
+
+    public static object GroupsOfComputedCompositeKey(DiffDb db)
+        => db.Gadgets.AsNoTracking().GroupBy(g => new { Big = g.Quantity > 5, g.CategoryId }).ToList();
+
+    public static List<IGrouping<int, Blog>> GroupsOfCollectionKey(DiffDb db) => db.Blogs.AsNoTracking().GroupBy(b => b.Posts.Count()).ToList();
+
+    public static List<IGrouping<int, string>> GroupsOfConstantKey(DiffDb db) => db.Gadgets.GroupBy(g => 1, g => g.Name).ToList();
+
+    // GroupBy right after Select groups the entities, with the Select as their element selector, as EF Core does.
+    public static object GroupByAfterSelect(DiffDb db)
+        => db.Gadgets.Select(g => new { g.CategoryId, g.Quantity, g.Price }).GroupBy(x => x.CategoryId)
+            .Select(g => new { g.Key, Quantity = g.Sum(x => x.Quantity), Max = g.Max(x => x.Price), Count = g.Count() }).ToList();
+
+    public static object GroupByAfterSelectThroughNavigation(DiffDb db)
+        => db.Posts.Select(p => new { p.Blog.Name, p.Id }).GroupBy(x => x.Name).Where(g => g.Count() > 1).Select(g => new { g.Key, Count = g.Count(), Last = g.Max(x => x.Id) }).ToList();
+
+    public static object GroupByAfterSelectOfOneColumn(DiffDb db)
+        => db.Gadgets.Select(g => g.Quantity).GroupBy(q => q > 5).Select(g => new { g.Key, Sum = g.Sum() }).ToList();
+
+    public static object GroupsAfterSelect(DiffDb db)
+        => db.Gadgets.Select(g => new { g.CategoryId, g.Name }).GroupBy(x => x.CategoryId).ToList();
+
+    public static object GroupByAfterSelectWithResult(DiffDb db)
+        => db.Gadgets.Select(g => new { g.CategoryId, g.Stock }).GroupBy(x => x.CategoryId, (key, g) => new { key, Stock = g.Sum(x => x.Stock) }).ToList();
+
     public static List<IGrouping<Status, Blog>> GroupsNoTracking(DiffDb db) => db.Blogs.AsNoTracking().GroupBy(b => b.Status).ToList();
 
     public static List<IGrouping<int, Blog>> GroupsIdentityResolution(DiffDb db) => db.Blogs.AsNoTrackingWithIdentityResolution().GroupBy(b => b.Rating).ToList();
