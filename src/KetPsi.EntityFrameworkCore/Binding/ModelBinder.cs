@@ -195,7 +195,8 @@ internal static class ModelBinder
             GetFilterKeys(entityType.GetRootType()),
             [.. entityType.GetNavigations().Where(static n => !n.TargetEntityType.IsOwned() || IsOwnedInOwnTable(n)).Select(navigation => BindNavigation(navigation, bound, derived: false)),
                 .. entityType.GetDerivedTypes().SelectMany(static t => t.GetDeclaredNavigations()).Select(navigation => BindNavigation(navigation, bound, derived: true))],
-            [.. entityType.GetSkipNavigations().Select(navigation => BindSkipNavigation(navigation, properties))],
+            [.. entityType.GetSkipNavigations().Select(navigation => BindSkipNavigation(navigation, properties, derived: false)),
+                .. entityType.GetDerivedTypes().SelectMany(static t => t.GetDeclaredSkipNavigations()).Select(navigation => BindSkipNavigation(navigation, properties, derived: true))],
             [.. entityType.GetForeignKeys().Concat(entityType.GetDerivedTypes().SelectMany(static t => t.GetDeclaredForeignKeys()))
                 .Where(static fk => fk.PrincipalKey.IsPrimaryKey() && (fk.DependentToPrincipal ?? fk.PrincipalToDependent) is not null)
                 .Select(fk => BindForeignKey(fk, bound))],
@@ -613,7 +614,7 @@ internal static class ModelBinder
             IsOwned: navigation.TargetEntityType.IsOwned());
     }
 
-    private static BoundSkipNavigation BindSkipNavigation(ISkipNavigation navigation, BoundProperty[] properties)
+    private static BoundSkipNavigation BindSkipNavigation(ISkipNavigation navigation, BoundProperty[] properties, bool derived)
     {
         // The join entity's foreign key to this entity, and its other one, to the target.
         var toSource = navigation.ForeignKey;
@@ -628,7 +629,8 @@ internal static class ModelBinder
             [.. toTarget.PrincipalKey.Properties.Select(static key => key.Name)],
             Bind(navigation.JoinEntityType),
             navigation.JoinEntityType.Name,
-            navigation.Inverse?.Name);
+            navigation.Inverse?.Name,
+            derived ? navigation.DeclaringEntityType.ClrType : null);
     }
 
     // In key order, which is the order EF Core's identity map expects key values in. Keyless types have none.

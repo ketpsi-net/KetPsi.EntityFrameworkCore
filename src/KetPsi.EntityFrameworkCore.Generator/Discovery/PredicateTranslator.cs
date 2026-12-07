@@ -31,6 +31,10 @@ internal sealed class PredicateTranslator
     private const string HasValueProperty = "HasValue";
     private const string Enumerable = "System.Linq.Enumerable";
     private const string MemoryExtensions = "System.MemoryExtensions";
+    private const string Queryable = "System.Linq.Queryable";
+
+    // Marks the collection of an entity set's rows, named by its type, rather than of a navigation.
+    private const char SetMarker = '\u0001';
 
     private readonly SemanticModel _model;
     private readonly Func<ExpressionSyntax, string>? _readValue;
@@ -52,6 +56,9 @@ internal sealed class PredicateTranslator
 
     // Inside a computed value, values are computed from the captures: the tree's conversions make paths unreliable.
     private int _valueDepth;
+
+    // The groups of a GroupJoin the lambda reads, by their parameters: correlated sets of the inner query's rows.
+    private IReadOnlyDictionary<IParameterSymbol, GroupSet>? _groupSets;
 
     private PredicateTranslator(
         SemanticModel model,
@@ -177,12 +184,21 @@ internal sealed class PredicateTranslator
     /// the captured variables, marked with placeholders that <see cref="CapturedValueWriter"/> describes.
     /// </param>
     /// <param name="cancellationToken">Cancels the translation.</param>
+    /// <param name="groupSets">The groups of a <c>GroupJoin</c> the expression can read, by their parameters.</param>
     /// <exception cref="TranslationException">The expression reads a collection in a way that cannot be translated.</exception>
     public static string? TranslateCollectionValue(
-        ExpressionSyntax expression, IParameterSymbol parameter, SemanticModel model, List<string> valueSlots, CancellationToken cancellationToken)
+        ExpressionSyntax expression,
+        IParameterSymbol parameter,
+        SemanticModel model,
+        List<string> valueSlots,
+        CancellationToken cancellationToken,
+        IReadOnlyDictionary<IParameterSymbol, GroupSet>? groupSets = null)
     {
         var translator = new PredicateTranslator(
-            model, parameter, readValue: null, operands: null, valueSlots, allowNavigations: true, cancellationToken);
+            model, parameter, readValue: null, operands: null, valueSlots, allowNavigations: true, cancellationToken)
+        {
+            _groupSets = groupSets,
+        };
         var node = StripParentheses(expression);
         return translator.IsCollectionValue(node) ? translator.TranslateValue(node) : null;
     }
@@ -200,12 +216,14 @@ internal sealed class PredicateTranslator
         SemanticModel model,
         List<string> valueSlots,
         CancellationToken cancellationToken,
-        Func<ExpressionSyntax, PredicateOperand?>? operands = null)
+        Func<ExpressionSyntax, PredicateOperand?>? operands = null,
+        IReadOnlyDictionary<IParameterSymbol, GroupSet>? groupSets = null)
     {
         var translator = new PredicateTranslator(
             model, parameter, readValue: null, operands, valueSlots, allowNavigations: operands is null, cancellationToken)
         {
             _valuesFromCaptures = true,
+            _groupSets = groupSets,
         };
         return translator.TranslateValue(StripParentheses(expression));
     }
@@ -756,7 +774,7 @@ internal sealed class PredicateTranslator
         // On .NET 11, Min and Max of an array are MemoryExtensions' span methods, which EF Core translates the same way.
         var containingType = (method.ReducedFrom ?? method).ContainingType.ToDisplayString();
         if (!_allowNavigations || _operands is not null || _readValue is not null
-            || containingType != Enumerable && !(containingType == MemoryExtensions && method.Name is "Min" or "Max"))
+            || containingType != Enumerable && containingType != Queryable && !(containingType == MemoryExtensions && method.Name is "Min" or "Max"))
         {
             return null;
         }
@@ -810,6 +828,12 @@ internal sealed class PredicateTranslator
 
             ofTypeConditions.Add($"new {Templates}.TypeTestTemplate(\"\", typeof({TypeName(ofType, source)}), false)");
             return (ofTypeNavigation, ofTypeConditions);
+        }
+
+        // The rows of an entity set, or the group of a GroupJoin.
+        if (SetSource(source) is { } set)
+        {
+            return set;
         }
 
         // A collection navigation, or a primitive collection, which EF Core queries as the rows of its JSON array.
@@ -913,15 +937,75 @@ internal sealed class PredicateTranslator
             $"{Sql}.AggregateFunction.{method.Name}, {value}, {Sql}.AggregateValueType.{valueType})";
     }
 
-    // Whether an expression reads a collection navigation of a row, such as x.Posts in x.Posts.Distinct().
+    // Whether an expression reads a collection navigation of a row, such as x.Posts in x.Posts.Distinct(), an entity
+    // set or the group of a GroupJoin.
     private bool ReadsCollection(ExpressionSyntax node)
         => node.DescendantNodesAndSelf().OfType<MemberAccessExpressionSyntax>().Any(member =>
-            PropertyPath(member, out _, out _) is { } chain && EntityShapeBuilder.IsCollectionNavigation(chain[chain.Count - 1].Type));
+                PropertyPath(member, out _, out _) is { } chain && EntityShapeBuilder.IsCollectionNavigation(chain[chain.Count - 1].Type))
+            || node.DescendantNodesAndSelf().OfType<ExpressionSyntax>().Any(e => e is IdentifierNameSyntax or MemberAccessExpressionSyntax && SetSource(e) is not null);
 
     private static string Collection(string navigation, List<string> conditions)
-        => conditions.Count == 0
+    {
+        var predicate = conditions.Count == 0 ? null : conditions.Aggregate((left, right) => $"new {Templates}.AndTemplate({left}, {right})");
+        if (navigation.Length > 0 && navigation[0] == SetMarker)
+        {
+            return $"new {Templates}.CollectionTemplate(typeof({navigation.Substring(1)}), {predicate ?? "null"})";
+        }
+
+        return predicate is null
             ? $"new {Templates}.CollectionTemplate(\"{navigation}\")"
-            : $"new {Templates}.CollectionTemplate(\"{navigation}\", {conditions.Aggregate((left, right) => $"new {Templates}.AndTemplate({left}, {right})")})";
+            : $"new {Templates}.CollectionTemplate(\"{navigation}\", {predicate})";
+    }
+
+    /// <summary>
+    /// The rows of an entity set a source reads, such as <c>db.Posts</c> in <c>db.Posts.Count(p =&gt; p.BlogId == b.Id)</c>,
+    /// which only the conditions on them relate to the row; or the group of a <c>GroupJoin</c>, the rows of its inner
+    /// query whose key matches the row's. Null for any other source.
+    /// </summary>
+    private (string Navigation, List<string> Conditions)? SetSource(ExpressionSyntax source)
+    {
+        source = StripParentheses(source);
+        if (source is IdentifierNameSyntax && _groupSets is not null
+            && _model.GetSymbolInfo(source, _cancellationToken).Symbol is IParameterSymbol parameter
+            && _groupSets.TryGetValue(parameter, out var group))
+        {
+            if (CollectionSource(group.Inner) is not var (inner, innerConditions))
+            {
+                return null;
+            }
+
+            innerConditions.Add(group.Correlation);
+            return (inner, innerConditions);
+        }
+
+        // Tracking doesn't change which rows a set has.
+        if (source is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Expression: var receiver }, ArgumentList.Arguments.Count: 0 } call
+            && _model.GetSymbolInfo(call, _cancellationToken).Symbol is IMethodSymbol { Name: "AsNoTracking" or "AsTracking" or "AsNoTrackingWithIdentityResolution" } tracking
+            && tracking.ContainingType.ToDisplayString() == "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions")
+        {
+            return SetSource(receiver);
+        }
+
+        if (source is not (MemberAccessExpressionSyntax or IdentifierNameSyntax or InvocationExpressionSyntax)
+            || _model.GetTypeInfo(source, _cancellationToken).Type is not INamedTypeSymbol { Name: "DbSet", TypeArguments.Length: 1 } set
+            || set.ContainingNamespace.ToDisplayString() != "Microsoft.EntityFrameworkCore"
+            || set.TypeArguments[0] is not INamedTypeSymbol { TypeKind: TypeKind.Class } entity)
+        {
+            return null;
+        }
+
+        // A set read through the row is no set of the context.
+        foreach (var identifier in source.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
+        {
+            if (_model.GetSymbolInfo(identifier, _cancellationToken).Symbol is IParameterSymbol read
+                && _scopes.Contains(read, SymbolEqualityComparer.Default))
+            {
+                return null;
+            }
+        }
+
+        return (SetMarker + TypeName(entity, source), new List<string>());
+    }
 
     /// <summary>
     /// The condition a lambda over the related rows tests, such as <c>p =&gt; p.Rating &gt; b.MinRating</c>. Its names
@@ -1938,7 +2022,12 @@ internal sealed class PredicateTranslator
     // A value that reads the row, the database's clock or an EF.Functions function, which EF Core computes in SQL rather
     // than when the query is built.
     private bool ReferencesParameter(SyntaxNode node)
-        => node.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(IsParameter) || ReadsClock(node) || CallsDbFunction(node);
+        => node.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(IsParameter) || ReadsClock(node) || CallsDbFunction(node) || ReadsGroupSet(node);
+
+    // The group of a GroupJoin is rows the database reads, not a value C# computes.
+    private bool ReadsGroupSet(SyntaxNode node)
+        => _groupSets is not null && node.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(identifier =>
+            _model.GetSymbolInfo(identifier, _cancellationToken).Symbol is IParameterSymbol parameter && _groupSets.ContainsKey(parameter));
 
     private bool CallsDbFunction(SyntaxNode node)
         => node.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>()

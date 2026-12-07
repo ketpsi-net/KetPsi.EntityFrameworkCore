@@ -149,7 +149,10 @@ on a `DbSet`, but after any KetPsi operator they run the query and finish in mem
     (`OrderByDescending(b => b.Posts.Count)`, `OrderBy(b => b.Posts.Any())`), with paging too.
   - Many-to-many navigations (`p.Tags`) join the join entity to the target, with both their query filters, whether
     the join entity is a class of the model (`UsingEntity<PostTag>(...)`) or the `Dictionary<string, object>` EF Core
-    maps without one.
+    maps without one. A derived type's many-to-many navigation works through a cast (`v is Car ? ((Car)v).Drivers.Count : 0`).
+  - A set of the context works the same way, with a condition that relates it to the row:
+    `db.Posts.Count(p => p.BlogId == b.Id)`, `db.Posts.Any(p => p.BlogId == b.Id && p.Title == t)`,
+    `db.Posts.Where(p => ...).Max(p => (int?)p.Rating)`, through `AsNoTracking()` too. The set's query filters apply.
 - `list.Contains(b.Property)` for arrays and lists (one JSON parameter, `OPENJSON` on SQL Server).
 - A value that doesn't read the row is computed in C# when the query runs and sent as one parameter, as EF Core
   does: `p.Quantity > min + 1`, `p.Sku == new Sku(12)`, `p.CreatedAt > day.AddDays(1)`, `p.Id == ids[0]`,
@@ -324,6 +327,8 @@ var rows = await db.Posts
     related rows gets an empty one. `b.Posts` of an `ICollection<T>` navigation is a `HashSet<T>`, as in EF Core.
   - Projected entities and elements are tracked or identity-resolved as the query asks: a tracked
     `new { b, b.Posts }` also fills `b.Posts`.
+  - A set of the context is a collection too when its first `Where` matches its keys with the queried entity's,
+    loaded by them as a navigation is: `db.Posts.Where(p => p.BlogId == b.Id).OrderBy(p => p.Title).Select(p => p.Title).ToList()`.
   - Not supported yet (KP2009): `Skip`, `Take`, `Distinct`, `First` and other operators inside the collection,
     lambdas that read the projected row (`b.Posts.Where(p => p.Rating > b.MinRating)`), collections inside a
     collection's `Select`, and an ordered collection without `ToList()` or `ToArray()`. Many-to-many navigations work
@@ -451,9 +456,15 @@ var rows = await db.Blogs
   filters apply before the join, so they only decide which outer rows match. EF Core 10 applies the outer query's
   filters after the join, which drops the inner rows without a match; KetPsi doesn't. The outer query must be a
   filtered `DbSet` (`Where`, `WhereIf`, the tracking operators, `IgnoreQueryFilters`), else KP2012.
-- Not supported: a `GroupJoin` whose groups are used directly (`Select(x => x.posts.Count())`), `SelectMany` reading
-  anything but the group (`x.posts.Where(...)`), and an inner `Where` through a navigation (KP2012 at build time, or
-  `NotSupportedException`).
+- A `GroupJoin` of the queried entity whose result selector reads its group through counts, aggregates, tests or
+  collections is a `Select`, as in EF Core: `(b, posts) => new { b.Id, Count = posts.Count(), Any = posts.Any(),
+  Max = posts.Max(p => (int?)p.Id), Titles = posts.Select(p => p.Title).ToList(), Posts = posts.ToList() }`. The
+  group is the inner query's rows whose keys match the row's (a correlated subquery, or a collection loaded by key);
+  the inner query's `Where` applies to aggregates, and a collection of the group needs a whole set. Operators after
+  it read the projection's columns, as after a `Select`.
+- Not supported: `SelectMany` reading anything but the group (`x.posts.Where(...)`), a `GroupJoin` after a
+  projection or a join that uses its groups directly, and an inner `Where` through a navigation (KP2012 at build
+  time, or `NotSupportedException`).
 
 ### SelectMany
 
@@ -476,8 +487,11 @@ var grid = await db.Blogs.SelectMany(b => db.Tags, (b, t) => new { b.Id, Tag = t
   that order, then optionally `DefaultIfEmpty()`, on a navigation (many-to-many ones too) or a set. Each outer row gets
   its own first rows, as with EF Core's `ROW_NUMBER()` partitions; KetPsi applies a derived table to each outer row
   (`CROSS APPLY`, `OUTER APPLY` with `DefaultIfEmpty()`).
-- Not supported (KP2012): a correlated `Where` when the row is not the queried entity itself (after a `Select` or a
-  join), other operators on the collection or out of order (`Take(2).OrderBy(...)`), a collection that is not a
+- After a `Select` or a join, a correlated `Where` reads the row's columns and entities:
+  `db.Blogs.Select(b => new { b.Id, b.Name }).SelectMany(x => db.Posts.Where(p => p.BlogId == x.Id), ...)` and
+  `...Join(...).SelectMany(x => db.Comments.Where(c => c.PostId == x.p.Id), ...)`, with orderings after it.
+- Not supported (KP2012): a correlated `Where` that reads a computed member of the row, other operators on the
+  collection or out of order (`Take(2).OrderBy(...)`), a collection that is not a
   navigation or a set (`new[] { ... }`), and the indexed overload. Over a many-to-many navigation (`p => p.Tags`) it
   joins the join table and then the targets; with `DefaultIfEmpty()` and no paging it throws `NotSupportedException`.
 

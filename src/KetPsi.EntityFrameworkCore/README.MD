@@ -86,7 +86,8 @@ targets `net9.0`, `net10.0` and `net11.0` with EF Core 9, 10 and 11; EF Core 8 i
 - Related collections: `Any` and `All` (`b.Posts.Any(p => p.Rating >= b.MinRating)`), counts (`b.Posts.Count`,
   `Count(...)`, `LongCount`) and `Sum`, `Average`, `Min` and `Max`, after `Where` too, through references, nested,
   and through many-to-many navigations. Each is a correlated subquery, as in EF Core, and
-  the related entity's query filters apply inside it. They work in predicates and order keys.
+  the related entity's query filters apply inside it. They work in predicates and order keys. A set of the context
+  related to the row by a condition works the same way: `db.Posts.Count(p => p.BlogId == b.Id)`.
 - Properties through reference navigations, such as `p.Blog.Name == name`, joined like an included reference
   (`INNER JOIN` when required, `LEFT JOIN` when optional), and `p.Blog == null`, which checks the foreign key.
 - Values: constants, locals, parameters, fields and properties of them, static members, and anything computed from
@@ -225,7 +226,12 @@ var rows = db.Blogs
 `SelectMany` over a collection navigation joins on its keys (`LEFT JOIN` with `DefaultIfEmpty()`), with `Where` on the
 collection filtering the joined rows; `SelectMany` of another set is a `CROSS JOIN`; and .NET 10's `LeftJoin` is a left
 join on EF Core 10 and later. The collection's `Where` can read the outer row (a correlated `SelectMany`, EF Core's
-`CROSS APPLY` or `OUTER APPLY`), and `OrderBy`, `ThenBy`, `Skip` and `Take` on it keep each outer row's first rows.
+`CROSS APPLY` or `OUTER APPLY`), after a `Select` or a join too, and `OrderBy`, `ThenBy`, `Skip` and `Take` on it
+keep each outer row's first rows.
+
+A `GroupJoin` whose result selector counts, aggregates, tests or lists its group is a `Select` of the outer entity, as
+in EF Core: `(b, posts) => new { b.Id, Count = posts.Count(), Titles = posts.Select(p => p.Title).ToList() }`. The
+group is the inner query's rows whose keys match the row's.
 
 .NET 10's `RightJoin` keeps every inner row, with the outer entity null when nothing matches. It follows EF Core 11
 on every version, which filters the outer query before the join; EF Core 10 filters after it, which drops the inner

@@ -448,6 +448,22 @@ public static class SqlQuery
     // The collection navigation at the end of a path's references, and the parent key its foreign key matches.
     private static ProjectedCollection Bind(BoundEntity root, CollectionProjection collection, Func<Type, BoundEntity> bind)
     {
+        // The rows of an entity set matched by key, as through a navigation from the row's keys to theirs.
+        if (collection.SetType is { } setType)
+        {
+            var set = new BoundNavigation(
+                CollectionProjection.SetPath,
+                setType,
+                setType,
+                IsCollection: true,
+                IsOnDependent: false,
+                IsRequired: false,
+                InverseName: null,
+                [.. collection.OuterKeys.Select(root.GetProperty)],
+                collection.InnerKeys);
+            return new ProjectedCollection(collection, set, collection.OuterKeys);
+        }
+
         var names = collection.NavigationPath.Split('.');
         var entity = root;
         for (var i = 0; i < names.Length - 1; i++)

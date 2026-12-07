@@ -109,6 +109,11 @@ internal static class InterceptorEmitter
                 .Line($"    string[] propertyNames, string[] entityPaths, {ProjectionReader}<T> reader)")
                 .Line("    => new(navigationPath, predicate, slotValues, orderings, propertyNames, entityPaths, reader);")
                 .Line()
+                .Line($"private static {CollectionProjection}<T> {ProjectionTranslator.SetCollectionHelper}<T>(")
+                .Line($"    global::System.Type setType, string[] outerKeys, string[] innerKeys, {PredicateTemplate}? predicate, object?[] slotValues,")
+                .Line($"    {CollectionOrdering}[] orderings, string[] propertyNames, string[] entityPaths, {ProjectionReader}<T> reader)")
+                .Line("    => new(setType, outerKeys, innerKeys, predicate, slotValues, orderings, propertyNames, entityPaths, reader);")
+                .Line()
                 .Line($"private static global::System.Collections.Generic.List<T> {ProjectionTranslator.ItemsHelper}<T>(object? items, {CollectionProjection}<T> collection)")
                 .Line("    => (global::System.Collections.Generic.List<T>)items!;")
                 .Line()
@@ -317,7 +322,8 @@ internal static class InterceptorEmitter
         if (projection.CaptureCount > 0)
         {
             // Captured values are read once per query, in source order, from the lambda the caller built.
-            writer.Line($"var {ProjectionTranslator.Captures} = {CapturedValues}.ReadAll({signature.Parameters[1].Name});");
+            // The selector is the last parameter: a Select's, or the result selector of a GroupJoin that selects.
+            writer.Line($"var {ProjectionTranslator.Captures} = {CapturedValues}.ReadAll({signature.Parameters[signature.Parameters.Count - 1].Name});");
         }
 
         for (var i = 0; i < projection.Collections.Count; i++)

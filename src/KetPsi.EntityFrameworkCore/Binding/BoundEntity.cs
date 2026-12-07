@@ -104,7 +104,7 @@ internal sealed class BoundEntity
         {
             _propertiesByName.TryAdd(member.Name, member);
         }
-        _skipNavigationsByName = (skipNavigations ?? []).ToDictionary(static n => n.Name, StringComparer.Ordinal);
+        _skipNavigationsByName = (skipNavigations ?? []).ToDictionary(static n => n.PathName, StringComparer.Ordinal);
     }
 
     public Type ClrType { get; }
@@ -191,7 +191,8 @@ internal sealed class BoundEntity
                 s.InverseName,
                 s.SourceKey,
                 [.. s.JoinSourceKey.Select(static key => BoundNavigation.JoinPath + "." + key)],
-                s));
+                s,
+                s.DeclaringClrType));
         }
 
         throw new InvalidOperationException(

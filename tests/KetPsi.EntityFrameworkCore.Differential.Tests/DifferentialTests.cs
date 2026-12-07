@@ -1035,6 +1035,29 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("CustomerVisitsByPages", []);
         cases.Add("CustomerScoresSorted", []);
         cases.Add("CustomerLabelsBut", ["vip"]);
+        cases.Add("GroupJoinCounts", []);
+        cases.Add("GroupJoinFiltered", ["p101"]);
+        cases.Add("GroupJoinMax", []);
+        cases.Add("GroupJoinTitles", []);
+        cases.Add("GroupJoinPosts", []);
+        cases.Add("SelectManyAfterSelect", []);
+        cases.Add("SelectManyAfterSelectRange", []);
+        cases.Add("SelectManyAfterJoin", []);
+        cases.Add("CarDriverCounts", []);
+        cases.Add("CarsWithDrivers", []);
+        cases.Add("CarsWithDriversTracked", []);
+        cases.Add("DriversWithCars", []);
+        cases.Add("DriversOfPowerfulCars", [60]);
+        cases.Add("CarDriverNames", []);
+        cases.Add("VehicleDriverCounts", []);
+        cases.Add("DriverCars", []);
+        cases.Add("SetCounts", []);
+        cases.Add("SetTitles", []);
+        cases.Add("BlogsWithSetPost", ["p102"]);
+        cases.Add("SelectManyOfSet", []);
+        cases.Add("SelectManyOfSetOrdered", []);
+        cases.Add("GroupJoinPostsTracked", []);
+        cases.Add("GroupJoinOfFilteredSet", []);
         cases.Add("Stores", []);
         cases.Add("StoresTracked", []);
         cases.Add("StoresAbove", [1]);
@@ -1228,7 +1251,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "CatsOfTypeIncludeToy()", "PetToys()", "CorrelatedEntities()", "NavigationFirstPosts()", "RightJoinEntities()", "CustomersTracked()", "ShipmentsWithCustomer()", "CustomerFirstTracked()", "CustomersPaged(1, 2)", "CustomerSingleTracked(3)",
         "ShipmentCustomerPhones()", "CustomersWithPrefsTracked()", "PageTracked()", "BatchTracked(2)", "FallbackUnincluded(3)",
         "MediaTracked()", "BooksTracked()", "ShelvesWithItemsTracked()", "ShelvesWithItemsThenPublisher()", "MediaFirstFilm()", "FindMedia(4)",
-        "PaymentsTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()", "StoresTracked()",
+        "PaymentsTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()", "StoresTracked()", "GroupJoinPostsTracked()", "CarsWithDriversTracked()",
         "TaggedEntities()", "IncludeChain()", "IncludeString()", "SetAsAsyncEnumerable()",
         "VehiclesTracked()", "CarsTracked()",
     };
@@ -1361,7 +1384,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
     private static string SortKey(object? value) => value switch
     {
         null => "",
-        Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment or Shelf or Publisher or Media or Invoice or Payment => value.GetType().Name + "#" + KeyOf(value).ToString("D6", CultureInfo.InvariantCulture),
+        Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment or Shelf or Publisher or Media or Invoice or Payment or Vehicle or Driver or Store => value.GetType().Name + "#" + KeyOf(value).ToString("D6", CultureInfo.InvariantCulture),
         _ when IsScalar(value) => Scalar(value),
         System.Runtime.CompilerServices.ITuple tuple => string.Join("|", Enumerable.Range(0, tuple.Length).Select(i => SortKey(tuple[i]))),
         _ when GroupingKey(value) is { } grouping => "group|" + SortKey(grouping.Key),
@@ -1424,6 +1447,9 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         Media media => media.Id,
         Invoice invoice => invoice.Id,
         Payment payment => payment.Id,
+        Vehicle vehicle => vehicle.Id,
+        Driver driver => driver.Id,
+        Store store => store.Id,
         _ => throw new ArgumentException(entity.GetType().Name, nameof(entity)),
     };
 
@@ -1576,6 +1602,8 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             Media media => $"|shelf={Ref(media.Shelf)}",
             Invoice invoice => $"|payments={Collection(invoice.Payments)}",
             Payment payment => $"|invoice={Ref(payment.Invoice)}",
+            Car car => $"|drivers={Collection(car.Drivers)}",
+            Driver driver => $"|cars={Collection(driver.Cars)}",
             _ => "",
         };
 
@@ -1584,7 +1612,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         private string Value(object? value) => value switch
         {
             null => "null",
-            Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment or Shelf or Publisher or Media or Invoice or Payment => Ref(value),
+            Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment or Shelf or Publisher or Media or Invoice or Payment or Vehicle or Driver or Store => Ref(value),
             _ when IsScalar(value) => Scalar(value),
             System.Runtime.CompilerServices.ITuple tuple => "(" + string.Join(",", Enumerable.Range(0, tuple.Length).Select(i => Value(tuple[i]))) + ")",
             _ when GroupingKey(value) is { } grouping => "group " + Value(grouping.Key) + "[" + string.Join(",", grouping.Elements.Select(Value)) + "]",

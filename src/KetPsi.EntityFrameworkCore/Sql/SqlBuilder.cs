@@ -957,7 +957,9 @@ internal sealed class SqlBuilder
 
     // A collection's path names the row it starts from; its own names are one level in.
     private static CollectionTemplate Renamed(CollectionTemplate collection, Func<string, int, string> rename, int depth)
-        => new(rename(collection.NavigationPath, depth), collection.Predicate is null ? null : Renamed(collection.Predicate, rename, depth + 1));
+        => collection.EntityType is { } set
+            ? new(set, collection.Predicate is null ? null : Renamed(collection.Predicate, rename, depth + 1))
+            : new(rename(collection.NavigationPath, depth), collection.Predicate is null ? null : Renamed(collection.Predicate, rename, depth + 1));
 
     private void EnsureRootComposable()
     {
@@ -1763,7 +1765,7 @@ internal sealed class SqlBuilder
         StringMatchTemplate match => ValueNames(match.Value).Concat(ValueNames(match.Part)),
         LikeTemplate like => ValueNames(like.Value).Concat(ValueNames(like.Pattern)).Concat(like.Escape is null ? [] : ValueNames(like.Escape)),
         NullOrEmptyTemplate empty => ValueNames(empty.Value),
-        ExistsTemplate exists => [exists.Collection.NavigationPath],
+        ExistsTemplate exists => CollectionNames(exists.Collection),
         DiscriminatorTemplate test => test.PropertyName is null ? [] : [test.PropertyName],
         _ => throw new UnreachableException(template.GetType().ToString()),
     };
@@ -1780,11 +1782,16 @@ internal sealed class SqlBuilder
             .Concat(ValueNames(conditional.WhenTrue)).Concat(ValueNames(conditional.WhenFalse)),
         PredicateValueTemplate predicate => TemplateNames(predicate.Predicate),
         FunctionValueTemplate function => function.Arguments.SelectMany(ValueNames),
-        CountValueTemplate count => [count.Collection.NavigationPath],
+        CountValueTemplate count => CollectionNames(count.Collection),
         JsonElementValueTemplate element => ValueNames(element.Index).Append(element.ContainerName ?? element.CollectionPath),
-        CollectionAggregateTemplate aggregate => [aggregate.Collection.NavigationPath],
+        CollectionAggregateTemplate aggregate => CollectionNames(aggregate.Collection),
         _ => throw new UnreachableException(template.GetType().ToString()),
     };
+
+    // A collection is read through its navigation path; the rows of a set name no column of the row, so they are
+    // rendered as a subquery too.
+    private static IEnumerable<string> CollectionNames(CollectionTemplate collection)
+        => [collection.EntityType is null ? collection.NavigationPath : CollectionProjection.SetPath];
 
     /// <summary>
     /// Replaces each null check of a reference navigation (<c>x.Blog == null</c>) with null checks of the target's key
@@ -2906,6 +2913,25 @@ internal sealed class SqlBuilder
         if (!_readsCollections || IsOuterName(collection.NavigationPath))
         {
             throw new NotSupportedException(ExceptionMessages.CollectionQueryNotSupportedHere);
+        }
+
+        if (collection.EntityType is { } setType)
+        {
+            // The rows of an entity set, with its query filters, which only the condition relates to the outer row.
+            var setTarget = Bind(setType);
+            var setBuilder = new SqlBuilder(this, setTarget);
+            var setState = setBuilder._state = new SelectState(TableSource(setTarget), NextAlias());
+            foreach (var filter in _filtersFor(setTarget))
+            {
+                setState.Predicates.Add(setBuilder.RenderPredicate(BindFilter(setTarget, filter), filter.Values, negated: false, setState.Alias));
+            }
+
+            if (collection.Predicate is { } setPredicate)
+            {
+                setState.Predicates.Add(setBuilder.RenderEntityPredicate(setPredicate, values));
+            }
+
+            return "SELECT " + projection(setBuilder) + " FROM " + RenderFrom(setState);
         }
 
         var path = collection.NavigationPath;

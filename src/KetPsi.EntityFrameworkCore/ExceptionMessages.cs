@@ -68,6 +68,8 @@ internal static class ExceptionMessages
     public const string ComplexPropertyNotSupported =
         "The complex property '{0}.{1}' is a collection or stored as JSON, which KetPsi.EntityFrameworkCore does not support yet.";
 
+    public const string SetKeysMismatch = "A projected collection of an entity set needs as many keys of its rows as of the row they match, and at least one.";
+
     public const string OwnedTypeInSeveralTables =
         "The owned type '{0}' is mapped to a table of its own by several owners ({1}), which KetPsi.EntityFrameworkCore can't tell apart yet; give each owner a type of its own.";
 

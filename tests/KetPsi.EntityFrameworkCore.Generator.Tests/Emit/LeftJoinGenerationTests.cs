@@ -37,6 +37,9 @@ public sealed class LeftJoinGenerationTests
     [InlineData("db.Blogs.SelectMany(b => b.Posts.OrderByDescending(p => p.Id).Skip(1).Take(2), (b, p) => new { b.Id, P = p.Id })", "CollectionOrdering(\"Id\", true) },")]
     [InlineData("db.Blogs.SelectMany(b => db.Posts.Where(p => p.BlogId == b.Id).OrderBy(p => p.Id).Take(1), (b, p) => new { b.Id, P = p.Id })", "WriteRowSelectManyTake(collectionSelector)")]
     [InlineData("db.Posts.RightJoin(db.Blogs, p => p.BlogId, b => b.Id, (p, b) => new { b.Id, P = (int?)p!.Id })", "JoinKind.Right")]
+    [InlineData("db.Blogs.Select(b => new { b.Id }).SelectMany(x => db.Posts.Where(p => p.BlogId == x.Id), (x, p) => p.Id)", "PropertyValueTemplate(\"^Id\")")]
+    [InlineData("db.Blogs.Select(b => new { b }).SelectMany(x => db.Posts.Where(p => p.BlogId == x.b.Id), (x, p) => p.Id)", "PropertyValueTemplate(\"^Id\")")]
+    [InlineData("db.Posts.Join(db.Blogs, p => p.BlogId, b => b.Id, (p, b) => new { p, b }).SelectMany(x => db.Posts.Where(q => q.Id > x.b.Id), (x, q) => q.Id)", "PropertyValueTemplate(\"^$0.Id\")")]
     public void SelectManyAndLeftJoin_AreJoins(string query, string expected)
     {
         var run = GeneratorHost.Run(TestSources.WithBody($"var r = {query}.ToList();"));
@@ -47,7 +50,7 @@ public sealed class LeftJoinGenerationTests
     }
 
     [Theory]
-    [InlineData("db.Blogs.Select(b => new { b }).SelectMany(x => db.Posts.Where(p => p.BlogId == x.b.Id), (x, p) => p.Id)", "db.Posts.Where(p => p.BlogId == x.b.Id)")]
+    [InlineData("db.Posts.Join(db.Blogs, p => p.BlogId, b => b.Id, (p, b) => new { p, N = b.Id + 1 }).SelectMany(x => db.Posts.Where(q => q.Id > x.N), (x, q) => q.Id)", "db.Posts.Where(q => q.Id > x.N)")]
     [InlineData("db.Blogs.SelectMany(b => b.Posts.Take(2).OrderBy(p => p.Id), (b, p) => p.Id)", "b.Posts.Take(2).OrderBy(p => p.Id)")]
     [InlineData("db.Posts.OrderBy(p => p.Id).RightJoin(db.Blogs, p => p.BlogId, b => b.Id, (p, b) => b.Id)", "db.Posts.OrderBy(p => p.Id).RightJoin(db.Blogs, p => p.BlogId, b => b.Id, (p, b) => b.Id)")]
     [InlineData("db.Blogs.SelectMany(b => new[] { b.Id }, (b, i) => i)", "new[] { b.Id }")]
@@ -57,6 +60,20 @@ public sealed class LeftJoinGenerationTests
 
         var diagnostic = run.Diagnostics.First(static d => d.Id == "KP2012");
         Assert.Equal(text, run.TextAt(diagnostic));
+    }
+
+    [Theory]
+    [InlineData("new { b.Id, Count = ps.Count() }", "CountValueTemplate(new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.CollectionTemplate(typeof(global::App.Post)")]
+    [InlineData("new { b.Id, Max = ps.Where(p => p.Id > Limits.Max).Max(p => (int?)p.Id) }", "CollectionAggregateTemplate(new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.CollectionTemplate(typeof(global::App.Post)")]
+    [InlineData("new { b.Id, Ids = ps.Select(p => p.Id).ToList() }", "SetCollection(typeof(global::App.Post), new string[] { \"Id\" }, new string[] { \"BlogId\" }")]
+    public void GroupJoinReadingItsGroup_SelectsTheOuterEntity(string result, string expected)
+    {
+        var run = GeneratorHost.Run(TestSources.WithBody(
+            $"var r = db.Blogs.GroupJoin(db.Posts, b => b.Id, p => p.BlogId, (b, ps) => {result}).OrderBy(x => x.Id).ToList();"));
+
+        Assert.Empty(run.Diagnostics);
+        Assert.Empty(run.OutputProblems());
+        Assert.Contains(expected, run.Generated(InterceptorEmitter.HintName), StringComparison.Ordinal);
     }
 
     [Fact]

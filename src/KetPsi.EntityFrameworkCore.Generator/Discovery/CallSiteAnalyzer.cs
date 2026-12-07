@@ -666,6 +666,7 @@ internal static partial class CallSiteAnalyzer
                         IReadOnlyList<Alias> outer;
                         int index;
                         string entityType;
+                        INamedTypeSymbol? outerEntity = null;
                         if (ProjectedFrom(outerSource, semanticModel, queryableInterface, location, cancellationToken) is { } projectedOuter)
                         {
                             if (projectedOuter.Aliases is not { Count: > 0 } outerAliases || projectedOuter.IsPaged)
@@ -677,7 +678,7 @@ internal static partial class CallSiteAnalyzer
                         }
                         else if (outerSource?.Type is { } outerType && GetElementType(outerType, queryableInterface) is { } outerElement)
                         {
-                            (outer, index, entityType) = (Alias.At("", outerElement), 0, EntityDiscovery.TypeName(outerElement));
+                            (outer, index, entityType, outerEntity) = (Alias.At("", outerElement), 0, EntityDiscovery.TypeName(outerElement), outerElement);
                         }
                         else
                         {
@@ -687,6 +688,12 @@ internal static partial class CallSiteAnalyzer
                         if (name == "GroupJoin")
                         {
                             var (groupJoin, _) = TranslateGroupJoin(invocation, outer, index, semanticModel, cancellationToken);
+                            if (groupJoin is null && outerEntity is not null
+                                && TranslateGroupJoinSelect(invocation, outerEntity, semanticModel, location, cancellationToken) is var (selected, selectedAliases, _))
+                            {
+                                return new ProjectionSource(entityType, selected, isPaged, selectedAliases);
+                            }
+
                             return new ProjectionSource(entityType, null, isPaged, groupJoin?.Aliases, index + 1, IsGroupJoin: true);
                         }
 

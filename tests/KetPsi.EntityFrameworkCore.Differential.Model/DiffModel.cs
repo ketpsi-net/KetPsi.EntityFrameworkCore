@@ -1051,7 +1051,6 @@ public sealed class Bike : Vehicle
     public int Gears { get; set; }
 }
 
-/// <summary>Drives cars, a many-to-many navigation of a derived type.</summary>
 /// <summary>An owner of an owned type in a table of its own, and of an owned type its row shares with another owner's.</summary>
 public sealed class Store
 {
@@ -1074,6 +1073,7 @@ public sealed class Office
     public string? Phone { get; set; }
 }
 
+/// <summary>Drives cars, a many-to-many navigation of a derived type.</summary>
 public sealed class Driver
 {
     public int Id { get; set; }

@@ -20,6 +20,7 @@ internal sealed partial class ProjectionTranslator
 {
     public const string BuildHelper = "Build";
     public const string CollectionHelper = "Collection";
+    public const string SetCollectionHelper = "SetCollection";
     public const string ItemsHelper = "Items";
     public const string CollectionLocal = "__kpcollection";
     private const string PrimitiveValue = "<value>";
@@ -34,6 +35,8 @@ internal sealed partial class ProjectionTranslator
         "a projected collection is ordered by a property of its elements, or one through reference navigations";
     private const string ReasonGroupRowsShape =
         "the rows of a group are read with Where, OrderBy, ThenBy and one Select on it, ending in ToList(), ToArray(), First() or FirstOrDefault()";
+    private const string ReasonCollectionSet =
+        "a projected collection of an entity set first matches its keys with the queried entity's, such as db.Posts.Where(p => p.BlogId == b.Id), or is the group of a GroupJoin over a whole set";
     private const string ReasonCollectionType = "end the projected collection with ToList() or ToArray() to give it this type";
     private const string ReasonCollectionCreate =
         "the navigation's collection type cannot be created; declare it as List<T>, HashSet<T> or an interface they implement";
@@ -65,13 +68,20 @@ internal sealed partial class ProjectionTranslator
         // The calls on the navigation, first to last.
         var calls = new List<IInvocationOperation>();
         var source = operation;
-        while (source is IInvocationOperation invocation && IsEnumerable(invocation.TargetMethod) && invocation.Arguments.Length > 0)
+        while (source is IInvocationOperation invocation && (IsEnumerable(invocation.TargetMethod) || IsQueryable(invocation.TargetMethod)) && invocation.Arguments.Length > 0)
         {
             calls.Insert(0, invocation);
             source = Unwrapped(invocation.Arguments[0].Value);
         }
 
-        if (source is not IPropertyReferenceOperation || MemberPath(source) is not { IsColumn: false, Rest.Count: > 0 } path)
+        // The rows of an entity set matched to the row by key, or the group of a GroupJoin.
+        if (SetOf(source, calls, expression) is var (setElement, setHead))
+        {
+            return CollectionOf(expression, type, calls, setElement, Alias.At("", setElement), primitive: null, $"{SetCollectionHelper}({setHead}");
+        }
+
+        if (calls.Exists(static c => IsQueryable(c.TargetMethod))
+            || source is not IPropertyReferenceOperation || MemberPath(source) is not { IsColumn: false, Rest.Count: > 0 } path)
         {
             return null;
         }
@@ -98,6 +108,22 @@ internal sealed partial class ProjectionTranslator
         var element = primitive is null ? EntityShapeBuilder.NavigationTarget(collectionProperty.Type)! : collectionProperty.ContainingType;
         var elementAliases = primitive is null ? Alias.At("", element) : [new Alias("", PrimitiveValue, element, ScalarType: primitive)];
         var navigationPath = string.Join(".", path.RestNames);
+        return CollectionOf(expression, type, calls, element, elementAliases, primitive, $"{CollectionHelper}(\"{navigationPath}\"");
+    }
+
+    /// <summary>
+    /// The collection a projection selects of <paramref name="element"/>, with the operators <paramref name="calls"/>
+    /// on it, created by the helper call <paramref name="head"/> and the arguments that follow its first ones.
+    /// </summary>
+    private string CollectionOf(
+        ExpressionSyntax expression,
+        ITypeSymbol type,
+        List<IInvocationOperation> calls,
+        INamedTypeSymbol element,
+        IReadOnlyList<Alias> elementAliases,
+        ITypeSymbol? primitive,
+        string head)
+    {
         foreach (var call in calls)
         {
             foreach (var argument in call.Arguments.Skip(1))
@@ -150,7 +176,7 @@ internal sealed partial class ProjectionTranslator
 
         var index = _collections.Count;
         _collections.Add(
-            $"{CollectionHelper}(\"{navigationPath}\", {predicate ?? "null"}, {ObjectArray(slots)}, " +
+            $"{head}, {predicate ?? "null"}, {ObjectArray(slots)}, " +
             $"{(orderings.Count == 0 ? $"global::System.Array.Empty<{Infrastructure}.CollectionOrdering>()" : $"new {Infrastructure}.CollectionOrdering[] {{ {string.Join(", ", orderings)} }}")}, " +
             $"{StringArray(propertyNames)}, {StringArray(entityPaths)}, {reader})");
 
@@ -269,6 +295,150 @@ internal sealed partial class ProjectionTranslator
     private static bool IsEnumerable(IMethodSymbol method)
         => (method.ReducedFrom ?? method).ContainingType.ToDisplayString() == "System.Linq.Enumerable";
 
+    private static bool IsQueryable(IMethodSymbol method)
+        => (method.ReducedFrom ?? method).ContainingType.ToDisplayString() == "System.Linq.Queryable";
+
+    /// <summary>
+    /// The rows of an entity set a projected collection reads, matched to the row by key, as EF Core loads them: the
+    /// group of a <c>GroupJoin</c> over an entity set, or a set whose first <c>Where</c> matches its keys with the
+    /// row's, such as <c>db.Posts.Where(p =&gt; p.BlogId == b.Id)</c>, which is taken off <paramref name="calls"/>. The
+    /// element entity, and the first arguments of the helper that creates the collection; null for any other source.
+    /// </summary>
+    /// <exception cref="TranslationException">The set is matched to the row other than by key.</exception>
+    private (INamedTypeSymbol Element, string Head)? SetOf(IOperation source, List<IInvocationOperation> calls, ExpressionSyntax expression)
+    {
+        if (source is IParameterReferenceOperation { Parameter: var parameter } && _groupSets is not null && _groupSets.TryGetValue(parameter, out var group))
+        {
+            // The inner query's own conditions would be the collection's; only a whole set is loaded by key yet.
+            if (_model.GetOperation(group.Inner, _cancellationToken) is not { } inner || SetElement(inner) is not { } groupElement
+                || group.OuterKeys.Any(static k => k.IndexOf('.') >= 0))
+            {
+                throw Fail(group.Inner, ReasonCollectionSet);
+            }
+
+            return (groupElement, Head(groupElement, group.OuterKeys, group.InnerKeys));
+        }
+
+        if (SetElement(source) is not { } element)
+        {
+            return null;
+        }
+
+        // The first Where matches the set's keys with the row's; the operators after it read only the rows.
+        if (calls.Count == 0 || calls[0].TargetMethod.Name != "Where" || calls[0].Arguments.Length != 2 || LambdaOf(calls[0].Arguments[1].Value) is not { } where
+            || where.Body is not ExpressionSyntax body || _model.GetOperation(body, _cancellationToken) is not { } condition
+            || ParameterOf(where) is not { } row)
+        {
+            throw Fail(expression, ReasonCollectionSet);
+        }
+
+        var outerKeys = new List<string>();
+        var innerKeys = new List<string>();
+        if (!KeyEqualities(condition, row, outerKeys, innerKeys))
+        {
+            throw Fail(where, ReasonCollectionSet);
+        }
+
+        calls.RemoveAt(0);
+        return (element, Head(element, outerKeys, innerKeys));
+
+        string Head(INamedTypeSymbol entity, IReadOnlyList<string> outer, IReadOnlyList<string> inner)
+            => $"typeof({NameOf(entity, expression)}), {StringArray([.. outer])}, {StringArray([.. inner])}";
+    }
+
+    // The entity of a context's set, such as db.Posts, through AsNoTracking or AsTracking; null for anything else.
+    private INamedTypeSymbol? SetElement(IOperation source)
+    {
+        while (Unwrapped(source) is IInvocationOperation { TargetMethod.Name: "AsNoTracking" or "AsTracking" or "AsNoTrackingWithIdentityResolution", Arguments.Length: 1 } tracking
+            && tracking.TargetMethod.ContainingType.ToDisplayString() == "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions")
+        {
+            source = tracking.Arguments[0].Value;
+        }
+
+        source = Unwrapped(source);
+        if (source.Type is not INamedTypeSymbol { Name: "DbSet", TypeArguments.Length: 1 } set
+            || set.ContainingNamespace.ToDisplayString() != "Microsoft.EntityFrameworkCore"
+            || set.TypeArguments[0] is not INamedTypeSymbol { TypeKind: TypeKind.Class } element)
+        {
+            return null;
+        }
+
+        // A set read through the row is no set of the context.
+        foreach (var identifier in source.Syntax.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
+        {
+            if (_model.GetSymbolInfo(identifier, _cancellationToken).Symbol is IParameterSymbol read && _parameters.ContainsKey(read))
+            {
+                return null;
+            }
+        }
+
+        return element;
+    }
+
+    // Equalities of the set's properties with the queried entity's own, joined by &&, such as p.BlogId == b.Id.
+    private bool KeyEqualities(IOperation condition, IParameterSymbol row, List<string> outerKeys, List<string> innerKeys)
+    {
+        switch (Unwrapped(condition))
+        {
+            case IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd } and:
+                return KeyEqualities(and.LeftOperand, row, outerKeys, innerKeys) && KeyEqualities(and.RightOperand, row, outerKeys, innerKeys);
+            case IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals } equals:
+                var left = StripConversions(equals.LeftOperand);
+                var right = StripConversions(equals.RightOperand);
+                if (InnerKey(left, row) is { } leftInner && OuterKey(right) is { } rightOuter)
+                {
+                    innerKeys.Add(leftInner);
+                    outerKeys.Add(rightOuter);
+                    return true;
+                }
+
+                if (InnerKey(right, row) is { } rightInner && OuterKey(left) is { } leftOuter)
+                {
+                    innerKeys.Add(rightInner);
+                    outerKeys.Add(leftOuter);
+                    return true;
+                }
+
+                return false;
+            default:
+                return false;
+        }
+
+        static IOperation StripConversions(IOperation operation)
+        {
+            while (operation is IConversionOperation conversion)
+            {
+                operation = conversion.Operand;
+            }
+
+            return operation;
+        }
+
+        static string? InnerKey(IOperation operation, IParameterSymbol row)
+            => operation is IPropertyReferenceOperation { Instance: IParameterReferenceOperation { Parameter: var parameter }, Property: var property }
+                && SymbolEqualityComparer.Default.Equals(parameter, row) && EntityShapeBuilder.IsReadableScalar(property.Type)
+                ? property.Name
+                : null;
+    }
+
+    // A property of the queried entity itself, such as b.Id.
+    private string? OuterKey(IOperation operation)
+        => operation is IPropertyReferenceOperation { Instance: IParameterReferenceOperation { Parameter: var parameter }, Property: var property }
+            && SymbolEqualityComparer.Default.Equals(parameter, _parameter)
+            && _parameters[parameter] is { Count: 1 } aliases && aliases[0] is { IsEntity: true, Path: "", MemberPath: "" }
+            && EntityShapeBuilder.IsReadableScalar(property.Type)
+            ? property.Name
+            : null;
+
+    private IParameterSymbol? ParameterOf(LambdaExpressionSyntax lambda)
+        => lambda switch
+        {
+            SimpleLambdaExpressionSyntax simple => _model.GetDeclaredSymbol(simple.Parameter, _cancellationToken) as IParameterSymbol,
+            ParenthesizedLambdaExpressionSyntax { ParameterList.Parameters.Count: 1 } parenthesized
+                => _model.GetDeclaredSymbol(parenthesized.ParameterList.Parameters[0], _cancellationToken) as IParameterSymbol,
+            _ => null,
+        };
+
     private static IOperation Unwrapped(IOperation operation)
     {
         while (operation is IConversionOperation { IsImplicit: true } conversion)
@@ -280,11 +450,23 @@ internal sealed partial class ProjectionTranslator
     }
 
     private static LambdaExpressionSyntax? LambdaOf(IOperation argument)
-        => Unwrapped(argument) is IDelegateCreationOperation { Target: IAnonymousFunctionOperation { Syntax: LambdaExpressionSyntax lambda } } ? lambda : null;
+        => Unwrapped(argument) switch
+        {
+            IDelegateCreationOperation { Target: IAnonymousFunctionOperation { Syntax: LambdaExpressionSyntax lambda } } => lambda,
+
+            // A lambda quoted as an expression tree, as Queryable's operators take it.
+            IConversionOperation { Operand: IAnonymousFunctionOperation { Syntax: LambdaExpressionSyntax quoted } } => quoted,
+            IAnonymousFunctionOperation { Syntax: LambdaExpressionSyntax bare } => bare,
+            _ => null,
+        };
 
     // Whether the call takes a lambda over the element alone, not the overload that also takes its index.
     private static bool IsElementLambda(IInvocationOperation call)
-        => call.TargetMethod.Parameters[call.TargetMethod.Parameters.Length - 1].Type is INamedTypeSymbol { TypeArguments.Length: 2 };
+        => call.TargetMethod.Parameters[call.TargetMethod.Parameters.Length - 1].Type switch
+        {
+            INamedTypeSymbol { Name: "Expression", TypeArguments.Length: 1 } quoted => quoted.TypeArguments[0] is INamedTypeSymbol { TypeArguments.Length: 2 },
+            var type => type is INamedTypeSymbol { TypeArguments.Length: 2 },
+        };
 
     private string Ordering(LambdaExpressionSyntax lambda, INamedTypeSymbol element, bool descending, bool isPrimitive = false)
     {

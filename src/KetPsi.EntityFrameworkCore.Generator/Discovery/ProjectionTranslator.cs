@@ -45,6 +45,9 @@ internal sealed partial class ProjectionTranslator
     private readonly SemanticModel _model;
     private readonly IParameterSymbol _parameter;
     private readonly Dictionary<IParameterSymbol, IReadOnlyList<Alias>> _parameters = new(SymbolEqualityComparer.Default);
+
+    // The groups of a GroupJoin the selector reads, by their parameters: the inner query's rows that match the row.
+    private readonly Dictionary<IParameterSymbol, GroupSet>? _groupSets;
     private readonly LocationInfo _location;
     private readonly CancellationToken _cancellationToken;
     private readonly List<string> _propertyPaths = [];
@@ -79,6 +82,10 @@ internal sealed partial class ProjectionTranslator
         for (var i = 0; i < parameters.Count; i++)
         {
             _parameters[parameters[i]] = aliases[i];
+            if (aliases[i] is { Count: 1 } single && single[0].Set is { } set)
+            {
+                (_groupSets ??= new Dictionary<IParameterSymbol, GroupSet>(SymbolEqualityComparer.Default))[parameters[i]] = set;
+            }
         }
 
         _location = location;
@@ -357,8 +364,8 @@ internal sealed partial class ProjectionTranslator
 
     // A projection of the queried entity itself can select values of its collections, as the root of the SQL query.
     private bool AllowsValues
-        => _group is null && !_readsNoMembers && !_isElement && _parameters.Count == 1
-            && _parameters.Values.First() is { Count: 1 } aliases && aliases[0] is { MemberPath: "", Path: "", IsEntity: true };
+        => _group is null && !_readsNoMembers && !_isElement && _parameters.Count - (_groupSets?.Count ?? 0) == 1
+            && _parameters[_parameter] is { Count: 1 } aliases && aliases[0] is { MemberPath: "", Path: "", IsEntity: true };
 
     /// <summary>
     /// A value computed from the row that the database can compute, such as <c>x.Price * x.Quantity</c>,
@@ -388,7 +395,7 @@ internal sealed partial class ProjectionTranslator
         string template;
         try
         {
-            template = PredicateTranslator.TranslateProjectedValue(expression, _parameter, _model, _valueSlots, _cancellationToken);
+            template = PredicateTranslator.TranslateProjectedValue(expression, _parameter, _model, _valueSlots, _cancellationToken, groupSets: _groupSets);
         }
         catch (TranslationException)
         {
@@ -491,7 +498,7 @@ internal sealed partial class ProjectionTranslator
         }
 
         var firstSlot = _valueSlots.Count;
-        if (PredicateTranslator.TranslateCollectionValue(expression, _parameter, _model, _valueSlots, _cancellationToken) is not { } template)
+        if (PredicateTranslator.TranslateCollectionValue(expression, _parameter, _model, _valueSlots, _cancellationToken, _groupSets) is not { } template)
         {
             return null;
         }
