@@ -416,8 +416,10 @@ internal static class ProjectionRunner
             .Select(position => position >= 0 ? ordinals[rows.PropertyNames.Count + position] : ordinals[propertyNames.Count - 1 - position])
             .ToArray();
 
-        // The first row of each group is the only one read for First, so the others are never tracked.
-        var taken = rows.NavigationPath == CollectionProjection.GroupFirstPath ? new HashSet<object?[]>(KeyReader.Comparer) : null;
+        // Only the rows of each group the paging keeps are read, one for First, so the others are never tracked.
+        var skip = Math.Max(rows.Skip, 0);
+        var take = rows.NavigationPath == CollectionProjection.GroupFirstPath ? 1 : rows.Take is { } count ? Math.Max(count, 0) : (int?)null;
+        var positions = skip > 0 || take is not null ? new Dictionary<object?[], int>(KeyReader.Comparer) : null;
         List<IList>? current = null;
         var loader = new IncludeLoader(context, dialect, tracking, filtersFor, bind);
         await loader.LoadAsync(statement, (row, roots) =>
@@ -433,9 +435,16 @@ internal static class ProjectionRunner
         {
             // EF Core joins the rows by key equality, which a null key part never matches, so a null key's group has none.
             object?[] key = [.. keyOrdinals.Select(o => GroupKeyValue(row.GetValue(o)))];
-            if (key.Contains(null) || !byKey.TryGetValue(key, out current) || taken is not null && !taken.Add(key))
+            if (key.Contains(null) || !byKey.TryGetValue(key, out current))
             {
                 return false;
+            }
+
+            if (positions is not null)
+            {
+                positions.TryGetValue(key, out var position);
+                positions[key] = position + 1;
+                return position >= skip && (take is not { } limit || position < skip + limit);
             }
 
             return true;

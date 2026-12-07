@@ -38,6 +38,10 @@ internal sealed class PredicateTranslator
 
     private readonly SemanticModel _model;
     private readonly Func<ExpressionSyntax, string>? _readValue;
+
+    // Whether collections of the entity are read even though values are read by _readValue: the selector of a group's
+    // aggregate, such as g.Sum(p => p.Comments.Count), reads each grouped row's collections.
+    private bool _collectionsWithValues;
     private readonly Func<ExpressionSyntax, PredicateOperand?>? _operands;
     private readonly bool _allowNavigations;
     private readonly CancellationToken _cancellationToken;
@@ -59,6 +63,10 @@ internal sealed class PredicateTranslator
 
     // The groups of a GroupJoin the lambda reads, by their parameters: correlated sets of the inner query's rows.
     private IReadOnlyDictionary<IParameterSymbol, GroupSet>? _groupSets;
+
+    // Values of the row that are not read through the parameter, such as the key of the group a count predicate is
+    // over: the template of each, or null for anything else.
+    private Func<ExpressionSyntax, string?>? _rowValues;
 
     private PredicateTranslator(
         SemanticModel model,
@@ -101,6 +109,10 @@ internal sealed class PredicateTranslator
     /// Whether the predicate can read through reference navigations, such as <c>x.Blog.Name</c> or
     /// <c>x.Blog == null</c>; the operand names are then property paths.
     /// </param>
+    /// <param name="rowValues">
+    /// Values of the row the lambda reads other than through its parameter, such as <c>g.Key</c> in a count predicate
+    /// of a group: the template of each, or <see langword="null"/> for anything else.
+    /// </param>
     public static (PredicateModel? Predicate, DiagnosticInfo? Diagnostic) Translate(
         LambdaExpressionSyntax lambda,
         SemanticModel model,
@@ -108,7 +120,8 @@ internal sealed class PredicateTranslator
         Func<ExpressionSyntax, string>? readValue = null,
         Func<ExpressionSyntax, PredicateOperand?>? operands = null,
         List<string>? valueSlots = null,
-        bool allowNavigations = false)
+        bool allowNavigations = false,
+        Func<ExpressionSyntax, string?>? rowValues = null)
     {
         var parameterSyntax = lambda switch
         {
@@ -124,7 +137,10 @@ internal sealed class PredicateTranslator
             return (null, Diagnostic(DiagnosticDescriptors.ExpressionNotSupported, lambda));
         }
 
-        var translator = new PredicateTranslator(model, parameter, readValue, operands, valueSlots, allowNavigations, cancellationToken);
+        var translator = new PredicateTranslator(model, parameter, readValue, operands, valueSlots, allowNavigations, cancellationToken)
+        {
+            _rowValues = rowValues,
+        };
         try
         {
             return (translator.Finish(translator.TranslatePredicate(body, BodyVariable), body), null);
@@ -241,7 +257,9 @@ internal sealed class PredicateTranslator
         List<string> valueSlots,
         CancellationToken cancellationToken)
         => new PredicateTranslator(model, parameter, readValue, operands: null, valueSlots, allowNavigations: true, cancellationToken)
-            .TranslateValue(StripParentheses(expression));
+            {
+                _collectionsWithValues = true,
+            }.TranslateValue(StripParentheses(expression));
 
     /// <summary>
     /// Translates the value lambda of a <c>SetProperty</c> of EF Core 10's setters builder, such as
@@ -773,7 +791,7 @@ internal sealed class PredicateTranslator
         // Collections are queried on the entity: not over the values of a group or a projection, and not in query filters.
         // On .NET 11, Min and Max of an array are MemoryExtensions' span methods, which EF Core translates the same way.
         var containingType = (method.ReducedFrom ?? method).ContainingType.ToDisplayString();
-        if (!_allowNavigations || _operands is not null || _readValue is not null
+        if (!_allowNavigations || _operands is not null || _readValue is not null && !_collectionsWithValues
             || containingType != Enumerable && containingType != Queryable && !(containingType == MemoryExtensions && method.Name is "Min" or "Max"))
         {
             return null;
@@ -794,7 +812,7 @@ internal sealed class PredicateTranslator
     /// </summary>
     private (string Navigation, List<string> Conditions)? CollectionSource(ExpressionSyntax source)
     {
-        if (!_allowNavigations || _operands is not null || _readValue is not null)
+        if (!_allowNavigations || _operands is not null || _readValue is not null && !_collectionsWithValues)
         {
             return null;
         }
@@ -1148,6 +1166,11 @@ internal sealed class PredicateTranslator
             return operation is IConversionOperation { IsImplicit: true, Conversion.IsUserDefined: false } implicitConversion
                 ? Slot(StripParentheses(syntax), implicitConversion.Type)
                 : Slot(StripParentheses(syntax), convertedTo: null);
+        }
+
+        if (_rowValues?.Invoke(StripParentheses(syntax)) is { } rowValue)
+        {
+            return rowValue;
         }
 
         switch (operation)
@@ -2022,7 +2045,8 @@ internal sealed class PredicateTranslator
     // A value that reads the row, the database's clock or an EF.Functions function, which EF Core computes in SQL rather
     // than when the query is built.
     private bool ReferencesParameter(SyntaxNode node)
-        => node.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(IsParameter) || ReadsClock(node) || CallsDbFunction(node) || ReadsGroupSet(node);
+        => node.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(IsParameter) || ReadsClock(node) || CallsDbFunction(node) || ReadsGroupSet(node)
+            || _rowValues is not null && node.DescendantNodesAndSelf().OfType<ExpressionSyntax>().Any(e => e is IdentifierNameSyntax or MemberAccessExpressionSyntax && _rowValues(e) is not null);
 
     // The group of a GroupJoin is rows the database reads, not a value C# computes.
     private bool ReadsGroupSet(SyntaxNode node)

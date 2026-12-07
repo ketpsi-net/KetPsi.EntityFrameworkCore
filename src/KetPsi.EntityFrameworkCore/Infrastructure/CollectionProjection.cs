@@ -24,7 +24,10 @@ public abstract class CollectionProjection
     /// </summary>
     public const string GroupRowsPath = "<group>";
 
-    /// <summary>The path of the first row of a group, in its order, which <c>g.First()</c> and <c>g.FirstOrDefault()</c> read.</summary>
+    /// <summary>
+    /// The path of one row of a group, in its order, which <c>g.First()</c>, <c>g.FirstOrDefault()</c>, <c>g.Last()</c>
+    /// and <c>g.ElementAtOrDefault(n)</c> read: the first after <see cref="Skip"/>.
+    /// </summary>
     public const string GroupFirstPath = "<group:first>";
 
     /// <summary>The navigation path of the rows of an entity set matched to the row by key, as <see cref="SetType"/> names them.</summary>
@@ -82,6 +85,15 @@ public abstract class CollectionProjection
 
     /// <summary>The condition on the related rows, or <see langword="null"/> for all of them.</summary>
     public PredicateTemplate? Predicate { get; }
+
+    /// <summary>For the rows of a group, how many of each group's rows are skipped, in its order, as <c>Skip</c> does.</summary>
+    public int Skip { get; init; }
+
+    /// <summary>
+    /// For the rows of a group, how many of each group's rows are read after <see cref="Skip"/>, as <c>Take</c> does;
+    /// <see langword="null"/> for all of them.
+    /// </summary>
+    public int? Take { get; init; }
 
     /// <summary>The value slots of <see cref="Predicate"/>.</summary>
     public object?[] SlotValues { get; }

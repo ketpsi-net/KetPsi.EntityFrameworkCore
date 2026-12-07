@@ -1058,6 +1058,22 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("SelectManyOfSetOrdered", []);
         cases.Add("GroupJoinPostsTracked", []);
         cases.Add("GroupJoinOfFilteredSet", []);
+        cases.Add("GroupAfterProjectedWhere", [1]);
+        cases.Add("GroupAfterProjectedOrder", []);
+        cases.Add("GroupProjectedElements", []);
+        cases.Add("GroupLastTitles", []);
+        cases.Add("GroupLastOrDefault", []);
+        cases.Add("GroupTopTwo", []);
+        cases.Add("GroupElementAt", []);
+        cases.Add("GroupSelectedRows", []);
+        cases.Add("GroupsByBlog", []);
+        cases.Add("GroupsByCountry", []);
+        cases.Add("GroupsByBalance", []);
+        cases.Add("GroupsByComputedEnum", []);
+        cases.Add("GroupsByConvertedPriority", []);
+        cases.Add("GroupCommentCounts", []);
+        cases.Add("GroupCountsOfActiveBlogs", []);
+        cases.Add("GroupCountsAboveKey", []);
         cases.Add("Stores", []);
         cases.Add("StoresTracked", []);
         cases.Add("StoresAbove", [1]);
@@ -1251,7 +1267,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "CatsOfTypeIncludeToy()", "PetToys()", "CorrelatedEntities()", "NavigationFirstPosts()", "RightJoinEntities()", "CustomersTracked()", "ShipmentsWithCustomer()", "CustomerFirstTracked()", "CustomersPaged(1, 2)", "CustomerSingleTracked(3)",
         "ShipmentCustomerPhones()", "CustomersWithPrefsTracked()", "PageTracked()", "BatchTracked(2)", "FallbackUnincluded(3)",
         "MediaTracked()", "BooksTracked()", "ShelvesWithItemsTracked()", "ShelvesWithItemsThenPublisher()", "MediaFirstFilm()", "FindMedia(4)",
-        "PaymentsTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()", "StoresTracked()", "GroupJoinPostsTracked()", "CarsWithDriversTracked()",
+        "PaymentsTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()", "StoresTracked()", "GroupJoinPostsTracked()", "GroupLastOrDefault()", "CarsWithDriversTracked()",
         "TaggedEntities()", "IncludeChain()", "IncludeString()", "SetAsAsyncEnumerable()",
         "VehiclesTracked()", "CarsTracked()",
     };

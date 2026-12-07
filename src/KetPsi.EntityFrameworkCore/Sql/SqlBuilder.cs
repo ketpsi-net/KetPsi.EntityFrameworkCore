@@ -77,6 +77,13 @@ internal sealed class SqlBuilder
     // While an aggregate of a group is rendered, navigations are joined with LEFT JOIN, required ones included.
     private bool _leftJoinsOnly;
 
+    // The nodes of the chain being applied, which a GroupBy looks ahead in for the aggregates of its groups.
+    private List<QueryNode>? _chain;
+
+    // The aggregates whose selector reads a subquery, which SQL Server can't aggregate: each selector's column in the
+    // derived table the rows are grouped from, as EF Core computes it, and its type.
+    private Dictionary<GroupValue, (SqlColumn Column, Type ClrType)>? _precomputed;
+
     // How deep the filters read through navigations, which filters that read each other would make endless.
     private const int MaxThroughDepth = 16;
     private int _throughDepth;
@@ -414,9 +421,18 @@ internal sealed class SqlBuilder
             _givenParameterNames.Add(name.TrimStart('@'));
         }
 
-        foreach (var node in nodes)
+        var chain = _chain;
+        _chain = nodes;
+        try
         {
-            Apply(node);
+            foreach (var node in nodes)
+            {
+                Apply(node);
+            }
+        }
+        finally
+        {
+            _chain = chain;
         }
 
         // A query filter composes over the SQL too, as in EF Core.
@@ -573,11 +589,14 @@ internal sealed class SqlBuilder
                     ? ComputedKey(computed, group.KeySlots)
                     : ResolveKey(path)).ToList();
 
-                // SQL Server can't group by a constant or a subquery, such as a collection's count: EF Core computes the
-                // keys in a derived table first, and groups by its columns.
-                if (group.KeyValues?.Any(static v => v is not null && !ReadsTheRow(v)) == true || groupKeys.Exists(static k => IsSubquery(k.Column)))
+                // SQL Server can't group by a constant or a subquery, such as a collection's count, nor aggregate a
+                // subquery: EF Core computes the keys and the aggregated values in a derived table first, and groups by
+                // its columns.
+                var aggregated = SubqueryAggregates(group);
+                if (group.KeyValues?.Any(static v => v is not null && !ReadsTheRow(v)) == true || groupKeys.Exists(static k => IsSubquery(k.Column))
+                    || aggregated.Count > 0)
                 {
-                    groupKeys = KeysOfDerivedTable(groupKeys);
+                    groupKeys = KeysOfDerivedTable(groupKeys, aggregated);
                 }
 
                 State.Keys = groupKeys;
@@ -992,7 +1011,13 @@ internal sealed class SqlBuilder
     // Server allows; EF Core selects it in a derived table first, which groups the same rows.
     private GroupKey ComputedKey(ValueTemplate template, IReadOnlyList<object?> values)
     {
+        // A value of a converted column is read, and compared, through its converter.
         var value = RenderEntityValue(template, values);
+        if (value.Converted is { } converted)
+        {
+            return new GroupKey(Computed(value.Sql) with { Converted = converted }, converted with { IsNullable = value.IsNullable || value.IsNull });
+        }
+
         var type = value.ClrType ?? typeof(object);
         return new GroupKey(Computed(value.Sql), new BoundProperty(GroupValueName, GroupValueName, StoreTypeOf(type), value.IsNullable || value.IsNull, type, IsShadow: false));
     }
@@ -1031,21 +1056,81 @@ internal sealed class SqlBuilder
     /// Selects the rows' columns and the keys in a derived table, which the query then reads from, and returns the
     /// keys as its columns: the grouping of EF Core for keys SQL Server can't group by themselves.
     /// </summary>
-    private List<GroupKey> KeysOfDerivedTable(List<GroupKey> keys)
+    private List<GroupKey> KeysOfDerivedTable(List<GroupKey> keys, List<(GroupValue Value, SqlValue Selector)> aggregated)
     {
         var inner = State;
         List<SqlColumn> selected = [.. _entity.Properties.Select(p => RootColumn(p, inner.Alias))];
         var first = selected.Count;
         selected.AddRange(keys.Select(static k => k.Column with { Name = "Key" }));
+        selected.AddRange(aggregated.Select(static a => new SqlColumn(a.Selector.Sql, "Value", IsComputed: true)));
         var names = UniqueNames(selected);
         var selectList = string.Join(
             ", ", selected.Select((c, i) => names[i] == c.Name && !c.IsComputed && i < first ? c.Sql : c.Sql + " AS " + _dialect.QuoteIdentifier(names[i])));
         var source = "(" + RenderSelect(inner, selectList, includeOrdering: false) + ")";
         _state = new SelectState(source, NextAlias(), isDerived: true);
-        return [.. keys.Select((k, i) => k with
+        SqlColumn Outer(int index, BoundProperty? converted = null)
+            => new(State.Alias + "." + _dialect.QuoteIdentifier(names[index]), names[index], Converted: converted);
+
+        if (aggregated.Count > 0)
         {
-            Column = new SqlColumn(State.Alias + "." + _dialect.QuoteIdentifier(names[first + i]), names[first + i], Converted: k.Column.Converted),
-        })];
+            _precomputed ??= new Dictionary<GroupValue, (SqlColumn, Type)>(ReferenceEqualityComparer.Instance);
+            for (var i = 0; i < aggregated.Count; i++)
+            {
+                _precomputed[aggregated[i].Value] = (Outer(first + keys.Count + i), aggregated[i].Selector.ClrType ?? typeof(object));
+            }
+        }
+
+        return [.. keys.Select((k, i) => k with { Column = Outer(first + i, k.Column.Converted) })];
+    }
+
+    /// <summary>
+    /// The aggregates of the groups that the operators after <paramref name="group"/> read whose selector reads a
+    /// subquery, such as <c>g.Sum(p =&gt; p.Comments.Count)</c>, with the selector's SQL over the grouped rows.
+    /// </summary>
+    private List<(GroupValue Value, SqlValue Selector)> SubqueryAggregates(GroupByNode group)
+    {
+        var aggregated = new List<(GroupValue, SqlValue)>();
+        if (_chain is null)
+        {
+            return aggregated;
+        }
+
+        foreach (var node in _chain.Skip(_chain.IndexOf(group) + 1).TakeWhile(static n => n is not GroupByNode))
+        {
+            IEnumerable<(GroupValue Value, IReadOnlyList<object?> Values)> read = node switch
+            {
+                GroupSelectNode select => select.Values.Select(v => (v, select.PredicateValues)),
+                HavingNode having => having.Operands.Select(v => (v, having.Values)),
+                GroupOrderNode order => [(order.Value, order.Values)],
+                _ => [],
+            };
+
+            foreach (var (value, values) in read)
+            {
+                if (value is not { Kind: GroupValueKind.Aggregate, Selector: { } selector })
+                {
+                    continue;
+                }
+
+                _leftJoinsOnly = true;
+                SqlValue rendered;
+                try
+                {
+                    rendered = RenderEntityValue(selector, values);
+                }
+                finally
+                {
+                    _leftJoinsOnly = false;
+                }
+
+                if (rendered.Sql.Contains("SELECT ", StringComparison.Ordinal))
+                {
+                    aggregated.Add((value, rendered));
+                }
+            }
+        }
+
+        return aggregated;
     }
 
     private GroupKey ResolveKey(string path)
@@ -1079,15 +1164,36 @@ internal sealed class SqlBuilder
 
             case GroupValueKind.Count or GroupValueKind.LongCount:
                 var isLong = value.Kind == GroupValueKind.LongCount;
-                var sql = value.Predicate is { } predicate
-                    ? _dialect.ConditionalCount(RenderPredicate(_entity.BindPredicate(predicate), values, negated: false, State.Alias), isLong)
-                    : _dialect.Count(isLong);
-                return (Computed(sql), CountValue(isLong));
+                if (value.Predicate is not { } predicate)
+                {
+                    return (Computed(_dialect.Count(isLong)), CountValue(isLong));
+                }
+
+                // A navigation the predicate reads through is joined so the group keeps rows without its target.
+                _leftJoinsOnly = true;
+                string condition;
+                try
+                {
+                    condition = RenderEntityPredicate(predicate, values);
+                }
+                finally
+                {
+                    _leftJoinsOnly = false;
+                }
+
+                return (Computed(_dialect.ConditionalCount(condition, isLong)), CountValue(isLong));
 
             case GroupValueKind.DistinctCount:
                 var distinctLong = value.ValueType == AggregateValueType.Int64;
                 var distinct = _dialect.DistinctCount(Column(_entity.GetProperty(value.PropertyName!), State.Alias), distinctLong);
                 return (Computed(distinct), CountValue(distinctLong));
+
+            case GroupValueKind.Aggregate when _precomputed is not null && _precomputed.TryGetValue(value, out var precomputed):
+            {
+                var computedType = precomputed.ClrType;
+                var computed = new BoundProperty(GroupValueName, GroupValueName, StoreTypeOf(computedType), IsNullable: true, computedType, IsShadow: false);
+                return (Computed(_dialect.Aggregate(value.Function, precomputed.Column.Sql, value.ValueType)), AggregateValue(value, computed));
+            }
 
             case GroupValueKind.Aggregate when value.Selector is { } selector:
                 // A navigation an aggregate reads through is joined so the group keeps rows without its target, as the
@@ -3097,7 +3203,8 @@ internal sealed class SqlBuilder
         switch (value)
         {
             case BoundPropertyValue { Property: var property }:
-                return new SqlValue(column(property), property.IsNullable, Underlying(property.ClrType), ReadsRow: true);
+                return new SqlValue(
+                    column(property), property.IsNullable, Underlying(property.ClrType), ReadsRow: true, Converted: property.Converter is null ? null : property);
             case BoundSlotValue slot:
                 // A character is a string of one in SQL, as EF Core sends it.
                 return values[slot.ValueIndex] is { } slotValue
@@ -3155,14 +3262,16 @@ internal sealed class SqlBuilder
 
             case BoundConditionalValue conditional:
             {
+                // A branch that is a converted column stores the other's value as it does, as EF Core converts it.
                 var test = RenderPredicate(conditional.Test, values, negated: false, column);
-                var whenTrue = RenderValue(conditional.WhenTrue, values, column, PlainMapping(conditional.WhenFalse) ?? hint);
-                var whenFalse = RenderValue(conditional.WhenFalse, values, column, PlainMapping(conditional.WhenTrue) ?? hint);
+                var whenTrue = RenderValue(conditional.WhenTrue, values, column, DirectMapping(conditional.WhenFalse) ?? hint);
+                var whenFalse = RenderValue(conditional.WhenFalse, values, column, DirectMapping(conditional.WhenTrue) ?? hint);
                 return new SqlValue(
                     "CASE WHEN " + test + " THEN " + whenTrue.Sql + " ELSE " + whenFalse.Sql + " END",
                     whenTrue.IsNull || whenTrue.IsNullable || whenFalse.IsNull || whenFalse.IsNullable,
                     whenTrue.ClrType ?? whenFalse.ClrType,
-                    ReadsRow: true);
+                    ReadsRow: true,
+                    Converted: whenTrue.Converted ?? whenFalse.Converted);
             }
 
             case BoundFunctionValue function:
@@ -3621,8 +3730,9 @@ internal sealed class SqlBuilder
     /// <param name="ReadsRow">Whether the value reads a column, rather than only slots.</param>
     /// <param name="IsCompound">Whether the SQL is an operator expression, which an operand position must parenthesize.</param>
     /// <param name="IsNull">Whether the value is the null literal: a null slot, or an operator lifted to null.</param>
+    /// <param name="Converted">For a converted column, or a conditional that selects one, the property whose converter reads the value.</param>
     private readonly record struct SqlValue(
-        string Sql, bool IsNullable, Type? ClrType, bool ReadsRow, bool IsCompound = false, bool IsNull = false)
+        string Sql, bool IsNullable, Type? ClrType, bool ReadsRow, bool IsCompound = false, bool IsNull = false, BoundProperty? Converted = null)
     {
         public static SqlValue Null { get; } = new("NULL", IsNullable: true, ClrType: null, ReadsRow: false, IsNull: true);
     }

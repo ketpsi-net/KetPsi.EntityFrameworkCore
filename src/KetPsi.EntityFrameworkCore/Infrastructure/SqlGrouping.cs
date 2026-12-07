@@ -133,7 +133,11 @@ public static class SqlGrouping
     /// <c>Select</c> as their element selector, as EF Core groups them; the key paths are the entity's, which the
     /// generator wrote through the projected members.
     /// </summary>
-    /// <param name="source">The projected query, whose last operator is the <c>Select</c>.</param>
+    /// <param name="source">
+    /// The projected query, whose last operators are the <c>Select</c> and optionally <c>Where</c> and orderings on its
+    /// members, written through them: the conditions filter the entities before they are grouped, and the orderings,
+    /// which grouping drops, are ignored, as in EF Core.
+    /// </param>
     /// <param name="keyPaths">The property paths of the key parts; an empty one for a computed part.</param>
     /// <param name="keyValues">The computed parts of the key, or <see langword="null"/> when none is.</param>
     /// <param name="keySlots">The values the computed parts read.</param>
@@ -163,9 +167,26 @@ public static class SqlGrouping
         }
 
         var query = SqlProjection.ToProjected(source);
-        if (query.Tail is not ProjectionNode { Parent: { } entities })
+        var conditions = new List<WhereNode>();
+        var tail = query.Tail;
+        while (tail is WhereNode or OrderNode)
+        {
+            if (tail is WhereNode where)
+            {
+                conditions.Insert(0, where);
+            }
+
+            tail = tail.Parent!;
+        }
+
+        if (tail is not ProjectionNode { Parent: { } entities })
         {
             throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.NotAProjectedQuery, source.GetType()));
+        }
+
+        foreach (var condition in conditions)
+        {
+            entities = new WhereNode(entities, condition.Predicate, [.. condition.Values]);
         }
 
         var group = new GroupByNode(entities, [.. keyPaths], [.. elementPropertyNames], [.. elementEntityPaths], keyValues is null ? null : [.. keyValues], keySlots);

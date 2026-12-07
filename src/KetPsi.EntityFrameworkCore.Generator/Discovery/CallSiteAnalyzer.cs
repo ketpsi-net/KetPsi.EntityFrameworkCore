@@ -801,13 +801,20 @@ internal static partial class CallSiteAnalyzer
     }
 
     /// <summary>
-    /// For a <c>GroupBy</c> right after a <c>Select</c> of the entity query, that <c>Select</c>'s lambda and the entity;
-    /// otherwise <see langword="null"/>.
+    /// For a <c>GroupBy</c> after a <c>Select</c> of the entity query, and the <c>Where</c> and orderings on its members
+    /// between them, that <c>Select</c>'s lambda and the entity; otherwise <see langword="null"/>.
     /// </summary>
     private static (LambdaExpressionSyntax Select, INamedTypeSymbol Entity)? SelectBefore(
         IInvocationOperation groupBy, SemanticModel semanticModel, INamedTypeSymbol queryableInterface, LocationInfo location, CancellationToken cancellationToken)
     {
-        if (GetSource(groupBy) is not IInvocationOperation { TargetMethod.Name: "Select" } select
+        var before = GetSource(groupBy);
+        while (before is IInvocationOperation { TargetMethod: { Name: "Where" or "OrderBy" or "OrderByDescending" or "ThenBy" or "ThenByDescending", Parameters.Length: 2 } filter } between
+            && GetFamily(filter.ContainingType) == Family.Queryable)
+        {
+            before = GetSource(between);
+        }
+
+        if (before is not IInvocationOperation { TargetMethod.Name: "Select" } select
             || GetFamily(select.TargetMethod.ContainingType) != Family.Queryable
             || !IsSelector(select.TargetMethod.Parameters[1].Type)
             || GetSource(select) is not { Type: { } sourceType } selectSource

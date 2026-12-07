@@ -203,8 +203,6 @@ on a `DbSet`, but after any KetPsi operator they run the query and finish in mem
   (`b.Posts.Sum(p => p.Comments.Count())`), and collections after a `Select`, a `Join` or `GroupBy`, in query
   filters, or of an outer row inside a collection's condition (KP2005); `<<` and `>>`, and concatenating anything but strings and integers, which C# formats
   differently from SQL (KP2001).
-- Navigations are not supported yet inside the expressions on groups' count predicates (KP2002), such as
-  `g.Count(p => p.Blog.IsActive)`.
 - Null semantics follow C#: `!(b.Views > 10)` keeps rows with null `Views`; two nullable properties are equal when
   both are null; arithmetic with a null is null; a null string concatenates as an empty one. SQL Server's own rules
   still apply where EF Core has them too: string comparisons follow the column's collation (usually case-insensitive),
@@ -515,19 +513,27 @@ var stats = await db.Posts
   computed key read into a non-nullable type throws, as in EF Core. A type test (`a => a is Cat`) is a key too. A
   constant key (`o => 1`, or a captured variable) and one that reads a collection (`b => b.Posts.Count()`,
   `x => x.Tags.Count`), which SQL Server can't group by itself, are computed in a derived table first and grouped by
-  its column, as EF Core does. Enum or converted computed keys and entity keys are KP2010, and so are
-  `ValueTuple.Create` keys, which EF Core cannot translate either. The groups of a computed key can be returned too: each
-  row reads its key as it is grouped by.
+  its column, as EF Core does. A computed key can be an enum (`b => b.Rating > 3 ? Status.Published : Status.Draft`),
+  and one that selects a converted column stores its constants as the column does
+  (`t => t.IsOpen ? t.Priority : Priority.Low`). `ValueTuple.Create` keys are KP2010, as EF Core cannot translate them
+  either. The groups of a computed key can be returned too: each row reads its key as it is grouped by.
+- An entity through reference navigations (`p => p.Blog`) or a complex type (`c => c.Balance`, `c => c.Home.Country`)
+  is a key too, grouped by each of its columns as EF Core groups it: read its members (`g.Key.Name`,
+  `g.Key.Currency`), not the key as a whole (KP2011); returning such groups directly throws `NotSupportedException`.
 - `GroupBy` right after a `Select` of the entity query groups the entities with the `Select` as their element selector,
   as EF Core does: `Select(o => new { o.CategoryId, o.Price }).GroupBy(x => x.CategoryId).Select(g => new { g.Key,
   Max = g.Max(x => x.Price) })`. The key reads the members the `Select` selects as properties (or computes from them);
-  the aggregates read those members. An element selector on such a `GroupBy` is KP2010 (select the elements in the
-  `Select`), and an operator between the `Select` and the `GroupBy` is KP1007.
+  the aggregates read those members. `Where` and orderings between the `Select` and the `GroupBy` read its members
+  too: the conditions filter the entities first, and the orderings are dropped, as in EF Core. An element selector on
+  such a `GroupBy` reads those members (`Select(p => new { p.BlogId, p.Id }).GroupBy(x => x.BlogId, x => x.Id)`); one
+  that computes from them is KP2010.
 - Group values: `g.Key` and its members, `g.Count()`, `g.LongCount()`, `g.Count(predicate)` and
-  `g.Where(predicate).Count()` (`COUNT(CASE WHEN ...)`), `g.Sum/Average/Min/Max(x => x.Property)` and of a value
+  `g.Where(predicate).Count()` (`COUNT(CASE WHEN ...)`, whose predicate can read through references and compare with
+  the key: `g.Count(p => p.Blog.IsActive)`, `g.Count(p => p.Id > g.Key * 100)`), `g.Sum/Average/Min/Max(x => x.Property)` and of a value
   computed from the element (`g.Sum(x => x.Price * x.Quantity)`, `g.Max(x => x.Name.Length)`) or read through its
   references (`g.Max(p => p.Blog.Rating)`, joined with `LEFT JOIN` so the group keeps rows without one, as EF Core's
-  correlated subquery does), and
+  correlated subquery does) or a collection of it (`g.Sum(p => p.Comments.Count)`, computed in a derived table first,
+  which SQL Server needs to aggregate it, as EF Core does), and
   `g.Select(x => x.Property).Distinct().Count()` (`COUNT(DISTINCT ...)`). With an element selector that reads one
   property, `g.Sum()`, `g.Max()` and the rest work without a selector. The SQL is EF Core's.
 - A `Select` on the groups can compute in C# from those values (`g.Key + "!"`, `g.Count() * 2`), as projections do.
@@ -544,14 +550,18 @@ var stats = await db.Posts
   the groups, they can only be selected from (KP1008). As in EF Core, a null in a nullable value-type key (`int?`)
   throws what `Nullable<T>.Value` throws when the groups are returned directly; a `Select` on the groups reads
   the null key.
-- A `Select` on the groups can read their rows: `g.ToList()`, `g.ToArray()`, `g.First()`, `g.FirstOrDefault()`, after
-  `Where`, `OrderBy`/`ThenBy` and one `Select` on the group (`g.OrderBy(x => x.Price).Select(x => x.Name).First()`).
-  They load with one more statement over the grouped rows, matched to the groups by key, as EF Core joins them: the
-  rows come in the given order, then the entity's key; `First` reads only the first row of each group, so only it is
-  tracked; and the group of a null key gets no rows, as EF Core's join gives it none. Not with an element selector.
-- Not supported yet (KP2011): other uses of the group's rows (`g.Last()`, `g.Skip(1)`), and count predicates that
-  compare with the key. An aggregate of a collection of the element
-  (`g.Sum(b => b.Posts.Count())`) is KP2003. Operators other than the ones above on the groups are KP1008.
+- A `Select` on the groups can read their rows: `g.ToList()`, `g.ToArray()`, `g.First()`, `g.FirstOrDefault()`,
+  `g.Last()`, `g.LastOrDefault()`, `g.ElementAt(n)` and `g.ElementAtOrDefault(n)`, after `Where`, `OrderBy`/`ThenBy`,
+  one `Select`, `Skip` and `Take` on the group (`g.OrderBy(x => x.Price).Select(x => x.Name).Last()`,
+  `g.OrderBy(x => x.Id).Skip(1).Take(2).ToList()`). They load with one more statement over the grouped rows, matched
+  to the groups by key, as EF Core joins them: the rows come in the given order, then the entity's key; only the rows
+  the paging keeps are read and tracked; `Last` needs an ordering, which it reverses; and the group of a null key gets
+  no rows, as EF Core's join gives it none. With an element selector, the rows are its elements, ordered by the
+  element or its members (`GroupBy(p => p.BlogId, p => p.Title)...g.OrderBy(t => t).ToList()`).
+- Not supported yet (KP2011): `Where` and `Select` on the rows of a group with an element selector, a count predicate
+  that compares with a computed key, and reading a member of a row after `First` or `Last` (`g.First().Title` loads
+  and tracks the entity, which EF Core does not; select the member first). Operators other than the ones above on the
+  groups are KP1008.
 
 ## Tracking
 
@@ -760,7 +770,7 @@ use(count.Value, posts.Value, blog.Value);
 | KP1004 | Make the `SqlQuery<T>` result a scalar, or a class or record of column properties without navigations, constructible by generated code |
 | KP1005 | Write the lambda inline at the call |
 | KP1006 | Use the plain overload (no comparer, no index, no default value) |
-| KP1007 | Filter and order before `Select`; after it use `Skip`, `Take`, `Distinct` (no computed members), aggregates of one property, and terminals, plus `Where`, `OrderBy`, `Select`, `Join`, `ExecuteUpdate`, `ExecuteDelete` (of a projected entity) and terminals with a predicate that read its entity and column members before any paging (after a `Select` on groups, `Where` and `OrderBy` on keys and aggregates); `GroupBy` right after the `Select` |
+| KP1007 | Filter and order before `Select`; after it use `Skip`, `Take`, `Distinct` (no computed members), aggregates of one property, and terminals, plus `Where`, `OrderBy`, `Select`, `Join`, `ExecuteUpdate`, `ExecuteDelete` (of a projected entity) and terminals with a predicate that read its entity and column members before any paging (after a `Select` on groups, `Where` and `OrderBy` on keys and aggregates); `GroupBy` after the `Select`, or after `Where` and orderings on its members |
 | KP1008 | On groups use `Where`, `OrderBy`/`ThenBy`, `Select`, `Count`, `LongCount`, `Any`, `ToList`, `ToArray`; select the key and aggregates to page or take the first |
 | KP1009 | Rewrite the query expression with methods: `where` is `Where`, `orderby` is `OrderBy`/`ThenBy`, `select` is `Select` |
 | KP2001–KP2005 | Simplify the predicate to comparisons, arithmetic and the supported string methods on properties (or ones through reference navigations) and values; use `EF.Functions.Like` for patterns; query related collections with `Any`, `All`, counts and aggregates on the entity query |
@@ -768,8 +778,8 @@ use(count.Value, posts.Value, blog.Value);
 | KP2007 | Move the value into a local variable before the query, or make what it calls accessible to the assembly |
 | KP2008 | Order by a property, or a value computed from properties with operators, `?:` and `??` |
 | KP2009 | Keep projected collections to `Where`, `OrderBy`/`ThenBy` and one `Select`, ending in `ToList()` or `ToArray()`, without reading the projected row; avoid instance methods in projections; aggregate one property; make projected types accessible |
-| KP2010 | Group by properties, ones through reference navigations, values, constants or type tests computed from the row, values that read a collection, or an anonymous type of them |
-| KP2011 | Read groups through `g.Key`, aggregates of values of the grouped entity, and their rows with `Where`, `OrderBy`, `Select`, then `ToList`, `ToArray`, `First` or `FirstOrDefault` |
+| KP2010 | Group by properties, ones through reference navigations, entities, complex types, values, constants or type tests computed from the row, values that read a collection, or an anonymous type of them |
+| KP2011 | Read groups through `g.Key` and its members, aggregates of values of the grouped entity, and their rows with `Where`, `OrderBy`, `Select`, `Skip`, `Take`, then `ToList`, `ToArray`, `First`, `Last`, `ElementAt` or their `OrDefault` forms |
 | KP2012 | Join a filtered `DbSet` on properties: properties or navigations on the outer side, the inner entity's own properties on the inner side; `RightJoin` on a filtered `DbSet`; a collection with `Where`, `OrderBy`, `ThenBy`, `Skip`, `Take` in that order |
 | KP2013 | Set a mapped property of the updated entity or of an entity it references in `ExecuteUpdate` (`p => p.Title`, `p => p.Blog.Name`; after `Select`, `x => x.p.Title`), with a value the database can compute |
 | KP3001–KP3004 | Change the mapping to a supported type and shape; for KP3002, convert a struct, `string` or `byte[]` property, configured with the generic `Property(x => x.Name)` or `Properties<T>()` |

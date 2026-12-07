@@ -34,7 +34,12 @@ internal sealed partial class ProjectionTranslator
     private const string ReasonCollectionOrder =
         "a projected collection is ordered by a property of its elements, or one through reference navigations";
     private const string ReasonGroupRowsShape =
-        "the rows of a group are read with Where, OrderBy, ThenBy and one Select on it, ending in ToList(), ToArray(), First() or FirstOrDefault()";
+        "the rows of a group are read with Where, OrderBy, ThenBy, one Select, Skip and Take on it, ending in ToList(), ToArray(), " +
+        "First(), FirstOrDefault(), Last(), LastOrDefault(), ElementAt(n) or ElementAtOrDefault(n)";
+    private const string ReasonGroupRowsLast =
+        "Last reads the group's last row in an order, before any paging, such as g.OrderBy(x => x.Id).Last()";
+    private const string ReasonGroupRowsElement =
+        "with an element selector, the rows of a group are ordered by the element or its members and paged, not filtered or selected";
     private const string ReasonCollectionSet =
         "a projected collection of an entity set first matches its keys with the queried entity's, such as db.Posts.Where(p => p.BlogId == b.Id), or is the group of a GroupJoin over a whole set";
     private const string ReasonCollectionType = "end the projected collection with ToList() or ToArray() to give it this type";
@@ -193,8 +198,8 @@ internal sealed partial class ProjectionTranslator
     /// <exception cref="TranslationException">The operators on the group cannot be translated.</exception>
     private string? GroupRows(IInvocationOperation operation)
     {
-        if (_group is not { Element.IsEntity: true } group || operation.Syntax is not ExpressionSyntax expression || operation.Type is not { } type
-            || IsContinued(expression))
+        if (_group is not { } group || !group.Element.IsEntity && group.Element.Selector is null
+            || operation.Syntax is not ExpressionSyntax expression || operation.Type is not { } type || IsContinued(expression))
         {
             return null;
         }
@@ -213,14 +218,19 @@ internal sealed partial class ProjectionTranslator
             return null;
         }
 
-        // First and FirstOrDefault read the first row of the group in its order; a group always has one, unless a Where
-        // before them filtered every row out, when the value is the default, as EF Core's left join reads it.
-        var first = calls[calls.Count - 1] is { TargetMethod.Name: "First" or "FirstOrDefault", Arguments.Length: 1 };
+        // First and FirstOrDefault read the first row of the group in its order, Last and LastOrDefault the first in the
+        // reverse order, and ElementAt the one at its index; a group always has one, unless a Where or paging before
+        // them left none, when the value is the default, as EF Core's left join reads it.
+        var last = calls[calls.Count - 1];
+        var first = last is { TargetMethod.Name: "First" or "FirstOrDefault" or "Last" or "LastOrDefault", Arguments.Length: 1 }
+            || last is { TargetMethod.Name: "ElementAt" or "ElementAtOrDefault", Arguments.Length: 2 } && last.TargetMethod.Parameters[last.TargetMethod.Parameters.Length - 1].Type.SpecialType == SpecialType.System_Int32;
+        var reversed = last.TargetMethod.Name is "Last" or "LastOrDefault";
+        var skipCode = last.TargetMethod.Name is "ElementAt" or "ElementAtOrDefault" ? ValueCode((ExpressionSyntax)last.Arguments[1].Value.Syntax) : null;
         if (first)
         {
             calls.RemoveAt(calls.Count - 1);
         }
-        else if (calls[calls.Count - 1].TargetMethod.Name is not ("ToList" or "ToArray"))
+        else if (last.TargetMethod.Name is not ("ToList" or "ToArray"))
         {
             return null;
         }
@@ -237,31 +247,46 @@ internal sealed partial class ProjectionTranslator
             }
         }
 
+        // With an element selector, the rows are the entities it selects from, ordered by what it selects.
         var element = group.Entity;
+        var elementSelector = group.Element.IsEntity ? null : group.Element.Selector;
         var slots = new List<string>();
         string? predicate = null;
         var orderings = new List<string>();
         LambdaExpressionSyntax? selector = null;
         ITypeSymbol? selected = null;
+        string? takeCode = null;
         var stage = 0;
+        var paged = false;
         foreach (var call in calls)
         {
             var lambda = call.Arguments.Length == 2 ? LambdaOf(call.Arguments[1].Value) : null;
+            var counted = call.Arguments.Length == 2 && call.TargetMethod.Parameters[call.TargetMethod.Parameters.Length - 1].Type.SpecialType == SpecialType.System_Int32;
             switch (call.TargetMethod.Name)
             {
-                case "Where" when stage == 0 && lambda is not null && IsElementLambda(call):
+                case "Where" or "Select" when elementSelector is not null:
+                    throw Fail(call.Syntax, ReasonGroupRowsElement);
+                case "Where" when stage == 0 && !paged && lambda is not null && IsElementLambda(call):
                     var condition = PredicateTranslator.TranslateElementPredicate(lambda, _model, slots, _cancellationToken);
                     predicate = predicate is null ? condition : $"new {Templates}.AndTemplate({predicate}, {condition})";
                     break;
-                case "OrderBy" or "OrderByDescending" when stage == 0 && lambda is not null:
+                case "OrderBy" or "OrderByDescending" when stage == 0 && !paged && lambda is not null:
                     orderings.Clear();
-                    orderings.Add(Ordering(lambda, element, call.TargetMethod.Name == "OrderByDescending"));
+                    orderings.Add(GroupOrdering(lambda, element, elementSelector, (call.TargetMethod.Name == "OrderByDescending") != reversed));
                     break;
-                case "ThenBy" or "ThenByDescending" when stage == 0 && lambda is not null && orderings.Count > 0:
-                    orderings.Add(Ordering(lambda, element, call.TargetMethod.Name == "ThenByDescending"));
+                case "ThenBy" or "ThenByDescending" when stage == 0 && !paged && lambda is not null && orderings.Count > 0:
+                    orderings.Add(GroupOrdering(lambda, element, elementSelector, (call.TargetMethod.Name == "ThenByDescending") != reversed));
                     break;
                 case "Select" when stage == 0 && lambda is not null && IsElementLambda(call):
                     (selector, selected, stage) = (lambda, call.TargetMethod.TypeArguments[1], 1);
+                    break;
+                case "Skip" when counted && skipCode is null && takeCode is null && !reversed:
+                    skipCode = ValueCode((ExpressionSyntax)call.Arguments[1].Value.Syntax);
+                    paged = true;
+                    break;
+                case "Take" when counted && takeCode is null && !first:
+                    takeCode = ValueCode((ExpressionSyntax)call.Arguments[1].Value.Syntax);
+                    paged = true;
                     break;
                 case "ToList" or "ToArray" when !first && stage < 2 && call.Arguments.Length == 1:
                     stage = 2;
@@ -271,18 +296,52 @@ internal sealed partial class ProjectionTranslator
             }
         }
 
+        // Last is First in the reverse order, which needs an order to reverse.
+        if (reversed && orderings.Count == 0)
+        {
+            throw Fail(expression, ReasonGroupRowsLast);
+        }
+
         ClaimSlotCaptures(slots, firstSlot: 0);
-        var (propertyNames, entityPaths, reader) = selector is null ? EntityElement(element, expression) : ProjectedElement(selector, element, selected!);
+        var groupElement = elementSelector is null ? null : ((INamedTypeSymbol)_groupParameter!.Type).TypeArguments[1];
+        var (propertyNames, entityPaths, reader) = selector is not null ? ProjectedElement(selector, element, selected!)
+            : elementSelector is not null ? ProjectedElement(elementSelector, element, groupElement!)
+            : EntityElement(element, expression);
 
         var index = _collections.Count;
         var path = first ? "<group:first>" : "<group>";
+        var paging = (skipCode is null ? "" : $", skip: {skipCode}") + (takeCode is null ? "" : $", take: {takeCode}");
         _collections.Add(
             $"{CollectionHelper}(\"{path}\", {predicate ?? "null"}, {ObjectArray(slots)}, " +
             $"{(orderings.Count == 0 ? $"global::System.Array.Empty<{Infrastructure}.CollectionOrdering>()" : $"new {Infrastructure}.CollectionOrdering[] {{ {string.Join(", ", orderings)} }}")}, " +
-            $"{StringArray(propertyNames)}, {StringArray(entityPaths)}, {reader})");
+            $"{StringArray(propertyNames)}, {StringArray(entityPaths)}, {reader}{paging})");
 
         var items = Hoist($"{ItemsHelper}({Entities}[{CollectionIndexPlaceholder(index)}], {CollectionLocal}{index.ToString(CultureInfo.InvariantCulture)})");
         return first ? $"({items}.Count > 0 ? {items}[0] : default!)" : Converted(items, type, null, expression);
+    }
+
+    // An ordering of a group's rows: by a property of the entity, or with an element selector, by the element or a
+    // member of it, as the property it selects.
+    private string GroupOrdering(LambdaExpressionSyntax lambda, INamedTypeSymbol element, LambdaExpressionSyntax? elementSelector, bool descending)
+    {
+        if (elementSelector is null)
+        {
+            return Ordering(lambda, element, descending);
+        }
+
+        var groupElement = _group!.Element;
+        var operation = lambda.Body is ExpressionSyntax body ? _model.GetOperation(body, _cancellationToken) : null;
+        var path = operation switch
+        {
+            IParameterReferenceOperation => groupElement.Path,
+            IPropertyReferenceOperation { Instance: IParameterReferenceOperation, Property.Name: var name }
+                when groupElement.Members is { } members && members.TryGetValue(name, out var member) => member,
+            _ => null,
+        };
+
+        return path is { Count: > 0 }
+            ? $"new {Infrastructure}.CollectionOrdering(\"{string.Join(".", path.Select(static p => p.Name))}\", {(descending ? "true" : "false")})"
+            : throw Fail(lambda, ReasonGroupRowsElement);
     }
 
     // Whether the expression is the source of a further call of Enumerable, such as x.Posts in x.Posts.Skip(1).

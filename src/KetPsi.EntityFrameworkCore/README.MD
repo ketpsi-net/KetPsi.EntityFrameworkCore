@@ -54,7 +54,7 @@ targets `net9.0`, `net10.0` and `net11.0` with EF Core 9, 10 and 11; EF Core 8 i
 | Distinct | `Distinct()` on entities and on projections without computed members |
 | Aggregates | `Sum`, `Average`, `Min`, `Max` and their `Async` versions, over one property (through reference navigations too) or a projection of one property |
 | Joins | `Join` of a filtered `DbSet` on properties or anonymous types of them, with a result selector; then `Where`, `OrderBy`, `Select` and further joins through its result, paging and terminals |
-| Grouping | `GroupBy` on properties, ones through reference navigations, or an anonymous type of them, with an element or result selector too; then `Where`, `OrderBy`/`ThenBy`, a `Select` of keys and aggregates, `Count`, `LongCount`, `Any`, `ToList` and `ToArray` on the groups |
+| Grouping | `GroupBy` on properties, ones through reference navigations, entities, complex types, computed values, or an anonymous type of them, with an element or result selector too; then `Where`, `OrderBy`/`ThenBy`, a `Select` of keys, aggregates and the groups' rows, `Count`, `LongCount`, `Any`, `ToList` and `ToArray` on the groups |
 | Raw SQL | `FromSql`, `FromSqlInterpolated` and `FromSqlRaw` on a set, sent as written or composed over with any operator; `Database.SqlQuery<T>` and `SqlQueryRaw<T>` for scalars and unmapped classes and records |
 | Views and SQL | Entities mapped with `ToView`, `ToSqlQuery` or a parameterless `ToFunction`, keyless or not, read from them as EF Core reads them |
 | Bulk delete | `ExecuteDelete` and `ExecuteDeleteAsync` after the filtering, ordering and paging operators, and after a `Select` or `Join` of an entity (`Select(p => p.Blog)`), without loading or tracking the rows |
@@ -256,10 +256,16 @@ groups themselves (`ToList`, `foreach`) reads the rows ordered by the key and gr
 with tracked elements. Keys can be computed from the row (`o => o.CreatedAt.Year`, `o => new { o.CreatedAt.Year,
 Big = o.Price > 100 }`, a type test `a => a is Cat`), constant (`o => 1`) or read a collection (`b => b.Posts.Count()`,
 `x => x.Tags.Count`), which are computed in a derived table first and grouped by its column, as EF Core does; their
-groups can be returned too. `GroupBy` right after a `Select` groups the entities with the `Select` as the element
-selector, as EF Core does: `Select(o => new { o.CategoryId, o.Price }).GroupBy(x => x.CategoryId)`. Aggregates can
-compute (`g.Sum(o => o.Price * o.Quantity)`) and read through navigations (`g.Max(p => p.Blog.Rating)`), and a `Select`
-can read the group's rows (`g.OrderBy(o => o.Id).First()`, `g.Select(o => o.Name).ToList()`), as EF Core does.
+groups can be returned too. A computed key can be an enum, and one that selects a converted column stores its
+constants as the column does. An entity (`p => p.Blog`) or a complex type (`c => c.Balance`) is a key grouped by each
+of its columns, whose members a `Select` reads (`g.Key.Name`). `GroupBy` after a `Select` groups the entities with the
+`Select` as the element selector, as EF Core does: `Select(o => new { o.CategoryId, o.Price }).GroupBy(x => x.CategoryId)`,
+with `Where` and orderings on its members between them, and an element selector of those members. Aggregates can
+compute (`g.Sum(o => o.Price * o.Quantity)`), read through navigations (`g.Max(p => p.Blog.Rating)`) and read
+collections (`g.Sum(p => p.Comments.Count)`); count predicates can read through navigations and compare with the key.
+A `Select` can read the group's rows (`g.OrderBy(o => o.Id).First()`, `g.OrderBy(o => o.Id).Last()`,
+`g.Select(o => o.Name).ToList()`, `g.OrderBy(o => o.Id).Skip(1).Take(2).ToList()`, `g.ElementAtOrDefault(1)`), the
+elements of an element selector too, as EF Core does.
 
 ### EF Core fallback (opt-in)
 
@@ -364,8 +370,8 @@ KetPsi itself produces no trim or AOT warnings. EF Core still needs a few things
 | KP1009 | Query syntax over a query, which interceptors cannot replace; use method syntax |
 | KP2001–KP2008 | Expression, navigation, method, `EF.Functions`, collection, property comparison, value or order key not translatable; a value is KP2007 only when the generated code can't compute it, such as a call to a private method |
 | KP2009 | Projection not supported: a projected collection with other operators or reading the projected row, a `Min` or `Max` of an enum or converted type, an instance method or `this`, a computed aggregate selector, or a type the generated code cannot reach |
-| KP2010 | `GroupBy` key not supported: an entity, an enum or converted computed key, or a `ValueTuple.Create` key |
-| KP2011 | Group expression not supported: other uses of the group's rows (`g.Last()`, the rows of an element selector), or a count predicate that compares with the key |
+| KP2010 | `GroupBy` key not supported, such as a `ValueTuple.Create` key |
+| KP2011 | Group expression not supported: an entity or complex key read as a whole, `Where` or `Select` on the rows of an element selector, or a count predicate that compares with a computed key |
 | KP2012 | Join not supported: an inner sequence that is not a filtered `DbSet`, an inner key through a navigation, a computed key, a `RightJoin` whose outer query is not a filtered `DbSet`, or a `SelectMany` collection with other operators than `Where`, `OrderBy`, `ThenBy`, `Skip` and `Take` in that order |
 | KP2013 | `ExecuteUpdate` setter not supported: a property not mapped, through a collection, or a computed member of a projection |
 | KP3001–KP3005 | Property type, value converter, JSON mapping, entity construction or query filter not supported |
