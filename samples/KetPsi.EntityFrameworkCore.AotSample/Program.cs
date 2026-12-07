@@ -783,6 +783,32 @@ await CheckAsync(
     },
     "True|True|True|True|True|0");
 
+await CheckAsync(
+    "Tags, async streams, string include paths, collection indexes, GroupJoin groups, the last row of a group, statistics and EF.Functions",
+    async db =>
+    {
+        var products = db.Products.AsNoTracking().Include(p => p.Reviews).ToList();
+        var streamed = 0;
+        await foreach (var _ in db.Products.TagWith("aot").AsNoTracking().AsAsyncEnumerable().WithCancellation(cancellationToken))
+        {
+            streamed++;
+        }
+
+        var included = db.Products.AsNoTracking().Include("Reviews").ToList().Sum(static p => p.Reviews.Count) == products.Sum(static p => p.Reviews.Count);
+        var firstKeywords = db.Products.Where(p => p.Keywords.Count > 0).OrderBy(p => p.Id).Select(p => p.Keywords[0]).ToList()
+            .SequenceEqual(products.Where(static p => p.Keywords.Count > 0).OrderBy(static p => p.Id).Select(static p => p.Keywords[0]));
+        var joined = db.Products.GroupJoin(db.Reviews, p => p.Id, r => r.ProductId, (p, rs) => new { p.Id, Count = rs.Count() }).ToList()
+            .All(x => x.Count == products.Single(p => p.Id == x.Id).Reviews.Count);
+        var lasts = db.Products.GroupBy(p => p.IsActive).Select(g => new { g.Key, Last = g.OrderBy(p => p.Id).Select(p => p.Id).Last() }).ToList()
+            .All(g => g.Last == products.Where(p => p.IsActive == g.Key).Max(static p => p.Id));
+        var variances = db.Reviews.GroupBy(r => r.Stars).Select(g => EF.Functions.VariancePopulation(g.Select(r => r.Stars))).ToList()
+            .All(static v => v == 0);
+        var functions = db.Products.Count(p => EF.Functions.DateDiffMicrosecond(p.CreatedAt, p.CreatedAt) == 0 && EF.Functions.PatIndex("%", p.Name) == 1)
+            == products.Count;
+        return Invariant($"{streamed == products.Count}|{included}|{firstKeywords}|{joined}|{lasts}|{variances}|{functions}");
+    },
+    "True|True|True|True|True|True|True");
+
 var title = "dune";
 var cheapest = 10m;
 await CheckAsync(
