@@ -90,17 +90,35 @@ internal static class ModelBinder
             });
         }
 
-        // Complex types and owned types in the entity's table are columns of its row, named with their path.
+        // Complex types and owned types in the entity's table are columns of its row, named with their path; so are
+        // those of the types derived from it, which only their rows have, in a table-per-hierarchy mapping.
         var nested = new List<BoundNested>();
-        foreach (var complex in entityType.GetComplexProperties().Where(static c => !c.IsCollection && !IsMappedToJson(c.ComplexType)))
+        var nestedTypes = new Dictionary<BoundNested, Type>(ReferenceEqualityComparer.Instance);
+        foreach (var type in new[] { entityType }.Concat(byTable ? [] : entityType.GetDerivedTypes()))
         {
-            nested.Add(BindComplex(complex, prefix: "", storeObject, clrType, table));
+            var complexes = type == entityType ? type.GetComplexProperties() : type.GetDeclaredComplexProperties();
+            foreach (var complex in complexes.Where(static c => !c.IsCollection && !IsMappedToJson(c.ComplexType)))
+            {
+                AddNested(BindComplex(complex, prefix: "", storeObject, clrType, table), type.ClrType);
+            }
+
+            var navigations = type == entityType ? type.GetNavigations() : type.GetDeclaredNavigations();
+            foreach (var owned in navigations.Where(static n => n.TargetEntityType.IsOwned() && !IsOwnedCollection(n) && !IsMappedToJson(n.TargetEntityType)))
+            {
+                AddNested(BindOwned(owned, prefix: "", storeObject, clrType, table, schema), type.ClrType);
+            }
         }
 
-        foreach (var owned in entityType.GetNavigations()
-            .Where(static n => n.TargetEntityType.IsOwned() && !IsOwnedCollection(n) && !IsMappedToJson(n.TargetEntityType)))
+        void AddNested(BoundNested bound, Type declaringType)
         {
-            nested.Add(BindOwned(owned, prefix: "", storeObject, clrType, table, schema));
+            // Sibling types' objects of the same name would be columns of the same names.
+            if (nested.Any(n => n.Path == bound.Path))
+            {
+                throw new NotSupportedException(Format(ExceptionMessages.HierarchyNestedNameAmbiguous, clrType, bound.Path));
+            }
+
+            nested.Add(bound);
+            nestedTypes.Add(bound, declaringType);
         }
 
         // Owned types and complex types stored as JSON in a column of the row.
@@ -159,7 +177,7 @@ internal static class ModelBinder
         }
         else if (isHierarchy)
         {
-            hierarchy = BindHierarchy(entityType, bound, nested);
+            hierarchy = BindHierarchy(entityType, bound, nested, nestedTypes);
         }
 
         return new BoundEntity(
@@ -404,7 +422,8 @@ internal static class ModelBinder
     /// their rows: for a derived type, its own value and those of the types derived from it; for the root, only when its
     /// discriminator mapping is not complete.
     /// </summary>
-    private static BoundHierarchy BindHierarchy(IEntityType entityType, Dictionary<IProperty, BoundProperty> bound, List<BoundNested> nested)
+    private static BoundHierarchy BindHierarchy(
+        IEntityType entityType, Dictionary<IProperty, BoundProperty> bound, List<BoundNested> nested, Dictionary<BoundNested, Type> nestedTypes)
     {
         var root = entityType.GetRootType();
         var discriminator = entityType.FindDiscriminatorProperty()
@@ -414,7 +433,8 @@ internal static class ModelBinder
             .Select(t => new BoundConcreteType(
                 t.ClrType,
                 t.GetDiscriminatorValue(),
-                t.GetProperties().Select(p => bound[p]).Concat(nested.SelectMany(static n => n.AllProperties))
+                t.GetProperties().Select(p => bound[p])
+                    .Concat(nested.Where(n => nestedTypes[n].IsAssignableFrom(t.ClrType)).SelectMany(static n => n.AllProperties))
                     .ToDictionary(static p => p.Name, StringComparer.Ordinal)))
             .ToArray();
 

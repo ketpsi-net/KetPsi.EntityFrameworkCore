@@ -498,6 +498,12 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
     /// <summary>Accessories, whose query filter reads through a required and an optional navigation.</summary>
     public DbSet<Accessory> Accessories => Set<Accessory>();
 
+    public DbSet<Vehicle> Vehicles => Set<Vehicle>();
+
+    public DbSet<Car> Cars => Set<Car>();
+
+    public DbSet<Driver> Drivers => Set<Driver>();
+
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         optionsBuilder.UseSqlServer(connectionString);
@@ -807,6 +813,24 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             });
         });
         modelBuilder.Entity<Puppy>();
+        modelBuilder.Entity<Vehicle>(v =>
+        {
+            v.ToTable("Vehicles", "diff");
+            v.Property(x => x.Id).ValueGeneratedNever();
+            v.Property(x => x.Name).HasMaxLength(20);
+        });
+        modelBuilder.Entity<Car>(c =>
+        {
+            c.ComplexProperty(x => x.Engine, e => e.Property(x => x.Fuel).HasMaxLength(10));
+            c.HasMany(x => x.Drivers).WithMany(d => d.Cars).UsingEntity(j => j.ToTable("CarDrivers", "diff"));
+        });
+        modelBuilder.Entity<Bike>();
+        modelBuilder.Entity<Driver>(d =>
+        {
+            d.ToTable("Drivers", "diff");
+            d.Property(x => x.Id).ValueGeneratedNever();
+            d.Property(x => x.Name).HasMaxLength(20);
+        });
     }
 }
 
@@ -964,6 +988,44 @@ public sealed class GadgetStat
     public string Name { get; set; } = "";
 
     public int Quantity { get; set; }
+}
+
+/// <summary>A complex type of a derived type in a table-per-hierarchy mapping.</summary>
+public sealed class Engine
+{
+    public int Power { get; set; }
+
+    public string Fuel { get; set; } = "";
+}
+
+/// <summary>The root of a table-per-hierarchy mapping whose derived types have complex types and navigations.</summary>
+public abstract class Vehicle
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+}
+
+public sealed class Car : Vehicle
+{
+    public Engine Engine { get; set; } = new();
+
+    public List<Driver> Drivers { get; set; } = [];
+}
+
+public sealed class Bike : Vehicle
+{
+    public int Gears { get; set; }
+}
+
+/// <summary>Drives cars, a many-to-many navigation of a derived type.</summary>
+public sealed class Driver
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public List<Car> Cars { get; set; } = [];
 }
 
 public sealed class CommandCounter : DbCommandInterceptor

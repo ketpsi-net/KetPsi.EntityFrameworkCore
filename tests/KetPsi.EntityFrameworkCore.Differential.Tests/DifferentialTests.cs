@@ -998,6 +998,27 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("CustomersScored", [9]);
         cases.Add("CustomersWithTopScoreAbove", [6]);
         cases.Add("CustomerScoreAverages", []);
+        cases.Add("CustomerMoney", []);
+        cases.Add("CustomerIdsAndMoney", []);
+        cases.Add("CustomersAtHome", ["Rue 1", "Paris", "FR", "France"]);
+        cases.Add("CustomersAtHome", ["Rue 1", "Paris", "FR", "Germany"]);
+        cases.Add("CustomersNotAtHome", ["Rue 1", "Paris", "FR", "France"]);
+        cases.Add("CustomersWithMoney", [12.5m, "EUR"]);
+        cases.Add("CustomersWithMoney", [12.5m, "USD"]);
+        cases.Add("CustomersInCountryOf", ["DE", "Germany"]);
+        cases.Add("CustomersInFrance", []);
+        cases.Add("CustomerBalancesPerCity", []);
+        cases.Add("Vehicles", []);
+        cases.Add("VehiclesTracked", []);
+        cases.Add("CarsTracked", []);
+        cases.Add("CarsWithPower", [60]);
+        cases.Add("VehiclesWithPower", [60]);
+        cases.Add("VehiclesOrderedByPower", []);
+        cases.Add("CarEngines", []);
+        cases.Add("CarsWithEngine", [50, "ev"]);
+        cases.Add("CarsWithEngine", [50, "gas"]);
+        cases.Add("CarPowerPerFuel", []);
+        cases.Add("UpdateCarPower", []);
 #if NET10_0_OR_GREATER
         // Complex types stored as JSON are EF Core 10's; EF Core 9 words the tracked JSON projection's error its own way.
         cases.Add("CustomerPrefsTracked", []);
@@ -1177,6 +1198,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "MediaTracked()", "BooksTracked()", "ShelvesWithItemsTracked()", "ShelvesWithItemsThenPublisher()", "MediaFirstFilm()", "FindMedia(4)",
         "PaymentsTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()",
         "TaggedEntities()", "IncludeChain()", "IncludeString()", "SetAsAsyncEnumerable()",
+        "VehiclesTracked()", "CarsTracked()",
     };
 
     // Queries whose results have a defined order; other results are compared sorted by Id.
@@ -1442,6 +1464,9 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         ActiveGadget a => string.Create(CultureInfo.InvariantCulture, $"{a.Id}|{a.Name}"),
         GadgetStat s => string.Create(CultureInfo.InvariantCulture, $"{s.Name}|{s.Quantity}"),
         Accessory a => string.Create(CultureInfo.InvariantCulture, $"{a.Id}|{a.Name}|{a.GadgetId}|{a.CategoryId?.ToString(CultureInfo.InvariantCulture) ?? "null"}"),
+        Car c => string.Create(CultureInfo.InvariantCulture, $"{c.Id}|{c.Name}|{c.Engine?.Power}|{c.Engine?.Fuel}"),
+        Bike b => string.Create(CultureInfo.InvariantCulture, $"{b.Id}|{b.Name}|{b.Gears}"),
+        Driver d => string.Create(CultureInfo.InvariantCulture, $"{d.Id}|{d.Name}"),
         _ => throw new ArgumentException(entity.GetType().Name, nameof(entity)),
     };
 

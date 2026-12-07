@@ -90,7 +90,8 @@ internal static class EntityShapeBuilder
             nested.ToEquatableArray(),
             ownedCollections.ToEquatableArray(),
             nestedCollections.ToEquatableArray(),
-            primitives.ToEquatableArray());
+            primitives.ToEquatableArray(),
+            IsComplexStructCandidate(entity));
     }
 
     /// <summary>A primitive collection property the reader parses from its JSON column; <see langword="null"/> for anything else.</summary>
@@ -164,6 +165,10 @@ internal static class EntityShapeBuilder
     /// The shape of a property that can be a complex or owned type: a settable class with a parameterless constructor,
     /// or a struct, with scalar properties or nested objects of its own; <see langword="null"/> otherwise.
     /// </summary>
+    /// <summary>The shape of a property that can be a complex type, with its members; <see langword="null"/> otherwise.</summary>
+    internal static NestedShape? ComplexShape(IPropertySymbol property, Compilation compilation)
+        => BuildNested(property, compilation, [property.ContainingType], depth: 0);
+
     private static NestedShape? BuildNested(IPropertySymbol property, Compilation compilation, HashSet<ITypeSymbol> visited, int depth)
     {
         if (depth >= MaxNestedDepth || property.IsStatic || property.IsIndexer
@@ -386,6 +391,15 @@ internal static class EntityShapeBuilder
 
     private static Construction GetConstruction(INamedTypeSymbol entity, Compilation compilation)
     {
+        // A complex struct read whole is built in a local, so its properties are set directly.
+        if (IsComplexStructCandidate(entity))
+        {
+            return entity.GetMembers().OfType<IPropertySymbol>().All(p => p.IsStatic || p.SetMethod is null
+                || p.SetMethod is { IsInitOnly: false } set && GetSetter(set, compilation) == Setter.Direct)
+                ? Construction.New
+                : Construction.None;
+        }
+
         if (entity.IsAbstract || entity.IsStatic || entity.TypeKind != TypeKind.Class)
         {
             return Construction.None;

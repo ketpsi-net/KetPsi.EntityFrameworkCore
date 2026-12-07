@@ -23,6 +23,13 @@ internal sealed class BoundEntity
     private readonly Dictionary<BoundProperty, int> _indexes;
     private readonly ConcurrentDictionary<BoundJson, BoundEntity> _jsonViews = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<BoundNested, BoundEntity> _nestedViews = new(ReferenceEqualityComparer.Instance);
+    private readonly ConcurrentDictionary<BoundProperty, BoundEntity> _valueViews = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// The name the reader of a struct asks the ordinal of to read the struct whole from one column, as a value
+    /// converter stores it, rather than from the columns of a complex type.
+    /// </summary>
+    public const string ValueName = "<value>";
 
     public BoundEntity(
         Type clrType,
@@ -241,6 +248,17 @@ internal sealed class BoundEntity
                 presence: [.. relative.Presence.Select(p => properties.First(q => q.Name == p.Name))],
                 isOwned: n.IsOwned);
         }, this);
+
+    /// <summary>
+    /// The struct property <paramref name="property"/>, stored in one column through a value converter, as an entity of
+    /// its own over the same table: a projection of the struct reads it through the struct's reader, which reads a
+    /// complex type from its columns instead.
+    /// </summary>
+    public BoundEntity ValueView(BoundProperty property)
+        => _valueViews.GetOrAdd(
+            property,
+            static (p, owner) => new BoundEntity(p.ClrType, owner.Table, owner.Schema, [p with { Name = ValueName }], primaryKey: null, filterKeys: []),
+            this);
 
     /// <summary>
     /// The object or collection <paramref name="json"/> stored as JSON as an entity of its own: an object reads its

@@ -240,13 +240,45 @@ internal sealed class CapturedValueWriter
         public override SyntaxNode? VisitObjectCreationExpression(ObjectCreationExpressionSyntax node)
         {
             if (Model.GetOperation(node, CancellationToken) is not IObjectCreationOperation { Constructor: { } constructor, Type: { } type }
-                || !writer.IsAccessible(constructor) || node.Initializer is not null)
+                || !writer.IsAccessible(constructor))
             {
                 throw Fail(node);
             }
 
             var arguments = node.ArgumentList is { } list ? Visit(list)!.ToFullString() : "()";
-            return SyntaxFactory.ParseExpression($"new {writer.NameOf(type, node)}{arguments}");
+            return SyntaxFactory.ParseExpression($"new {writer.NameOf(type, node)}{arguments}{Initializer(node.Initializer)}");
+        }
+
+        // An object initializer that sets members the generated code can set, such as { Code = "FR", Name = name }.
+        private string Initializer(InitializerExpressionSyntax? initializer)
+        {
+            if (initializer is null)
+            {
+                return "";
+            }
+
+            if (!initializer.IsKind(SyntaxKind.ObjectInitializerExpression))
+            {
+                throw Fail(initializer);
+            }
+
+            var assignments = new List<string>();
+            foreach (var expression in initializer.Expressions)
+            {
+                if (expression is not AssignmentExpressionSyntax { Left: IdentifierNameSyntax name, Right: var assigned } assignment
+                    || !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression)
+                    || assigned is InitializerExpressionSyntax
+                    || Model.GetSymbolInfo(name, CancellationToken).Symbol is not ({ } member and (IPropertySymbol { SetMethod: not null } or IFieldSymbol { IsReadOnly: false }))
+                    || !writer.IsAccessible(member)
+                    || member is IPropertySymbol { SetMethod: { } setter } && !writer.IsAccessible(setter))
+                {
+                    throw Fail(expression);
+                }
+
+                assignments.Add(name.Identifier.ValueText + " = " + Visit(assigned)!.ToFullString());
+            }
+
+            return " { " + string.Join(", ", assignments) + " }";
         }
 
         public override SyntaxNode? VisitImplicitObjectCreationExpression(ImplicitObjectCreationExpressionSyntax node)
@@ -258,7 +290,7 @@ internal sealed class CapturedValueWriter
             }
 
             var arguments = (ArgumentListSyntax)Visit(node.ArgumentList)!;
-            return SyntaxFactory.ParseExpression($"new {writer.NameOf(type, node)}{arguments.ToFullString()}");
+            return SyntaxFactory.ParseExpression($"new {writer.NameOf(type, node)}{arguments.ToFullString()}{Initializer(node.Initializer)}");
         }
 
         // The C# that replaces the expression, or null to rewrite its parts.

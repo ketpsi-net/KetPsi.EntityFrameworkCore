@@ -224,6 +224,21 @@ internal static class SeedData
         new() { Id = 3, DogId = 3, Color = "red" },
     ];
 
+    // Two cars with engines and drivers, one shared, and a bike, which has no engine.
+    public static IEnumerable<Vehicle> Vehicles()
+    {
+        var al = new Driver { Id = 1, Name = "Al" };
+        var bo = new Driver { Id = 2, Name = "Bo" };
+        return
+        [
+            new Car { Id = 1, Name = "c1", Engine = new Engine { Power = 100, Fuel = "gas" }, Drivers = [al, bo] },
+            new Car { Id = 2, Name = "c2", Engine = new Engine { Power = 50, Fuel = "ev" }, Drivers = [bo] },
+            new Bike { Id = 3, Name = "b3", Gears = 7 },
+            new Car { Id = 4, Name = "c4", Engine = new Engine { Power = 70, Fuel = "ev" } },
+            new Bike { Id = 5, Name = "b5", Gears = 21 },
+        ];
+    }
+
     // Two customers in one city, a nested country shared by two, an optional owned work place missing for one.
     public static IEnumerable<Customer> Customers() =>
     [

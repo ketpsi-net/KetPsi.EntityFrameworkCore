@@ -20,6 +20,10 @@ namespace KetPsi.EntityFrameworkCore.Generator.Model;
 /// </param>
 /// <param name="NestedCollections">The collection navigations whose elements can be stored as a JSON array.</param>
 /// <param name="PrimitiveCollections">The collections of scalars, which EF Core stores as JSON arrays.</param>
+/// <param name="IsValue">
+/// Whether the type is a mutable struct, which the model can map as a complex type or store in one column through a
+/// value converter: its reader reads it whole from that column when the runtime asks for it.
+/// </param>
 /// <param name="IsAbstract">
 /// Whether the type is abstract: the base of a hierarchy whose derived entities are read instead, or an error when no
 /// entity derives from it.
@@ -35,7 +39,8 @@ internal sealed record EntityShape(
     EquatableArray<NestedShape> Nested = default,
     EquatableArray<EntityShape> OwnedCollections = default,
     EquatableArray<NestedCollectionShape> NestedCollections = default,
-    EquatableArray<PrimitiveCollectionShape> PrimitiveCollections = default)
+    EquatableArray<PrimitiveCollectionShape> PrimitiveCollections = default,
+    bool IsValue = false)
 {
     /// <summary>Whether a reader can be generated: the entity can be constructed and every property read.</summary>
     public bool CanRead => Construction != Construction.None && Diagnostics.Count == 0;

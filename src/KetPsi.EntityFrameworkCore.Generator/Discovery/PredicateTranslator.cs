@@ -419,6 +419,14 @@ internal sealed class PredicateTranslator
             return $"new {Templates}.ValueComparisonTemplate({TranslateValue(third)}, {Templates}.ComparisonOperator.{Flip(comparison)}, {TranslateValue(fourth)})";
         }
 
+        // c.Home == home: a complex value compared with one the query doesn't read, member by member.
+        if (comparison is "Equal" or "NotEqual"
+            && (ComplexComparison(binary.Left, binary.Right, comparison == "Equal", Right(path))
+                ?? ComplexComparison(binary.Right, binary.Left, comparison == "Equal", Left(path))) is { } complex)
+        {
+            return complex;
+        }
+
         // Two values read from the row, or a computed one: compared in SQL.
         if (IsComputedComparison(binary))
         {
@@ -472,6 +480,64 @@ internal sealed class PredicateTranslator
         }
 
         return $"new {Templates}.ComparisonTemplate(\"{property.Name}\", {Templates}.ComparisonOperator.{comparison}, {index})";
+    }
+
+    /// <summary>
+    /// A complex value, such as <c>c.Home</c>, compared with a value the query doesn't read, as EF Core compares it: each
+    /// member's column with the value's member, all equal for equality, one unequal for inequality. A struct can also
+    /// be a column a value converter stores it in, which the runtime compares whole. Null when the comparison is no
+    /// such thing.
+    /// </summary>
+    private string? ComplexComparison(ExpressionSyntax complex, ExpressionSyntax value, bool equal, string valuePath)
+    {
+        if (_operands is not null || _readValue is not null || !ReferencesParameter(complex) || ReferencesParameter(value)
+            || IsNullLiteral(value) || StripParentheses(complex) is not MemberAccessExpressionSyntax member
+            || PropertyPath(member, out var depth, out var cast, out var castFrom) is not { } chain
+            || EntityShapeBuilder.IsCollectionNavigation(chain[chain.Count - 1].Type)
+            || EntityShapeBuilder.ComplexShape(chain[chain.Count - 1], _model.Compilation) is not { } shape
+            || !ComplexMembers(shape, "", "").Any())
+        {
+            return null;
+        }
+
+        var prefix = Outer(depth) + Names(chain, cast, castFrom);
+        var type = TypeName(chain[chain.Count - 1].Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), complex);
+        var comparison = equal ? "Equal" : "NotEqual";
+        string? whole = null;
+        if (shape.IsValueType)
+        {
+            whole = $"new {Templates}.ComparisonTemplate(\"{prefix}\", {Templates}.ComparisonOperator.{comparison}, {AddValue(value, valuePath)})";
+        }
+
+        var members = new List<string>();
+        foreach (var (memberPath, access) in ComplexMembers(shape, "", ""))
+        {
+            var slot = AddValue(value, valuePath);
+            _valuePaths[slot] = shape.IsValueType
+                ? $"(({type}){_valuePaths[slot]}!){access}"
+                : $"(({type}?){_valuePaths[slot]})?{access}";
+            members.Add($"new {Templates}.ComparisonTemplate(\"{prefix}.{memberPath}\", {Templates}.ComparisonOperator.{comparison}, {slot})");
+        }
+
+        var combined = members.Aggregate((left, right) => $"new {Templates}.{(equal ? "AndTemplate" : "OrTemplate")}({left}, {right})");
+        return $"new {Templates}.ComplexEqualityTemplate(\"{prefix}\", {combined}{(whole is null ? "" : ", " + whole)})";
+    }
+
+    // The scalar members of a complex type, nested ones included: their paths, and the C# that reads each from a value.
+    private static IEnumerable<(string Path, string Access)> ComplexMembers(NestedShape shape, string path, string access)
+    {
+        foreach (var property in shape.Properties)
+        {
+            yield return (path + property.Name, access + "." + property.Name);
+        }
+
+        foreach (var nested in shape.Nested)
+        {
+            foreach (var member in ComplexMembers(nested, path + nested.Name + ".", access + "." + nested.Name + (nested.IsValueType ? "" : "?")))
+            {
+                yield return member;
+            }
+        }
     }
 
     // Whether a comparison needs computed values: either side reads the row other than as one property.
@@ -578,6 +644,12 @@ internal sealed class PredicateTranslator
         if (method.Name == ContainsMethod && arguments.Count > 0 && EntityProperty(arguments[arguments.Count - 1].Expression) is { } item)
         {
             return TranslateContains(invocation, method, receiver, item, path);
+        }
+
+        if (method.Name == EqualsMethod && !method.IsStatic && arguments.Count == 1 && receiver is not null
+            && ComplexComparison(receiver, arguments[0].Expression, equal: true, Argument(path, 0)) is { } complexEquals)
+        {
+            return complexEquals;
         }
 
         if (method.Name == EqualsMethod && !method.IsStatic && arguments.Count == 1 && receiver is not null

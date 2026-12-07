@@ -83,7 +83,7 @@ internal static class ReaderEmitter
 
         foreach (var entity in entities)
         {
-            writer.Line($"{Infrastructure}.EntityReaders.Register(new {entity.ReaderName}());");
+            writer.Line($"{Infrastructure}.EntityReaders.{(entity.IsValue ? "RegisterValue" : "Register")}(new {entity.ReaderName}());");
         }
 
         // An abstract root has no reader, its rows being read as its derived types, but a query of it can be made.
@@ -224,6 +224,11 @@ internal static class ReaderEmitter
             writer.Line($"    \"{JsonName}\",");
         }
 
+        if (entity.IsValue)
+        {
+            writer.Line($"    \"{ValueName}\",");
+        }
+
         writer
             .Line("];")
             .Line()
@@ -237,6 +242,13 @@ internal static class ReaderEmitter
         {
             var self = Ordinal(jsonIndex + nested.Count + jsonCollections.Count + entity.PrimitiveCollections.Count);
             writer.Open($"if ({self} >= 0)").Line($"return {JsonClass}.Read_{JsonId(entity.TypeName)}({Reader}.GetString({self}));").Close();
+        }
+
+        // A struct stored in one column through a value converter is read whole from it.
+        if (entity.IsValue)
+        {
+            var self = Ordinal(jsonIndex + nested.Count + jsonCollections.Count + entity.PrimitiveCollections.Count + (isJsonObject ? 1 : 0));
+            writer.Open($"if ({self} >= 0)").Line($"return {Reader}.GetFieldValue<{entity.TypeName}>({self});").Close();
         }
 
         WriteConstruction(writer, entity);
@@ -393,6 +405,7 @@ internal static class ReaderEmitter
 
     // The marker of a JSON document's column, which the runtime maps as BoundJson.JsonName.
     private const string JsonName = "<json>";
+    private const string ValueName = "<value>";
 
     private const string JsonClass = "KetPsiJson";
     private const string Json = "global::System.Text.Json";

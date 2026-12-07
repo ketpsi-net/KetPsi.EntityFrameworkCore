@@ -47,6 +47,9 @@ internal static class ExceptionMessages
     public const string EntityInheritanceNotSupported =
         "The entity type '{0}' is part of an inheritance hierarchy without a discriminator, which KetPsi.EntityFrameworkCore does not support.";
 
+    public const string HierarchyNestedNameAmbiguous =
+        "Types of the hierarchy of '{0}' each have a complex or owned property '{1}', which KetPsi.EntityFrameworkCore can't tell apart yet. Give them different names.";
+
     public const string HierarchyNestedNotSupported =
         "The entity type '{0}' is part of a hierarchy mapped table-per-type or table-per-concrete-type and has complex, owned or JSON members, or a primitive collection, which KetPsi.EntityFrameworkCore does not support in such a hierarchy yet.";
 
@@ -281,6 +284,9 @@ internal static class ExceptionMessages
 
     public const string LeftJoinInnerNavigation =
         "The inner query of a left join filters through a navigation of '{0}', which KetPsi.EntityFrameworkCore does not support yet. Filter on the inner entity's own properties.";
+
+    public const string EntityEqualityNotSupported =
+        "'{0}' is compared as a whole, but it is a navigation to an entity, which EF Core compares by key and KetPsi.EntityFrameworkCore does not support yet. Compare the keys instead.";
 
     public const string LeftJoinKeyless =
         "The entity type '{0}' has no key, so a left join can't tell whether it is missing.";

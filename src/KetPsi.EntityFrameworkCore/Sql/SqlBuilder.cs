@@ -919,6 +919,8 @@ internal sealed class SqlBuilder
         NullCheckTemplate nullCheck => new NullCheckTemplate(rename(nullCheck.PropertyName, depth), nullCheck.IsNull),
         InListTemplate inList => new InListTemplate(rename(inList.PropertyName, depth), inList.ValueIndex),
         NotTemplate not => new NotTemplate(Renamed(not.Operand, rename, depth)),
+        ComplexEqualityTemplate complex => new ComplexEqualityTemplate(
+            rename(complex.Path, depth), Renamed(complex.Members, rename, depth), complex.Whole is null ? null : Renamed(complex.Whole, rename, depth)),
         AndTemplate and => new AndTemplate(Renamed(and.Left, rename, depth), Renamed(and.Right, rename, depth)),
         OrTemplate or => new OrTemplate(Renamed(or.Left, rename, depth), Renamed(or.Right, rename, depth)),
         ValueComparisonTemplate comparison => new ValueComparisonTemplate(
@@ -1741,6 +1743,7 @@ internal sealed class SqlBuilder
         NullCheckTemplate nullCheck => [nullCheck.PropertyName],
         InListTemplate inList => [inList.PropertyName],
         NotTemplate not => TemplateNames(not.Operand),
+        ComplexEqualityTemplate complex => TemplateNames(complex.Members),
         AndTemplate and => TemplateNames(and.Left).Concat(TemplateNames(and.Right)),
         OrTemplate or => TemplateNames(or.Left).Concat(TemplateNames(or.Right)),
         ValueComparisonTemplate comparison => ValueNames(comparison.Left).Concat(ValueNames(comparison.Right)),
@@ -1801,6 +1804,18 @@ internal sealed class SqlBuilder
                     .Select(key => nullCheck.PropertyName + "." + key)
                     .Select(PredicateTemplate (key) => new NullCheckTemplate(key, nullCheck.IsNull))
                     .Aggregate((left, right) => nullCheck.IsNull ? new OrTemplate(left, right) : new AndTemplate(left, right));
+            case ComplexEqualityTemplate complex:
+                // A complex value is its members' columns; an entity would be compared by key.
+                if (NestedAt(complex.Path) is not null || JsonAt(complex.Path) is (_, { IsCollection: false }))
+                {
+                    return ExpandNavigationChecks(complex.Members);
+                }
+
+                // A struct a value converter stores in one column is compared whole.
+                return complex.Whole is { } whole && NavigationAt(complex.Path) is null
+                    ? whole
+                    : throw new NotSupportedException(string.Format(
+                        CultureInfo.InvariantCulture, ExceptionMessages.EntityEqualityNotSupported, complex.Path));
             case NotTemplate not:
                 var operand = ExpandNavigationChecks(not.Operand);
                 return ReferenceEquals(operand, not.Operand) ? not : new NotTemplate(operand);
@@ -2061,6 +2076,14 @@ internal sealed class SqlBuilder
             var view = new JoinTarget(parent.Alias, parent.Entity.NestedView(nested), parent.AlwaysExists && nested.Presence.Count == 0);
             State.Targets.Add(path, view);
             return view;
+        }
+
+        // A struct a value converter stores in one column, projected whole, is read by its reader from that column.
+        if (parent.Entity.HasProperty(name) && parent.Entity.GetProperty(name) is { ClrType.IsValueType: true } value)
+        {
+            var column = new JoinTarget(parent.Alias, parent.Entity.ValueView(value), parent.AlwaysExists);
+            State.Targets.Add(path, column);
+            return column;
         }
 
         var navigation = parent.Entity.GetNavigation(name);

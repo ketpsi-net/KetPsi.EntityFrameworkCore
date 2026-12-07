@@ -21,6 +21,7 @@ internal static class PredicateBinder
         NullCheckTemplate nullCheck => new BoundNullCheck(resolve(nullCheck.PropertyName), nullCheck.IsNull),
         InListTemplate inList => new BoundInList(resolve(inList.PropertyName), inList.ValueIndex),
         NotTemplate not => new BoundNot(Bind(not.Operand, resolve, owner)),
+        ComplexEqualityTemplate complex => Bind(complex.Members, resolve, owner),
         AndTemplate and => new BoundAnd(Bind(and.Left, resolve, owner), Bind(and.Right, resolve, owner)),
         OrTemplate or => new BoundOr(Bind(or.Left, resolve, owner), Bind(or.Right, resolve, owner)),
         ValueComparisonTemplate comparison => new BoundValueComparison(

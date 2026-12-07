@@ -192,7 +192,8 @@ on a `DbSet`, but after any KetPsi operator they run the query and finish in mem
   - Not translated, as in EF Core (KP2003): `DayOfWeek`, `Ticks`, `AddTicks`, `new DateTime(...)` of the row's values,
     subtracting dates, `Math.Log(x, base)`, `MidpointRounding` overloads and `MathF`. A `new DateTime(2026, 1, 3)` that
     reads no column is a value, as anywhere else.
-- Not translatable: comparing a navigation with anything but `null` (KP2002); `StringComparison` overloads,
+- Not translatable: comparing a navigation with another navigation (KP2002), or with a value as a whole (`p.Blog == blog`,
+  `NotSupportedException` when the query runs; compare the keys); `StringComparison` overloads,
   `ToUpperInvariant`, `Trim(chars)`, `PadLeft`, the indexer `Name[0]`, `ToString()` of enums, dates and decimals, and
   other methods (KP2003); the other `EF.Functions`, such as `DateDiffMicrosecond` (KP2004); other collection queries, such as
   `Distinct()`, `First()`, `Take()` or `Contains(entity)` on a collection, an aggregate of a subquery
@@ -664,9 +665,18 @@ use(count.Value, posts.Value, blog.Value);
   - Not supported yet: indexing a JSON collection (`c.Visits[0]`), projecting a filtered JSON collection
     (`c.Visits.Where(...).Select(...).ToList()`), querying objects nested in JSON collection elements, and custom
     JSON property names (`HasJsonPropertyName`) when reading.
-  - Not supported yet: a whole complex struct as a projected value (`Select(c => c.Balance)`; select its members),
-    aggregates of complex members inside `GroupBy` (`g.Sum(c => c.Balance.Amount)`, KP2011), complex equality
-    (`c.Home == address`, KP2002), and complex types of derived types of a hierarchy.
+  - A whole complex value is projected as EF Core reads it, structs too (`Select(c => c.Balance)`,
+    `new { c.Id, c.Balance }`); a mutable struct stored in one column through a value converter is still read from
+    its column.
+  - Complex equality compares every column, as EF Core does: `c.Home == home`, `c.Home.Country == new Country { ... }`,
+    `c.Balance.Equals(money)` are true when every member is equal; `!=` when one differs. The value must not read the
+    row (a captured variable or a `new` with an object initializer). Comparing a navigation to an entity as a whole
+    throws `NotSupportedException`; compare its key.
+  - Aggregates of complex members inside `GroupBy` work (`g.Sum(c => c.Balance.Amount)`).
+  - Complex and owned types of derived types in a table-per-hierarchy mapping (`Car.Engine` on `Vehicle`) are columns
+    of the hierarchy's table, read for the rows of that type and queried through the derived set (`db.Cars`) or a cast
+    (`((Car)v).Engine.Power`). Two sibling types with a complex or owned property of the same name throw
+    `NotSupportedException`.
 - Entities not mapped to a table are read as EF Core reads them: from the view of `ToView` (keyless or not; it wins
   over a table mapped too), the SQL of `ToSqlQuery` (a derived table), and the parameterless table-valued function of
   `ToFunction` (`[dbo].[Fn]()`); a function with parameters, queried through `FromExpression`, is not supported.

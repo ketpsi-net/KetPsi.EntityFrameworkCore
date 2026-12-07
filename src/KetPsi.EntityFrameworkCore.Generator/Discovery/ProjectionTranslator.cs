@@ -630,13 +630,13 @@ internal sealed partial class ProjectionTranslator
             var isLast = i == rest.Count - 1;
             if (EntityShapeBuilder.NavigationTarget(type) is null)
             {
-                // A member of a complex struct is a column of its owner.
+                // A member of a complex struct is a column of its owner, and the struct itself is read whole from them.
                 if (!isLast && EntityShapeBuilder.IsComplexStructCandidate(type))
                 {
                     continue;
                 }
 
-                return isLast && EntityShapeBuilder.IsReadableScalar(type);
+                return isLast && (EntityShapeBuilder.IsReadableScalar(type) || EntityShapeBuilder.IsComplexStructCandidate(type));
             }
 
             // A joined entity is joined before any paging, which its navigations would have to follow.
@@ -795,7 +795,10 @@ internal sealed partial class ProjectionTranslator
         {
             var property = rest[i];
             var isLast = i == rest.Count - 1;
-            if (isLast && EntityShapeBuilder.IsReadableScalar(property.Type))
+
+            // A mutable struct can be a complex type or a column with a converter: its reader reads either, as the
+            // model says.
+            if (isLast && EntityShapeBuilder.IsReadableScalar(property.Type) && !EntityShapeBuilder.IsComplexStructCandidate(property.Type))
             {
                 return Column(entity, property, path.Path, syntax, asNullable);
             }

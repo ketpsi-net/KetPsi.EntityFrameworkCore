@@ -37,6 +37,17 @@ public static class EntityReaders
     }
 
     /// <summary>
+    /// Registers the reader of a struct a projection reads whole: a complex type, or a value stored in one column
+    /// through a value converter. It is never tracked, so it needs no query.
+    /// </summary>
+    public static void RegisterValue<T>(IEntityReader<T> reader)
+        where T : struct
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        Operations.TryAdd(typeof(T), new ValueOperations<T>(reader));
+    }
+
+    /// <summary>
     /// Registers an entity type without a reader of its own, such as the abstract root of a hierarchy, whose rows are
     /// read as their derived types, so a query of it can be created from its type alone.
     /// </summary>
@@ -82,6 +93,17 @@ internal abstract class EntityOperations
 
     /// <summary>Returns the entity the context already tracks under <paramref name="key"/>, or <see langword="null"/>.</summary>
     public abstract object? FindTracked(DbContext context, object?[] key);
+}
+
+/// <summary>Reads a struct whole: it has no identity, so nothing tracks it.</summary>
+internal sealed class ValueOperations<T>(IEntityReader<T> reader) : EntityOperations
+    where T : struct
+{
+    public override IReadOnlyList<string> PropertyNames => reader.PropertyNames;
+
+    public override object Read(DbDataReader row, ReadOnlySpan<int> ordinals) => reader.Read(row, ordinals);
+
+    public override object? FindTracked(DbContext context, object?[] key) => null;
 }
 
 internal sealed class EntityOperations<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IEntityReader<T> reader) : EntityOperations
