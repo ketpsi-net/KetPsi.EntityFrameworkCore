@@ -182,6 +182,42 @@ public sealed class ProductLabel
     public string Label { get; init; } = "";
 }
 
+/// <summary>The abstract root of a table-per-type mapping: a table for each type, with the columns it declares.</summary>
+public abstract class Promotion
+{
+    public int Id { get; set; }
+
+    public string Title { get; set; } = "";
+}
+
+public sealed class PercentPromotion : Promotion
+{
+    public int Percent { get; set; }
+}
+
+public sealed class BundlePromotion : Promotion
+{
+    public int Size { get; set; }
+}
+
+/// <summary>The abstract root of a table-per-concrete-type mapping: a table for each concrete type, with every column.</summary>
+public abstract class Fee
+{
+    public int Id { get; set; }
+
+    public decimal Amount { get; set; }
+}
+
+public sealed class FlatFee : Fee
+{
+    public string Label { get; set; } = "";
+}
+
+public sealed class RateFee : Fee
+{
+    public int Rate { get; set; }
+}
+
 public sealed class ShopDb(DbContextOptions<ShopDb> options) : DbContext(options)
 {
     /// <summary>A shadow property: tracked queries must hand its value to the change tracker.</summary>
@@ -192,6 +228,10 @@ public sealed class ShopDb(DbContextOptions<ShopDb> options) : DbContext(options
     public DbSet<Review> Reviews => Set<Review>();
 
     public DbSet<Coupon> Coupons => Set<Coupon>();
+
+    public DbSet<Promotion> Promotions => Set<Promotion>();
+
+    public DbSet<Fee> Fees => Set<Fee>();
 
     public DbSet<Pet> Pets => Set<Pet>();
 
@@ -273,6 +313,29 @@ public sealed class ShopDb(DbContextOptions<ShopDb> options) : DbContext(options
             b.Property(c => c.IsActive).HasConversion(new BoolToStringConverter("N", "Y")).HasMaxLength(1);
             b.HasOne(c => c.Product).WithMany().HasForeignKey(c => c.ProductId);
         });
+
+        modelBuilder.Entity<Promotion>(b =>
+        {
+            b.UseTptMappingStrategy();
+            b.ToTable("Promotions", "shop");
+            b.Property(p => p.Id).ValueGeneratedNever();
+            b.Property(p => p.Title).HasMaxLength(20);
+        });
+        modelBuilder.Entity<PercentPromotion>().ToTable("PercentPromotions", "shop");
+        modelBuilder.Entity<BundlePromotion>().ToTable("BundlePromotions", "shop");
+
+        modelBuilder.Entity<Fee>(b =>
+        {
+            b.UseTpcMappingStrategy();
+            b.Property(f => f.Id).ValueGeneratedNever();
+            b.Property(f => f.Amount).HasPrecision(10, 2);
+        });
+        modelBuilder.Entity<FlatFee>(b =>
+        {
+            b.ToTable("FlatFees", "shop");
+            b.Property(f => f.Label).HasMaxLength(20);
+        });
+        modelBuilder.Entity<RateFee>().ToTable("RateFees", "shop");
 
         modelBuilder.Entity<Pet>(b =>
         {

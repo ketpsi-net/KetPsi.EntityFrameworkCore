@@ -85,14 +85,6 @@ public sealed class HierarchyTests : IDisposable
         Assert.Equal("Kind", vehicle.Hierarchy.Discriminator.ColumnName);
     }
 
-    [Fact]
-    public void TablePerType_IsNotSupported()
-    {
-        using var tpt = new TptZooContext();
-
-        Assert.Throws<NotSupportedException>(() => ModelBinder.GetEntity(tpt.Model, typeof(Cat)));
-    }
-
     // --- SQL.
 
     [Fact]

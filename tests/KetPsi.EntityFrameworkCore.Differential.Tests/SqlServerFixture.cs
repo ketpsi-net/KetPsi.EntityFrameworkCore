@@ -49,6 +49,11 @@ public sealed class SqlServerFixture : IAsyncLifetime
         db.Collars.AddRange(SeedData.Collars());
         db.Customers.AddRange(SeedData.Customers());
         db.Shipments.AddRange(SeedData.Shipments());
+        db.Shelves.AddRange(SeedData.Shelves());
+        db.Publishers.AddRange(SeedData.Publishers());
+        db.Media.AddRange(SeedData.Media());
+        db.Invoices.AddRange(SeedData.Invoices());
+        db.Payments.AddRange(SeedData.Payments());
 
         await db.SaveChangesAsync();
     }

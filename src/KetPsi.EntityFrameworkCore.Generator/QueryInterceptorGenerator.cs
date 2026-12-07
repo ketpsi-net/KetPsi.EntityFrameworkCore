@@ -243,7 +243,8 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
             .Select(static g => g.First())
             .OrderBy(static e => e.TypeName, StringComparer.Ordinal)
             .ToList();
-        context.AddSource(ReaderEmitter.HintName, ReaderEmitter.Emit(readable, references.HasSqlServer, navigationEntities, model.Names));
+        var abstractEntities = entities.Where(e => e.IsAbstract && HasDerived(e, derived)).ToList();
+        context.AddSource(ReaderEmitter.HintName, ReaderEmitter.Emit(readable, references.HasSqlServer, navigationEntities, model.Names, abstractEntities));
     }
 
     /// <summary>

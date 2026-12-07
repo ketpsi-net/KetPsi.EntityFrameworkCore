@@ -465,6 +465,24 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
 
     public DbSet<Shipment> Shipments => Set<Shipment>();
 
+    public DbSet<Shelf> Shelves => Set<Shelf>();
+
+    public DbSet<Publisher> Publishers => Set<Publisher>();
+
+    public DbSet<Media> Media => Set<Media>();
+
+    public DbSet<Book> Books => Set<Book>();
+
+    public DbSet<Film> Films => Set<Film>();
+
+    public DbSet<Invoice> Invoices => Set<Invoice>();
+
+    public DbSet<Payment> Payments => Set<Payment>();
+
+    public DbSet<CardPayment> CardPayments => Set<CardPayment>();
+
+    public DbSet<BankPayment> BankPayments => Set<BankPayment>();
+
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         optionsBuilder.UseSqlServer(connectionString);
@@ -603,6 +621,74 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             p.HasQueryFilter(x => !x.Name.StartsWith("_"));
         });
 
+        // A table for each media type; the root's filter applies to every derived set.
+        modelBuilder.Entity<Shelf>(s =>
+        {
+            s.ToTable("Shelves", "diff");
+            s.Property(x => x.Id).ValueGeneratedNever();
+            s.Property(x => x.Name).HasMaxLength(20);
+            s.HasMany(x => x.Items).WithOne(x => x.Shelf).HasForeignKey(x => x.ShelfId);
+        });
+        modelBuilder.Entity<Publisher>(p =>
+        {
+            p.ToTable("Publishers", "diff");
+            p.Property(x => x.Id).ValueGeneratedNever();
+            p.Property(x => x.Name).HasMaxLength(20);
+        });
+        modelBuilder.Entity<Media>(m =>
+        {
+            m.UseTptMappingStrategy();
+            m.ToTable("Media", "diff");
+            m.Property(x => x.Id).ValueGeneratedNever();
+            m.Property(x => x.Title).HasMaxLength(20);
+            m.HasQueryFilter(x => !x.IsArchived);
+        });
+        modelBuilder.Entity<Book>(b =>
+        {
+            b.ToTable("Books", "diff");
+            b.Property(x => x.Format).HasMaxLength(10);
+            b.HasOne(x => x.Publisher).WithMany().HasForeignKey(x => x.PublisherId);
+        });
+        modelBuilder.Entity<Film>(f =>
+        {
+            f.ToTable("Films", "diff");
+            f.Property(x => x.Format).HasMaxLength(10);
+        });
+        modelBuilder.Entity<Series>().ToTable("Series", "diff");
+
+        // A table for each concrete payment type, with every column of its type.
+        modelBuilder.Entity<Invoice>(i =>
+        {
+            i.ToTable("Invoices", "diff");
+            i.Property(x => x.Id).ValueGeneratedNever();
+            i.Property(x => x.Number).HasMaxLength(10);
+            i.HasMany(x => x.Payments).WithOne(x => x.Invoice).HasForeignKey(x => x.InvoiceId);
+        });
+        modelBuilder.Entity<Payment>(p =>
+        {
+            p.UseTpcMappingStrategy();
+            p.Property(x => x.Id).ValueGeneratedNever();
+            p.Property(x => x.Amount).HasPrecision(10, 2);
+            p.HasQueryFilter(x => !x.IsVoid);
+        });
+        modelBuilder.Entity<CardPayment>(c =>
+        {
+            c.ToTable("CardPayments", "diff");
+            c.Property(x => x.Last4).HasMaxLength(4);
+            c.Property(x => x.Reference).HasMaxLength(10);
+        });
+        modelBuilder.Entity<BankPayment>(b =>
+        {
+            b.ToTable("BankPayments", "diff");
+            b.Property(x => x.Iban).HasMaxLength(10);
+            b.Property(x => x.Reference).HasMaxLength(10);
+        });
+        modelBuilder.Entity<WirePayment>(w =>
+        {
+            w.ToTable("WirePayments", "diff");
+            w.Property(x => x.Swift).HasMaxLength(10);
+        });
+
         modelBuilder.Entity<Cat>(c =>
         {
             c.Property(x => x.Color).HasMaxLength(10);
@@ -687,6 +773,106 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
 /// Records the commands EF Core itself executes. KetPsi queries never go through EF's command pipeline, so with
 /// KetPsi the only commands here are the ones SaveChanges sends.
 /// </summary>
+/// <summary>Holds media of every type, a table-per-type hierarchy.</summary>
+public sealed class Shelf
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public List<Media> Items { get; set; } = [];
+}
+
+public sealed class Publisher
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+}
+
+/// <summary>The abstract root of a table-per-type mapping: a table for each type, with the columns it declares.</summary>
+public abstract class Media
+{
+    public int Id { get; set; }
+
+    public string Title { get; set; } = "";
+
+    public int Year { get; set; }
+
+    public bool IsArchived { get; set; }
+
+    public int? ShelfId { get; set; }
+
+    public Shelf? Shelf { get; set; }
+}
+
+public class Book : Media
+{
+    public int Pages { get; set; }
+
+    public string? Format { get; set; }
+
+    public int? PublisherId { get; set; }
+
+    public Publisher? Publisher { get; set; }
+}
+
+/// <summary>Has a property named like one of its sibling's, in a table of its own.</summary>
+public class Film : Media
+{
+    public int Minutes { get; set; }
+
+    public string? Format { get; set; }
+}
+
+public sealed class Series : Film
+{
+    public int Seasons { get; set; }
+}
+
+/// <summary>Is paid by payments of every type, a table-per-concrete-type hierarchy.</summary>
+public sealed class Invoice
+{
+    public int Id { get; set; }
+
+    public string Number { get; set; } = "";
+
+    public List<Payment> Payments { get; set; } = [];
+}
+
+/// <summary>The abstract root of a table-per-concrete-type mapping: a table for each concrete type, with every column.</summary>
+public abstract class Payment
+{
+    public int Id { get; set; }
+
+    public decimal Amount { get; set; }
+
+    public bool IsVoid { get; set; }
+
+    public int InvoiceId { get; set; }
+
+    public Invoice? Invoice { get; set; }
+}
+
+public sealed class CardPayment : Payment
+{
+    public string Last4 { get; set; } = "";
+
+    public string? Reference { get; set; }
+}
+
+public class BankPayment : Payment
+{
+    public string Iban { get; set; } = "";
+
+    public string? Reference { get; set; }
+}
+
+public sealed class WirePayment : BankPayment
+{
+    public string Swift { get; set; } = "";
+}
+
 public sealed class CommandCounter : DbCommandInterceptor
 {
     private const string NoCountOff = "SET NOCOUNT OFF;";

@@ -931,6 +931,55 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("FallbackAcrossStatements", [3]);
         cases.Add("FallbackInBatch", [3]);
         cases.Add("FallbackPage", [2]);
+        cases.Add("Media", []);
+        cases.Add("MediaTracked", []);
+        cases.Add("MediaIgnoringFilters", []);
+        cases.Add("Films", []);
+        cases.Add("BooksTracked", []);
+        cases.Add("BooksOrderedByPages", []);
+        cases.Add("MediaThatAreFilms", []);
+        cases.Add("MediaExactlyFilms", []);
+        cases.Add("MediaOfTypeSeries", []);
+        cases.Add("MediaLongerThan", [60]);
+        cases.Add("MediaWithFormat", ["dvd"]);
+        cases.Add("MediaAsBooks", []);
+        cases.Add("MediaPages", []);
+        cases.Add("ShelvesWithLongFilms", [100]);
+        cases.Add("ShelvesWithItems", []);
+        cases.Add("ShelvesWithItemsTracked", []);
+        cases.Add("ShelvesWithItemsThenPublisher", []);
+        cases.Add("BooksWithPublisher", []);
+        cases.Add("MediaWithShelf", []);
+        cases.Add("MediaOnShelf", ["Back"]);
+        cases.Add("MediaPublishers", []);
+        cases.Add("MediaPaged", [1, 2]);
+        cases.Add("MediaCounts", []);
+        cases.Add("MediaPerShelf", []);
+        cases.Add("MediaFirstFilm", []);
+        cases.Add("FindMedia", [4]);
+        cases.Add("MediaPage", [2]);
+        cases.Add("UpdateBookPages", []);
+        cases.Add("UpdateFilmTitles", []);
+        cases.Add("Payments", []);
+        cases.Add("PaymentsTracked", []);
+        cases.Add("PaymentsIgnoringFilters", []);
+        cases.Add("BankPayments", []);
+        cases.Add("CardPaymentsTracked", []);
+        cases.Add("PaymentsThatAreBank", []);
+        cases.Add("PaymentsExactlyBank", []);
+        cases.Add("PaymentsOfTypeWire", []);
+        cases.Add("PaymentsWithReference", ["b2"]);
+        cases.Add("PaymentsOrderedByAmount", []);
+        cases.Add("PaymentIbans", []);
+        cases.Add("InvoicesWithPayments", []);
+        cases.Add("InvoicesWithPaymentsTracked", []);
+        cases.Add("InvoicesPaidByWire", []);
+        cases.Add("InvoiceTotals", []);
+        cases.Add("PaymentsTotal", []);
+        cases.Add("PaymentsWithInvoice", []);
+        cases.Add("DeleteCardPayments", [5m]);
+        cases.Add("UpdateCardReferences", []);
+        cases.Add("TableHierarchiesInBatch", []);
         cases.Add("CorrelatedPosts", []);
         cases.Add("CorrelatedPostsDefault", []);
         cases.Add("CorrelatedBelowRating", []);
@@ -1013,6 +1062,8 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "IncludeFilterAfterTracking()", "IncludeCatToy()", "IncludeDogCollars()", "IncludeShelterPetsThenToy()", "CollarsIncludeDogThenShelter()",
         "CatsOfTypeIncludeToy()", "PetToys()", "CorrelatedEntities()", "NavigationFirstPosts()", "RightJoinEntities()", "CustomersTracked()", "ShipmentsWithCustomer()", "CustomerFirstTracked()", "CustomersPaged(1, 2)", "CustomerSingleTracked(3)",
         "ShipmentCustomerPhones()", "CustomersWithPrefsTracked()", "PageTracked()", "BatchTracked(2)", "FallbackTagged(3)",
+        "MediaTracked()", "BooksTracked()", "ShelvesWithItemsTracked()", "ShelvesWithItemsThenPublisher()", "MediaFirstFilm()", "FindMedia(4)",
+        "PaymentsTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()",
     };
 
     // Queries whose results have a defined order; other results are compared sorted by Id.
@@ -1034,6 +1085,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "CategoriesOrderedByAverageRating", "BlogCountsPaged", "BlogPostsPaged", "GadgetMonthsPaged", "GadgetsOrderedByMonthAndDay", "GadgetsOrderedByDistanceFromTen",
         "CatsOrderedByLives", "PetsOrderedByLives", "LeftJoinPaged", "SelectManyThenOrder", "IncludePostTagsPaged",
         "FallbackTaggedAsync", "FallbackQuerySyntax", "FallbackIgnoringAutoIncludes",
+        "BooksOrderedByPages", "MediaPaged", "PaymentsOrderedByAmount",
     };
 
     private static string Key(string query, object?[] arguments)
@@ -1097,7 +1149,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         if (value is IEnumerable rows and not string && !OrderedQueries.Contains(query))
         {
             var items = rows.Cast<object?>().ToList();
-            value = items.TrueForAll(static r => r is Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment)
+            value = items.TrueForAll(static r => r is Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment or Shelf or Publisher or Media or Invoice or Payment)
                 ? items.OrderBy(r => KeyOf(r!)).ToList()
                 : items.OrderBy(SortKey, StringComparer.Ordinal).ToList();
         }
@@ -1141,7 +1193,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
     private static string SortKey(object? value) => value switch
     {
         null => "",
-        Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment => value.GetType().Name + "#" + KeyOf(value).ToString("D6", CultureInfo.InvariantCulture),
+        Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment or Shelf or Publisher or Media or Invoice or Payment => value.GetType().Name + "#" + KeyOf(value).ToString("D6", CultureInfo.InvariantCulture),
         _ when IsScalar(value) => Scalar(value),
         System.Runtime.CompilerServices.ITuple tuple => string.Join("|", Enumerable.Range(0, tuple.Length).Select(i => SortKey(tuple[i]))),
         _ when GroupingKey(value) is { } grouping => "group|" + SortKey(grouping.Key),
@@ -1199,6 +1251,11 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         Collar collar => collar.Id,
         Customer customer => customer.Id,
         Shipment shipment => shipment.Id,
+        Shelf shelf => shelf.Id,
+        Publisher publisher => publisher.Id,
+        Media media => media.Id,
+        Invoice invoice => invoice.Id,
+        Payment payment => payment.Id,
         _ => throw new ArgumentException(entity.GetType().Name, nameof(entity)),
     };
 
@@ -1207,7 +1264,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
     // point at each other, which collection types hold them, and in what order.
     private static string Describe(object? value)
     {
-        if (value is null or Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment)
+        if (value is null or Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment or Shelf or Publisher or Media or Invoice or Payment)
         {
             return value is null ? "null" : new Graph().Describe([value]);
         }
@@ -1252,6 +1309,15 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             CultureInfo.InvariantCulture,
             $"{c.Id}|{c.Name}|{AddressValues(c.Home)}|{c.Balance.Amount:0.00} {c.Balance.Currency}|{(c.Work is { } w ? LocationValues(w) : "no work")}|phones {(c.Phones is null ? "null" : c.Phones.GetType().Name + "[" + string.Join(",", c.Phones.Select(PhoneValues)) + "]")}|{PrefsValues(c.Prefs)}|visits {(c.Visits is null ? "null" : c.Visits.GetType().Name + "[" + string.Join(",", c.Visits.Select(VisitValues)) + "]")}|labels {(c.Labels is null ? "null" : string.Join(",", c.Labels))}|scores {(c.Scores is null ? "null" : string.Join(",", c.Scores))}{ComplexJsonValues(c)}"),
         Shipment s => string.Create(CultureInfo.InvariantCulture, $"{s.Id}|{s.CustomerId}|{AddressValues(s.ShipTo)}"),
+        Shelf s => string.Create(CultureInfo.InvariantCulture, $"{s.Id}|{s.Name}"),
+        Publisher p => string.Create(CultureInfo.InvariantCulture, $"{p.Id}|{p.Name}"),
+        Book b => string.Create(CultureInfo.InvariantCulture, $"{MediaValues(b)}|{b.Pages}|{b.Format ?? "null"}|{b.PublisherId?.ToString(CultureInfo.InvariantCulture) ?? "null"}"),
+        Series s => string.Create(CultureInfo.InvariantCulture, $"{MediaValues(s)}|{s.Minutes}|{s.Format ?? "null"}|{s.Seasons}"),
+        Film f => string.Create(CultureInfo.InvariantCulture, $"{MediaValues(f)}|{f.Minutes}|{f.Format ?? "null"}"),
+        Invoice i => string.Create(CultureInfo.InvariantCulture, $"{i.Id}|{i.Number}"),
+        CardPayment c => string.Create(CultureInfo.InvariantCulture, $"{PaymentValues(c)}|{c.Last4}|{c.Reference ?? "null"}"),
+        WirePayment w => string.Create(CultureInfo.InvariantCulture, $"{PaymentValues(w)}|{w.Iban}|{w.Reference ?? "null"}|{w.Swift}"),
+        BankPayment b => string.Create(CultureInfo.InvariantCulture, $"{PaymentValues(b)}|{b.Iban}|{b.Reference ?? "null"}"),
         Location l => LocationValues(l),
         Phone p => PhoneValues(p),
         Prefs p => PrefsValues(p),
@@ -1261,6 +1327,11 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
     };
 
     private static string AddressValues(Address? a) => a is null ? "null" : $"{a.Street}, {a.City}, {(a.Country is null ? "null" : a.Country.Code + " " + a.Country.Name)}";
+
+    private static string MediaValues(Media m)
+        => string.Create(CultureInfo.InvariantCulture, $"{m.Id}|{m.Title}|{m.Year}|{m.IsArchived}|{m.ShelfId?.ToString(CultureInfo.InvariantCulture) ?? "null"}");
+
+    private static string PaymentValues(Payment p) => string.Create(CultureInfo.InvariantCulture, $"{p.Id}|{p.Amount:0.00}|{p.IsVoid}|{p.InvoiceId}");
 
     private static string LocationValues(Location l) => string.Create(CultureInfo.InvariantCulture, $"{l.City} floor {l.Floor}");
 
@@ -1319,6 +1390,11 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             Pet pet => $"|shelter={Ref(pet.Shelter)}",
             Collar collar => $"|dog={Ref(collar.Dog)}",
             Shipment shipment => $"|customer={Ref(shipment.Customer)}",
+            Shelf shelf => $"|items={Collection(shelf.Items)}",
+            Book book => $"|shelf={Ref(book.Shelf)}|publisher={Ref(book.Publisher)}",
+            Media media => $"|shelf={Ref(media.Shelf)}",
+            Invoice invoice => $"|payments={Collection(invoice.Payments)}",
+            Payment payment => $"|invoice={Ref(payment.Invoice)}",
             _ => "",
         };
 
@@ -1327,7 +1403,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         private string Value(object? value) => value switch
         {
             null => "null",
-            Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment => Ref(value),
+            Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment or Shelf or Publisher or Media or Invoice or Payment => Ref(value),
             _ when IsScalar(value) => Scalar(value),
             System.Runtime.CompilerServices.ITuple tuple => "(" + string.Join(",", Enumerable.Range(0, tuple.Length).Select(i => Value(tuple[i]))) + ")",
             _ when GroupingKey(value) is { } grouping => "group " + Value(grouping.Key) + "[" + string.Join(",", grouping.Elements.Select(Value)) + "]",

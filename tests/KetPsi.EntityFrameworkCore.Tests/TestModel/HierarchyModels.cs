@@ -93,15 +93,28 @@ public class ZooContext : BindingContext
     }
 }
 
-/// <summary>The animals mapped table-per-type, which KetPsi does not support.</summary>
+/// <summary>The animals mapped table-per-type: a table for each type, with the columns it declares.</summary>
 public sealed class TptZooContext : BindingContext
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<Keeper>().HasMany(k => k.Animals).WithOne(a => a.Keeper).HasForeignKey(a => a.KeeperId);
         modelBuilder.Entity<Animal>().UseTptMappingStrategy();
-        modelBuilder.Entity<Cat>();
-        modelBuilder.Entity<Dog>();
-        modelBuilder.Ignore<Keeper>();
-        modelBuilder.Ignore<Toy>();
+        modelBuilder.Entity<Cat>().ToTable("Cats");
+        modelBuilder.Entity<Dog>().ToTable("Dogs");
+        modelBuilder.Entity<Puppy>().ToTable("Puppies");
+    }
+}
+
+/// <summary>The animals mapped table-per-concrete-type: a table for each concrete type, with every column it has.</summary>
+public sealed class TpcZooContext : BindingContext
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Keeper>().HasMany(k => k.Animals).WithOne(a => a.Keeper).HasForeignKey(a => a.KeeperId);
+        modelBuilder.Entity<Animal>().UseTpcMappingStrategy();
+        modelBuilder.Entity<Cat>().ToTable("Cats");
+        modelBuilder.Entity<Dog>().ToTable("Dogs");
+        modelBuilder.Entity<Puppy>().ToTable("Puppies");
     }
 }

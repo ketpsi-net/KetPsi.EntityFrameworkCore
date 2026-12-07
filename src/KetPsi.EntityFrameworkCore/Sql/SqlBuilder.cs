@@ -638,8 +638,8 @@ internal sealed class SqlBuilder
         if (innerNodes.Skip(1).Any(static n => n is OrderNode or SkipNode or TakeNode))
         {
             var source = ((RootNode)innerNodes[0]).Sql is { } pagedSql
-                ? Composed(RenderRawSql(pagedSql))
-                : _dialect.QualifyTable(inner.Table, inner.Schema);
+                ? Composed(RenderRawSql(EnsureRawSqlAllowed(inner, pagedSql)))
+                : TableSource(inner);
             if (join.Through is { } through)
             {
                 // The target rows of the outer row's join rows, numbered among themselves.
@@ -671,8 +671,8 @@ internal sealed class SqlBuilder
         }
 
         var innerSource = ((RootNode)innerNodes[0]).Sql is { } innerSql
-            ? Composed(RenderRawSql(innerSql))
-            : _dialect.QualifyTable(inner.Table, inner.Schema);
+            ? Composed(RenderRawSql(EnsureRawSqlAllowed(inner, innerSql)))
+            : TableSource(inner);
         var joinIndex = State.Joins.Count;
         State.Joins.Add(join.Kind switch
         {
@@ -1057,13 +1057,13 @@ internal sealed class SqlBuilder
         if (root.Sql is { } sql)
         {
             // Rendered first, so its values are @p0, @p1, ... as in EF Core; checked when a statement composes over it.
-            _rootSql = RenderRawSql(sql);
+            _rootSql = RenderRawSql(EnsureRawSqlAllowed(_entity, sql));
             _readsFirstColumn = root.ReadsFirstColumn;
             _state = new SelectState("(\n" + _rootSql + "\n)", NextAlias(), isDerived: true);
         }
         else
         {
-            _state = new SelectState(_dialect.QualifyTable(_entity.Table, _entity.Schema), NextAlias());
+            _state = new SelectState(TableSource(_entity), NextAlias());
         }
 
         // Query filters restrict the entity set itself, so they apply before any operator, like in EF Core.
@@ -1174,6 +1174,19 @@ internal sealed class SqlBuilder
         EnsureNotProjected();
         JoinIncludedReferences(_includes, RootPath);
 
+        // A table-per-concrete-type leaf's rows are in one table; EF Core deletes no other hierarchy's rows.
+        if (_entity.Hierarchy is { Tables: { } tables } hierarchy)
+        {
+            if (hierarchy.Strategy == HierarchyStrategy.Tpt || tables.Count != 1 || hierarchy.Types.Count != 1)
+            {
+                throw new InvalidOperationException(string.Format(
+                    CultureInfo.InvariantCulture, ExceptionMessages.HierarchyDeleteNotSupported, _entity.ClrType.Name, StrategyName(hierarchy)));
+            }
+
+            var (deleted, deleteFrom) = WriteTarget(tables[0]);
+            return _dialect.Delete(deleted, RenderFrom(deleteFrom.State));
+        }
+
         // Without paging the rows are the ones the statement's FROM selects; distinct entity rows are the same rows.
         if (!State.IsDerived && !State.HasPaging)
         {
@@ -1206,6 +1219,24 @@ internal sealed class SqlBuilder
         EnsureNotProjected();
         JoinIncludedReferences(_includes, RootPath);
 
+        // The properties set must be in one table, as EF Core requires: a table-per-type table of the entity or a base
+        // type, or a table-per-concrete-type leaf's table.
+        if (_entity.Hierarchy is { Tables: { } tables } hierarchy)
+        {
+            var targets = setters
+                .Select(setter => tables.FirstOrDefault(t => t.ColumnOf(_entity.GetProperty(setter.PropertyName)) is not null))
+                .Distinct()
+                .ToList();
+            if (targets is not [{ } target] || hierarchy.Strategy == HierarchyStrategy.Tpc && (tables.Count != 1 || hierarchy.Types.Count != 1))
+            {
+                throw new InvalidOperationException(string.Format(
+                    CultureInfo.InvariantCulture, ExceptionMessages.HierarchyUpdateNotSupported, _entity.ClrType.Name, StrategyName(hierarchy)));
+            }
+
+            var (updated, updateFrom) = WriteTarget(target);
+            return _dialect.Update(updated, updateFrom.Assignments(setters, property => updated + "." + _dialect.QuoteIdentifier(target.ColumnOf(property)!)), RenderFrom(updateFrom.State));
+        }
+
         // Without paging the rows are the ones the statement's FROM selects; distinct entity rows are the same rows.
         if (!State.IsDerived && !State.HasPaging)
         {
@@ -1228,7 +1259,7 @@ internal sealed class SqlBuilder
     }
 
     // column = value for each setter: a value is sent typed and converted like the column it sets, as EF Core sends it.
-    private List<string> Assignments(IReadOnlyList<UpdateSetter> setters)
+    private List<string> Assignments(IReadOnlyList<UpdateSetter> setters, Func<BoundProperty, string>? target = null)
     {
         var assignments = new List<string>(setters.Count);
         var documents = new Dictionary<string, (int Index, string Sql)>(StringComparer.Ordinal);
@@ -1239,7 +1270,7 @@ internal sealed class SqlBuilder
             var sql = value.IsNull ? "NULL" : value.Sql;
             if (property.JsonPath is not { } path)
             {
-                assignments.Add(Column(property, State.Alias) + " = " + sql);
+                assignments.Add((target?.Invoke(property) ?? Column(property, State.Alias)) + " = " + sql);
                 continue;
             }
 
@@ -1807,7 +1838,7 @@ internal sealed class SqlBuilder
         }
 
         State.Joins.Add(
-            (inner ? "INNER JOIN " : "LEFT JOIN ") + _dialect.QualifyTable(targetEntity.Table, targetEntity.Schema) + " AS " + alias +
+            (inner ? "INNER JOIN " : "LEFT JOIN ") + TableSource(targetEntity) + " AS " + alias +
             " ON " + string.Join(" AND ", conditions));
 
         var target = new JoinTarget(alias, targetEntity, inner);
@@ -2508,7 +2539,7 @@ internal sealed class SqlBuilder
 
         var target = Bind(skip?.TargetClrType ?? navigation!.TargetClrType);
         var inner = new SqlBuilder(this, target);
-        var state = inner._state = new SelectState(_dialect.QualifyTable(target.Table, target.Schema), NextAlias());
+        var state = inner._state = new SelectState(TableSource(target), NextAlias());
         foreach (var filter in _filtersFor(target))
         {
             state.Predicates.Add(inner.RenderPredicate(target.BindPredicate(filter.Predicate), filter.Values, negated: false, state.Alias));
@@ -2960,6 +2991,107 @@ internal sealed class SqlBuilder
         => new(Column(property, alias), property.ColumnName, Converted: property.Converter is null ? null : property);
 
     // A property of an object stored as JSON is read from its document, as EF Core reads it.
+    /// <summary>
+    /// The rows a table-per-type or table-per-concrete-type write changes: the derived table of the entity, joined to
+    /// the table written by key and to the keys of the rows the chain selects, so values are computed from the whole row.
+    /// </summary>
+    private (string Alias, SqlBuilder From) WriteTarget(BoundTable table)
+    {
+        var key = _entity.PrimaryKey!;
+        var selected = RenderSelect(State, string.Join(", ", key.Select(k => Column(k, State.Alias))), includeOrdering: State.HasPaging);
+        var from = new SqlBuilder(this, _entity);
+        var source = NextAlias();
+        from._state = new SelectState(TableSource(_entity), source);
+        var written = NextAlias();
+        from.State.Joins.Add("INNER JOIN " + _dialect.QualifyTable(table.Table, table.Schema) + " AS " + written + " ON "
+            + string.Join(" AND ", key.Select((k, i) => written + "." + _dialect.QuoteIdentifier(table.KeyColumns[i]) + " = " + Column(k, source))));
+        var keys = NextAlias();
+        from.State.Joins.Add("INNER JOIN (" + selected + ") AS " + keys + " ON "
+            + string.Join(" AND ", key.Select(k => Column(k, source) + " = " + keys + "." + _dialect.QuoteIdentifier(k.ColumnName))));
+        return (written, from);
+    }
+
+    private static string StrategyName(BoundHierarchy hierarchy)
+        => hierarchy.Strategy == HierarchyStrategy.Tpt ? "table-per-type" : "table-per-concrete-type";
+
+    // EF Core can't tell the type of a row of SQL over a hierarchy without a discriminator column.
+    private static RawSql EnsureRawSqlAllowed(BoundEntity entity, RawSql sql)
+        => entity.Hierarchy?.Tables is null
+            ? sql
+            : throw new InvalidOperationException(string.Format(
+                CultureInfo.InvariantCulture, ExceptionMessages.FromSqlOnHierarchy, sql.AlwaysFormat ? "FromSql" : "FromSqlRaw", entity.ClrType.Name));
+
+    /// <summary>
+    /// Where the rows of an entity are read from: its table, or for a table-per-type or table-per-concrete-type
+    /// hierarchy, a derived table with the columns of every type and a discriminator, as one table would have them.
+    /// </summary>
+    private string TableSource(BoundEntity entity)
+        => entity.Hierarchy is { Tables: { } tables } hierarchy
+            ? "(" + HierarchySource(entity, hierarchy, tables) + ")"
+            : _dialect.QualifyTable(entity.Table, entity.Schema);
+
+    // Table-per-type joins the entity's tables on the key, the deepest type with a row naming the row's type, as EF Core
+    // reads it; table-per-concrete-type unions the concrete types' tables, each naming its own type.
+    private string HierarchySource(BoundEntity entity, BoundHierarchy hierarchy, IReadOnlyList<BoundTable> tables)
+    {
+        var aliases = tables.Select((_, i) => _dialect.QuoteIdentifier("h" + i.ToString(CultureInfo.InvariantCulture))).ToArray();
+        var properties = entity.Properties.Where(p => !ReferenceEquals(p, hierarchy.Discriminator)).ToList();
+        var discriminatorName = " AS " + _dialect.QuoteIdentifier(hierarchy.Discriminator.ColumnName);
+        string Literal(object? value) => value is null ? "NULL" : _dialect.StringLiteral(Convert.ToString(value, CultureInfo.InvariantCulture)!);
+        string Select(Func<BoundProperty, string?> column)
+            => string.Join(", ", properties.Select(p => (column(p) ?? "NULL") + " AS " + _dialect.QuoteIdentifier(p.ColumnName)));
+
+        if (hierarchy.Strategy == HierarchyStrategy.Tpc)
+        {
+            if (tables.Count == 0)
+            {
+                return "SELECT " + Select(static _ => null) + ", NULL" + discriminatorName + " WHERE 1 = 0";
+            }
+
+            return string.Join(" UNION ALL ", tables.Select((table, i) =>
+                "SELECT " + Select(p => table.ColumnOf(p) is { } column ? aliases[i] + "." + _dialect.QuoteIdentifier(column) : null)
+                + ", " + Literal(table.DiscriminatorValue) + discriminatorName
+                + " FROM " + _dialect.QualifyTable(table.Table, table.Schema) + " AS " + aliases[i]));
+        }
+
+        string? ColumnIn(BoundProperty property)
+        {
+            for (var i = 0; i < tables.Count; i++)
+            {
+                if (tables[i].ColumnOf(property) is { } column)
+                {
+                    return aliases[i] + "." + _dialect.QuoteIdentifier(column);
+                }
+            }
+
+            return null;
+        }
+
+        var whens = new List<string>();
+        for (var i = tables.Count - 1; i >= 0; i--)
+        {
+            if (!tables[i].IsRequired && tables[i].DiscriminatorValue is { } value)
+            {
+                whens.Add("WHEN " + aliases[i] + "." + _dialect.QuoteIdentifier(tables[i].KeyColumns[0]) + " IS NOT NULL THEN " + Literal(value));
+            }
+        }
+
+        var own = tables.LastOrDefault(static t => t.IsRequired)?.DiscriminatorValue;
+        var discriminator = whens.Count == 0
+            ? Literal(own)
+            : "CASE " + string.Join(" ", whens) + (own is null ? "" : " ELSE " + Literal(own)) + " END";
+        var from = new StringBuilder(_dialect.QualifyTable(tables[0].Table, tables[0].Schema)).Append(" AS ").Append(aliases[0]);
+        for (var i = 1; i < tables.Count; i++)
+        {
+            from.Append(tables[i].IsRequired ? " INNER JOIN " : " LEFT JOIN ")
+                .Append(_dialect.QualifyTable(tables[i].Table, tables[i].Schema)).Append(" AS ").Append(aliases[i]).Append(" ON ")
+                .AppendJoin(" AND ", tables[i].KeyColumns.Select((column, k) =>
+                    aliases[i] + "." + _dialect.QuoteIdentifier(column) + " = " + aliases[0] + "." + _dialect.QuoteIdentifier(tables[0].KeyColumns[k])));
+        }
+
+        return "SELECT " + Select(ColumnIn) + ", " + discriminator + discriminatorName + " FROM " + from;
+    }
+
     private string Column(BoundProperty property, string alias)
         => property.JsonPath is { } path
             ? _dialect.JsonValue(alias + "." + _dialect.QuoteIdentifier(property.ColumnName), path, property.StoreType)

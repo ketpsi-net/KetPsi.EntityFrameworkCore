@@ -20,7 +20,11 @@ internal static class ReaderEmitter
     private const string Entity = "entity";
 
     public static string Emit(
-        IReadOnlyList<EntityShape> entities, bool registerSqlServer, IReadOnlyList<EntityShape>? navigationEntities = null, IReadOnlyList<string>? entityNames = null)
+        IReadOnlyList<EntityShape> entities,
+        bool registerSqlServer,
+        IReadOnlyList<EntityShape>? navigationEntities = null,
+        IReadOnlyList<string>? entityNames = null,
+        IReadOnlyList<EntityShape>? abstractEntities = null)
     {
         navigationEntities ??= [];
         var entitySet = new HashSet<string>(entityNames ?? [], StringComparer.Ordinal);
@@ -30,7 +34,7 @@ internal static class ReaderEmitter
             .Line()
             .Open("namespace " + QueryInterceptorGenerator.GeneratedNamespace);
 
-        WriteRegistration(writer, entities, registerSqlServer, navigationEntities);
+        WriteRegistration(writer, entities, registerSqlServer, navigationEntities, abstractEntities ?? []);
         // Objects and collections that can be stored as JSON get parsers, which read them without reflection.
         var jsonShapes = JsonShapes(entities, entitySet);
         foreach (var entity in entities)
@@ -60,7 +64,11 @@ internal static class ReaderEmitter
     }
 
     private static void WriteRegistration(
-        CodeWriter writer, IReadOnlyList<EntityShape> entities, bool registerSqlServer, IReadOnlyList<EntityShape> navigationEntities)
+        CodeWriter writer,
+        IReadOnlyList<EntityShape> entities,
+        bool registerSqlServer,
+        IReadOnlyList<EntityShape> navigationEntities,
+        IReadOnlyList<EntityShape> abstractEntities)
     {
         writer
             .Line("[global::System.CodeDom.Compiler.GeneratedCode(\"KetPsi.EntityFrameworkCore.Generator\", null)]")
@@ -76,6 +84,12 @@ internal static class ReaderEmitter
         foreach (var entity in entities)
         {
             writer.Line($"{Infrastructure}.EntityReaders.Register(new {entity.ReaderName}());");
+        }
+
+        // An abstract root has no reader, its rows being read as its derived types, but a query of it can be made.
+        foreach (var entity in abstractEntities)
+        {
+            writer.Line($"{Infrastructure}.EntityReaders.RegisterQuery<{entity.TypeName}>();");
         }
 
         foreach (var entity in navigationEntities)

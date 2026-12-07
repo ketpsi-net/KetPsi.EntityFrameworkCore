@@ -16,6 +16,11 @@ internal static class SampleDatabase
     private const string DropTables = """
         IF SCHEMA_ID('shop') IS NULL EXEC('CREATE SCHEMA shop');
         IF OBJECT_ID('shop.Warehouses') IS NOT NULL DROP TABLE shop.Warehouses;
+        IF OBJECT_ID('shop.PercentPromotions') IS NOT NULL DROP TABLE shop.PercentPromotions;
+        IF OBJECT_ID('shop.BundlePromotions') IS NOT NULL DROP TABLE shop.BundlePromotions;
+        IF OBJECT_ID('shop.Promotions') IS NOT NULL DROP TABLE shop.Promotions;
+        IF OBJECT_ID('shop.FlatFees') IS NOT NULL DROP TABLE shop.FlatFees;
+        IF OBJECT_ID('shop.RateFees') IS NOT NULL DROP TABLE shop.RateFees;
         IF OBJECT_ID('shop.Collars') IS NOT NULL DROP TABLE shop.Collars;
         IF OBJECT_ID('shop.ProductTags') IS NOT NULL DROP TABLE shop.ProductTags;
         IF OBJECT_ID('shop.Tags') IS NOT NULL DROP TABLE shop.Tags;
@@ -82,6 +87,16 @@ internal static class SampleDatabase
             (2, N'TENOFF', N'Fixed', N'Y', 2),
             (3, N'OLD', N'Percent', N'N', 1),
             (4, N'GAMER', N'Fixed', N'Y', 4);
+        CREATE TABLE shop.Promotions (Id int NOT NULL PRIMARY KEY, Title nvarchar(20) NOT NULL);
+        CREATE TABLE shop.PercentPromotions (Id int NOT NULL PRIMARY KEY REFERENCES shop.Promotions (Id), [Percent] int NOT NULL);
+        CREATE TABLE shop.BundlePromotions (Id int NOT NULL PRIMARY KEY REFERENCES shop.Promotions (Id), Size int NOT NULL);
+        INSERT INTO shop.Promotions (Id, Title) VALUES (1, N'Spring'), (2, N'Pair'), (3, N'Clear');
+        INSERT INTO shop.PercentPromotions (Id, [Percent]) VALUES (1, 10), (3, 50);
+        INSERT INTO shop.BundlePromotions (Id, Size) VALUES (2, 2);
+        CREATE TABLE shop.FlatFees (Id int NOT NULL PRIMARY KEY, Amount decimal(10, 2) NOT NULL, Label nvarchar(20) NOT NULL);
+        CREATE TABLE shop.RateFees (Id int NOT NULL PRIMARY KEY, Amount decimal(10, 2) NOT NULL, Rate int NOT NULL);
+        INSERT INTO shop.FlatFees (Id, Amount, Label) VALUES (1, 2.50, N'Wrap'), (3, 3.00, N'Gift');
+        INSERT INTO shop.RateFees (Id, Amount, Rate) VALUES (2, 1.00, 5);
         CREATE TABLE shop.Pets (
             Id int NOT NULL PRIMARY KEY,
             Discriminator nvarchar(8) NOT NULL,

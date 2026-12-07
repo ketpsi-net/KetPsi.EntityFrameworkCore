@@ -115,6 +115,15 @@ orderings and projections, and `Select(a => a as Cat)` is null for other types. 
 through a cast too, as in EF Core: `Include(a => (a as Cat)!.Toy)`, `ThenInclude(a => ((Dog)a).Collars)`, and in
 predicates, orderings, projections and `SelectMany`; rows of other types have no related entities.
 
+Table-per-type (`UseTptMappingStrategy`) and table-per-concrete-type (`UseTpcMappingStrategy`) hierarchies work the same
+way. Their tables are read through a derived table with the columns of every type and a discriminator computed from
+the tables a row is in (table-per-type joins them on the key, table-per-concrete-type unions them), valued with the
+type names EF Core uses, so every operator above works on them, including type tests, casts, includes both ways,
+tracking and query filters. `ExecuteUpdate` sets properties of one table, as EF Core does: a table of the entity or a
+base type for table-per-type, a leaf type's table for table-per-concrete-type; `ExecuteDelete` deletes only a
+table-per-concrete-type leaf's rows, as EF Core does. `FromSql` over such a hierarchy throws EF Core's own exception.
+Complex, owned and JSON members and primitive collections in these hierarchies aren't supported yet.
+
 Value converters work as in EF Core, under Native AOT too: `HasConversion`, `HaveConversion` in `ConfigureConventions`,
 built-in and custom converters. Values sent to SQL and columns read back go through the converter, and structs of your
 own, such as strongly typed keys (`readonly record struct BlogId(int Value)`), work as keys, foreign keys and in every
@@ -129,8 +138,8 @@ complex collections on EF Core 10 and later) are parsed by generated code, membe
 collections with `OPENJSON`, as in EF Core. Primitive collections (`List<string>`, `int[]`) are JSON arrays, queried
 with `OPENJSON` too: `Contains`, `Any`, `Count`.
 
-Not supported yet: converters on class types other than `string` and `byte[]` (KP3002), table-per-type and table-per-concrete-type inheritance,
-and navigations inside query filters. Many-to-many navigations are included, projected and joined through their join
+Not supported yet: converters on class types other than `string` and `byte[]` (KP3002), and navigations inside query
+filters. Many-to-many navigations are included, projected and joined through their join
 table, with or without a join entity class; tracking queries track the join rows, as EF Core does.
 
 ### Include
