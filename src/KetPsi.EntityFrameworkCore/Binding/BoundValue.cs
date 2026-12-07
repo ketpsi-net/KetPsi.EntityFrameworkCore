@@ -26,5 +26,8 @@ internal sealed record BoundFunctionValue(ValueFunction Function, IReadOnlyList<
 /// <summary>The number of related rows; rendered as a subquery by the builder, which resolves the collection.</summary>
 internal sealed record BoundCountValue(CollectionTemplate Collection, bool IsLong) : BoundValue;
 
+/// <summary>A value of an element of a collection stored as JSON, read by its index from the document in <paramref name="Container"/>.</summary>
+internal sealed record BoundJsonElementValue(BoundProperty Container, BoundValue Index, string Prefix, string Suffix, string StoreType, Type ClrType) : BoundValue;
+
 /// <summary>An aggregate of the related rows; rendered as a subquery by the builder, which resolves the collection.</summary>
 internal sealed record BoundCollectionAggregate(CollectionAggregateTemplate Template) : BoundValue;

@@ -452,6 +452,12 @@ public static class SqlQuery
         var entity = root;
         for (var i = 0; i < names.Length - 1; i++)
         {
+            // A collection stored as JSON, such as Visits or Prefs.Alerts: its elements are matched by the owner's key.
+            if (JsonCollection(entity, names, i, collection) is { } json)
+            {
+                return json;
+            }
+
             var reference = entity.GetNavigation(names[i]);
             if (reference.IsCollection)
             {
@@ -460,6 +466,11 @@ public static class SqlQuery
             }
 
             entity = bind(reference.TargetClrType);
+        }
+
+        if (JsonCollection(entity, names, names.Length - 1, collection) is { } lastJson)
+        {
+            return lastJson;
         }
 
         var navigation = entity.GetNavigation(names[^1]);
@@ -474,6 +485,18 @@ public static class SqlQuery
             collection,
             navigation,
             [.. navigation.SourceKey.Select(key => prefix.Length == 0 ? key.Name : prefix + "." + key.Name)]);
+    }
+
+    // The collection stored as JSON the names from index on are the path of in the entity, or null.
+    private static ProjectedCollection? JsonCollection(BoundEntity entity, string[] names, int index, CollectionProjection collection)
+    {
+        if (entity.FindJson(string.Join(".", names[index..])) is not { IsCollection: true } json || entity.PrimaryKey is not { Count: > 0 } key)
+        {
+            return null;
+        }
+
+        var prefix = string.Join(".", names[..index]);
+        return new ProjectedCollection(collection, Navigation: null, [.. key.Select(k => prefix.Length == 0 ? k.Name : prefix + "." + k.Name)], entity, json);
     }
 
     /// <summary>Appends <c>Join</c> with its result selector, which is a projection of both entities.</summary>

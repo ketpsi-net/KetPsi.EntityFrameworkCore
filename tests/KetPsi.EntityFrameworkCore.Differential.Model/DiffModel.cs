@@ -335,6 +335,16 @@ public sealed class Visit
     public DateTime At { get; set; }
 
     public int Pages { get; set; }
+
+    public Device? Device { get; set; }
+}
+
+/// <summary>An owned object nested in the elements of an owned collection stored as JSON, renamed in the document.</summary>
+public sealed class Device
+{
+    public string Name { get; set; } = "";
+
+    public string? Os { get; set; }
 }
 
 #if NET10_0_OR_GREATER
@@ -789,9 +799,18 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             c.OwnsOne(x => x.Prefs, p =>
             {
                 p.ToJson();
-                p.OwnsMany(x => x.Alerts);
+                p.OwnsMany(x => x.Alerts, a => a.Property(x => x.On).HasJsonPropertyName("enabled"));
             });
-            c.OwnsMany(x => x.Visits, v => v.ToJson());
+            c.OwnsMany(x => x.Visits, v =>
+            {
+                v.ToJson();
+                v.Property(x => x.At).HasJsonPropertyName("at");
+                v.OwnsOne(x => x.Device, d =>
+                {
+                    d.HasJsonPropertyName("dev");
+                    d.Property(x => x.Os).HasJsonPropertyName("os");
+                });
+            });
 #if NET10_0_OR_GREATER
             c.ComplexProperty(x => x.Geo, g => g.ToJson());
             c.ComplexCollection(x => x.Notes, n => n.ToJson());

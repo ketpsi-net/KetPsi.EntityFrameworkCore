@@ -654,17 +654,28 @@ use(count.Value, posts.Value, blog.Value);
   Tracking queries track owned JSON objects and elements as EF Core does (keyed by the owner, elements numbered from
   1). A JSON object projected on its own works without tracking (`Select(c => c.Prefs)`); with tracking an owned one
   throws EF Core 10's message (EF Core 9 words it differently).
+  - An element is read by index as EF Core reads it, with `JSON_VALUE` and the index in the path:
+    `c.Visits[0].Pages > 3`, `c.Visits[i].Pages` (a captured index), `c.Visits.ElementAt(0).Pages`,
+    `c.Prefs!.Alerts[0].On`, in conditions, orderings and projections. A missing element is null: a projection of a
+    non-nullable value then throws, as in EF Core; cast it (`(int?)c.Visits[0].Pages`). The index must not read the
+    row.
+  - A JSON collection is projected filtered, ordered and selected as EF Core reads it
+    (`c.Visits.Where(v => v.Pages > 1).OrderBy(v => v.At).Select(v => v.Pages).ToList()`, the elements themselves
+    without tracking): its elements load with one more statement over `OPENJSON`, matched to their owners by key,
+    in their stored order unless ordered.
+  - Objects nested in collection elements (`OwnsOne` inside a `ToJson()` `OwnsMany`, complex types inside a complex
+    collection) are read, tracked and queried: `c.Visits.Any(v => v.Device!.Name == "phone")`,
+    `c.Visits[0].Device!.Name`. Collections nested in collection elements are read, not queried.
+  - Names given with `HasJsonPropertyName` are read and queried as the model names them.
 - Primitive collections (`List<string>`, `int[]`), which EF Core stores as JSON arrays, are read by generated code
   and queried with `OPENJSON` as in EF Core: `c.Tags.Contains(tag)`, `c.Scores.Any(s => s > 5)`,
   `c.Tags.Any(t => list.Contains(t))`, `c.Tags.Count`, `c.Scores.Length`, `Count(predicate)`, and `Sum`, `Average`,
-  `Min`, `Max` of the values (`c.Scores.Max()`, `c.Scores.Where(s => s > 3).Sum()`). Not supported yet: indexing
-  (`c.Scores[0]`) and projecting a filtered primitive collection.
+  `Min`, `Max` of the values (`c.Scores.Max()`, `c.Scores.Where(s => s > 3).Sum()`), indexing (`c.Scores[0]`,
+  `c.Labels[i]`), and filtered or ordered projections (`c.Labels.Where(l => l != tag).ToList()`,
+  `c.Scores.OrderBy(s => s).ToArray()`), as EF Core translates them.
   - `ExecuteUpdate` sets a member of a complex type stored as JSON with `JSON_MODIFY` (EF Core 10 and later), the
     members of one document in one assignment; a member of an owned type stored as JSON throws, as EF Core can't
     update it either.
-  - Not supported yet: indexing a JSON collection (`c.Visits[0]`), projecting a filtered JSON collection
-    (`c.Visits.Where(...).Select(...).ToList()`), querying objects nested in JSON collection elements, and custom
-    JSON property names (`HasJsonPropertyName`) when reading.
   - A whole complex value is projected as EF Core reads it, structs too (`Select(c => c.Balance)`,
     `new { c.Id, c.Balance }`); a mutable struct stored in one column through a value converter is still read from
     its column.

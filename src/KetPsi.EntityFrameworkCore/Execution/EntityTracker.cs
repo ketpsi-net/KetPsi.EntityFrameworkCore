@@ -112,6 +112,10 @@ internal static class EntityTracker
             if (owner.Context.Entry(item) is { State: EntityState.Detached } element)
             {
                 Attach(owner, element, json, ordinal);
+                foreach (var child in json.ElementChildren ?? [])
+                {
+                    AttachOwned(element, child);
+                }
             }
         }
     }

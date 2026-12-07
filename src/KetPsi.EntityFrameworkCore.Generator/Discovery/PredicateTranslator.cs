@@ -47,6 +47,9 @@ internal sealed class PredicateTranslator
     // Whether every value is computed from the captured variables, as in a lambda of a projected collection.
     private bool _valuesFromCaptures;
 
+    // Whether the parameter is the element of a primitive collection, as in the condition of its projection: its value.
+    private bool _isPrimitiveElement;
+
     // Inside a computed value, values are computed from the captures: the tree's conversions make paths unreliable.
     private int _valueDepth;
 
@@ -279,6 +282,7 @@ internal sealed class PredicateTranslator
             model, parameter, readValue: null, operands: null, valueSlots, allowNavigations: true, cancellationToken)
         {
             _valuesFromCaptures = true,
+            _isPrimitiveElement = EntityShapeBuilder.IsReadableScalar(parameter.Type),
         };
         return translator.TranslatePredicate(body, BodyVariable);
     }
@@ -374,6 +378,11 @@ internal sealed class PredicateTranslator
             case MemberAccessExpressionSyntax { Name.Identifier.ValueText: HasValueProperty } hasValue
                 when EntityProperty(hasValue.Expression) is { } nullableProperty:
                 return NullCheck(nullableProperty, isNull: false);
+
+            // x.Prefs.Alerts[0].On: a boolean of an element of a collection stored as JSON, read by index.
+            case var _ when IsBoolean(node) && ReferencesParameter(node)
+                && _model.GetOperation(StripParentheses(node), _cancellationToken) is { } booleanOperation && JsonElement(booleanOperation) is { } booleanElement:
+                return $"new {Templates}.BooleanValueTemplate({booleanElement})";
 
             // A computed boolean: b ?? false, c ? x : y, a ^ b, or the Value of a nullable property.
             case var _ when IsComputedBoolean(node):
@@ -1065,6 +1074,10 @@ internal sealed class PredicateTranslator
             case IConversionOperation conversion:
                 return TranslateConversion(conversion);
 
+            // x.Visits[i].Pages, x.Visits.ElementAt(i).Pages or x.Labels[i]: an element of a collection stored as JSON.
+            case IPropertyReferenceOperation or IArrayElementReferenceOperation or IInvocationOperation when JsonElement(operation) is { } element:
+                return element;
+
             case IBinaryOperation binary when IsCondition(binary.OperatorKind) || IsLogical(binary):
                 // A condition used as a value is true or false.
                 return $"new {Templates}.PredicateValueTemplate({TranslatePredicate(syntax, path: "")})";
@@ -1143,6 +1156,62 @@ internal sealed class PredicateTranslator
             default:
                 throw Fail(DiagnosticDescriptors.ExpressionNotSupported, syntax);
         }
+    }
+
+    /// <summary>
+    /// <c>x.Visits[i].Pages</c>, <c>x.Visits.ElementAt(i).Pages</c> or <c>x.Labels[i]</c>: a scalar of an element of a
+    /// collection of the row read by an index that does not read the row, as EF Core reads an element of a collection
+    /// stored as JSON; null for anything else. The runtime resolves the collection against the model.
+    /// </summary>
+    private string? JsonElement(IOperation operation)
+    {
+        if (!EntityShapeBuilder.IsReadableScalar(operation.Type!))
+        {
+            return null;
+        }
+
+        var members = new List<string>();
+        var current = operation;
+        while (current is IPropertyReferenceOperation { Property.IsIndexer: false, Instance: { } instance } member)
+        {
+            members.Insert(0, member.Property.Name);
+            current = instance;
+        }
+
+        IOperation collection;
+        IOperation index;
+        switch (current)
+        {
+            case IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } list, Arguments.Length: 1 } indexer:
+                collection = list;
+                index = indexer.Arguments[0].Value;
+                break;
+            case IArrayElementReferenceOperation { Indices.Length: 1 } array:
+                collection = array.ArrayReference;
+                index = array.Indices[0];
+                break;
+            case IInvocationOperation { TargetMethod: { Name: "ElementAt", ContainingType: var enumerable }, Arguments.Length: 2 } elementAt
+                when enumerable.ToDisplayString() == "System.Linq.Enumerable":
+                collection = elementAt.Arguments[0].Value;
+                index = elementAt.Arguments[1].Value;
+                break;
+            default:
+                return null;
+        }
+
+        while (collection is IConversionOperation { IsImplicit: true } implicitConversion)
+        {
+            collection = implicitConversion.Operand;
+        }
+
+        if (index.Type?.SpecialType != SpecialType.System_Int32 || index.Syntax is not ExpressionSyntax indexSyntax || ReferencesParameter(indexSyntax)
+            || StripParentheses((ExpressionSyntax)collection.Syntax) is not MemberAccessExpressionSyntax access
+            || PropertyPath(access, out var depth, out var cast, out var castFrom) is not { Count: > 0 } chain)
+        {
+            return null;
+        }
+
+        return $"new {Templates}.JsonElementValueTemplate(\"{Outer(depth) + Names(chain, cast, castFrom)}\", {TranslateValue(index)}, \"{string.Join(".", members)}\")";
     }
 
     /// <summary>
@@ -1576,7 +1645,7 @@ internal sealed class PredicateTranslator
         }
 
         // The element of a primitive collection, inside its condition: its value.
-        if (IsParameter(node) && _scopes.Count > 1 && _model.GetTypeInfo(node, _cancellationToken).Type is { } elementType
+        if (IsParameter(node) && (_scopes.Count > 1 || _isPrimitiveElement) && _model.GetTypeInfo(node, _cancellationToken).Type is { } elementType
             && EntityShapeBuilder.IsReadableScalar(elementType))
         {
             return new PredicateOperand(Outer(_scopes.Count - 1 - ScopeOf(node)) + PrimitiveValue, elementType);

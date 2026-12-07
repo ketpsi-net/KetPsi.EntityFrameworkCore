@@ -1019,6 +1019,28 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("CarsWithEngine", [50, "gas"]);
         cases.Add("CarPowerPerFuel", []);
         cases.Add("UpdateCarPower", []);
+        cases.Add("CustomersWithFirstVisitAbove", [3]);
+        cases.Add("CustomersWithVisitAtAbove", [1, 1]);
+        cases.Add("CustomersWithVisitAtAbove", [0, 4]);
+        cases.Add("CustomersWithFirstVisitElementAt", []);
+        cases.Add("CustomersWithFirstAlertOn", []);
+        cases.Add("CustomersWithFirstLabel", ["vip"]);
+        cases.Add("CustomersWithFirstScoreAbove", [3]);
+        cases.Add("CustomerSecondScores", []);
+        cases.Add("CustomerSecondScoresNullable", []);
+        cases.Add("CustomerFirstLabels", []);
+        cases.Add("CustomerFirstVisitPages", []);
+        cases.Add("CustomerLongVisitPages", [1]);
+        cases.Add("CustomerLongVisits", []);
+        cases.Add("CustomerVisitsByPages", []);
+        cases.Add("CustomerScoresSorted", []);
+        cases.Add("CustomerLabelsBut", ["vip"]);
+        cases.Add("CustomersWithVisitOn", ["phone"]);
+        cases.Add("CustomersWithVisitOn", ["laptop"]);
+        cases.Add("CustomersWithFirstVisitOn", ["phone"]);
+        cases.Add("CustomerVisitSystems", []);
+        cases.Add("CustomerVisitsWithDevices", []);
+        cases.Add("CustomerAlertNames", []);
 #if NET10_0_OR_GREATER
         // Complex types stored as JSON are EF Core 10's; EF Core 9 words the tracked JSON projection's error its own way.
         cases.Add("CustomerPrefsTracked", []);
@@ -1459,6 +1481,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         Prefs p => PrefsValues(p),
         Alert a => AlertValues(a),
         Visit v => VisitValues(v),
+        Device d => d.Name + " " + (d.Os ?? "null"),
         GadgetName n => string.Create(CultureInfo.InvariantCulture, $"{n.Id}|{n.Name}|{n.Quantity}"),
         ExpensiveGadget e => string.Create(CultureInfo.InvariantCulture, $"{e.Id}|{e.Name}|{e.Price:0.00}"),
         ActiveGadget a => string.Create(CultureInfo.InvariantCulture, $"{a.Id}|{a.Name}"),
@@ -1488,7 +1511,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
 
     private static string AlertValues(Alert a) => a.Name + " " + a.On;
 
-    private static string VisitValues(Visit v) => string.Create(CultureInfo.InvariantCulture, $"{v.At:O} {v.Pages}");
+    private static string VisitValues(Visit v) => string.Create(CultureInfo.InvariantCulture, $"{v.At:O} {v.Pages}{(v.Device is { } d ? " on " + d.Name + " " + (d.Os ?? "null") : "")}");
 
 #if NET10_0_OR_GREATER
     private static string ComplexJsonValues(Customer c)

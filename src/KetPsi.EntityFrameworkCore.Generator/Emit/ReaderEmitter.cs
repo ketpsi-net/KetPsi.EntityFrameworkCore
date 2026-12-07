@@ -553,7 +553,7 @@ internal static class ReaderEmitter
                 .Close()
                 .Line($"var value = new {shape.TypeName}();")
                 .Open($"while (reader.Read() && reader.TokenType == {Json}.JsonTokenType.PropertyName)")
-                .Line("var name = reader.GetString();")
+                .Line($"var name = global::KetPsi.EntityFrameworkCore.Infrastructure.JsonNames.ClrName(typeof({shape.TypeName}), reader.GetString());")
                 .Line("reader.Read();")
                 .Open("switch (name)");
             foreach (var property in shape.Properties)

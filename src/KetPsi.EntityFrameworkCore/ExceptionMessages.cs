@@ -285,6 +285,9 @@ internal static class ExceptionMessages
     public const string LeftJoinInnerNavigation =
         "The inner query of a left join filters through a navigation of '{0}', which KetPsi.EntityFrameworkCore does not support yet. Filter on the inner entity's own properties.";
 
+    public const string JsonElementNotSupported =
+        "'{0}' is read by index, which KetPsi.EntityFrameworkCore supports for collections stored as JSON and primitive collections, read directly in a condition, an ordering or a projection.";
+
     public const string EntityEqualityNotSupported =
         "'{0}' is compared as a whole, but it is a navigation to an entity, which EF Core compares by key and KetPsi.EntityFrameworkCore does not support yet. Compare the keys instead.";
 

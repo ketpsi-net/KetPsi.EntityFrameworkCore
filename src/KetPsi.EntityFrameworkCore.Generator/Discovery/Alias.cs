@@ -34,7 +34,7 @@ internal sealed record Alias(
     public static AliasedPath? Resolve(IOperation operation, IReadOnlyDictionary<IParameterSymbol, IReadOnlyList<Alias>> parameters)
     {
         var chain = new List<IPropertySymbol>();
-        while (operation is IPropertyReferenceOperation { Instance: { } instance, Property: var property })
+        while (operation is IPropertyReferenceOperation { Instance: { } instance, Property: { IsIndexer: false } property })
         {
             chain.Insert(0, property);
             operation = instance;

@@ -279,8 +279,8 @@ internal static class SeedData
             },
             Visits = id switch
             {
-                1 => [new Visit { At = new DateTime(2025, 1, 1, 8, 30, 0), Pages = 5 }, new Visit { At = new DateTime(2025, 1, 2), Pages = 2 }],
-                2 => [new Visit { At = new DateTime(2025, 2, 1), Pages = 1 }],
+                1 => [new Visit { At = new DateTime(2025, 1, 1, 8, 30, 0), Pages = 5, Device = new Device { Name = "phone", Os = "ios" } }, new Visit { At = new DateTime(2025, 1, 2), Pages = 2 }],
+                2 => [new Visit { At = new DateTime(2025, 2, 1), Pages = 1, Device = new Device { Name = "laptop" } }],
                 4 => [new Visit { At = new DateTime(2025, 3, 1), Pages = 7 }],
                 _ => [],
             },

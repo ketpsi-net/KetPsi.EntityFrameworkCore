@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using KetPsi.EntityFrameworkCore.Filters;
+using KetPsi.EntityFrameworkCore.Infrastructure;
 using KetPsi.EntityFrameworkCore.Infrastructure.Templates;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -255,12 +256,13 @@ internal static class ModelBinder
         var location = prefix.Length == 0 ? "$" : jsonPath + "." + JsonName(owned, navigation.Name);
         var key = owned.FindPrimaryKey()!.Properties;
         var foreignKey = navigation.ForeignKey;
-        var members = owned.GetProperties()
-            .Where(static p => !p.IsPrimaryKey())
-            .Select(p => JsonMember(p, navigation.IsCollection ? p.Name : path + "." + p.Name, (navigation.IsCollection ? "$" : location) + "." + JsonName(p, p.Name), container))
-            .ToArray();
+        RegisterJsonNames(owned);
 
-        // A collection's elements are read on their own; what is nested in an element is not queried yet.
+        // A collection's elements are read on their own, the objects nested in an element as members of it named with
+        // their path, such as Device.Name; nested collections are not queried yet.
+        var members = navigation.IsCollection
+            ? ElementMembers(owned, "", "$", container).ToArray()
+            : [.. owned.GetProperties().Where(static p => !p.IsPrimaryKey()).Select(p => JsonMember(p, path + "." + p.Name, location + "." + JsonName(p, p.Name), container))];
         var children = navigation.IsCollection
             ? []
             : owned.GetNavigations().Where(static n => n.TargetEntityType.IsOwned()).Select(n => BindJsonOwned(n, path + ".", location, container)).ToArray();
@@ -275,7 +277,10 @@ internal static class ModelBinder
             members,
             children,
             [.. foreignKey.Properties.Select((p, i) => (p.Name, foreignKey.PrincipalKey.Properties[i].Name))],
-            navigation.IsCollection ? key.Single(k => !foreignKey.Properties.Contains(k)).Name : null);
+            navigation.IsCollection ? key.Single(k => !foreignKey.Properties.Contains(k)).Name : null,
+            navigation.IsCollection
+                ? [.. owned.GetNavigations().Where(static n => n.TargetEntityType.IsOwned()).Select(n => BindJsonOwned(n, "", "$", container))]
+                : null);
     }
 
     /// <summary>A complex type or complex collection stored as JSON, and the complex types nested in it.</summary>
@@ -291,9 +296,10 @@ internal static class ModelBinder
             typeof(string),
             IsShadow: false);
         var location = prefix.Length == 0 ? "$" : jsonPath + "." + JsonName(type, complex.Name);
-        var members = type.GetProperties()
-            .Select(p => JsonMember(p, complex.IsCollection ? p.Name : path + "." + p.Name, (complex.IsCollection ? "$" : location) + "." + JsonName(p, p.Name), container))
-            .ToArray();
+        RegisterJsonNames(type);
+        var members = complex.IsCollection
+            ? ElementMembers(type, "", "$", container).ToArray()
+            : [.. type.GetProperties().Select(p => JsonMember(p, path + "." + p.Name, location + "." + JsonName(p, p.Name), container))];
         var children = complex.IsCollection
             ? []
             : type.GetComplexProperties().Select(c => BindJsonComplex(c, path + ".", location, container)).ToArray();
@@ -350,6 +356,43 @@ internal static class ModelBinder
             IsShadow: false,
             Converter(property),
             jsonPath);
+
+    /// <summary>
+    /// The scalar properties of an element of an owned collection stored as JSON, and those of the owned objects nested
+    /// in it, named with their path in the element and read at their place in it.
+    /// </summary>
+    private static IEnumerable<BoundProperty> ElementMembers(IEntityType owned, string prefix, string jsonPath, BoundProperty container)
+        => owned.GetProperties()
+            .Where(static p => !p.IsPrimaryKey())
+            .Select(p => JsonMember(p, prefix + p.Name, jsonPath + "." + JsonName(p, p.Name), container))
+            .Concat(owned.GetNavigations()
+                .Where(static n => n is { IsCollection: false, TargetEntityType: var target } && target.IsOwned())
+                .SelectMany(n =>
+                {
+                    RegisterJsonNames(n.TargetEntityType);
+                    return ElementMembers(n.TargetEntityType, prefix + n.Name + ".", jsonPath + "." + JsonName(n.TargetEntityType, n.Name), container);
+                }));
+
+    /// <summary>The scalar properties of an element of a complex collection stored as JSON, and those of the complex objects nested in it.</summary>
+    private static IEnumerable<BoundProperty> ElementMembers(IComplexType type, string prefix, string jsonPath, BoundProperty container)
+        => type.GetProperties()
+            .Select(p => JsonMember(p, prefix + p.Name, jsonPath + "." + JsonName(p, p.Name), container))
+            .Concat(type.GetComplexProperties()
+                .Where(static c => !c.IsCollection)
+                .SelectMany(c =>
+                {
+                    RegisterJsonNames(c.ComplexType);
+                    return ElementMembers(c.ComplexType, prefix + c.Name + ".", jsonPath + "." + JsonName(c.ComplexType, c.Name), container);
+                }));
+
+    // The names an owned type's properties and nested objects have in its JSON documents, which the generated readers look up.
+    private static void RegisterJsonNames(IEntityType owned)
+        => JsonNames.Register(owned.ClrType, owned.GetProperties().Where(static p => !p.IsShadowProperty()).Select(static p => (JsonName(p, p.Name), p.Name))
+            .Concat(owned.GetNavigations().Where(static n => n.TargetEntityType.IsOwned()).Select(static n => (JsonName(n.TargetEntityType, n.Name), n.Name))));
+
+    private static void RegisterJsonNames(IComplexType type)
+        => JsonNames.Register(type.ClrType, type.GetProperties().Select(static p => (JsonName(p, p.Name), p.Name))
+            .Concat(type.GetComplexProperties().Select(static c => (JsonName(c.ComplexType, c.Name), c.Name))));
 
     // The name a property or a nested object has in the JSON document.
     private static string JsonName(Microsoft.EntityFrameworkCore.Infrastructure.IReadOnlyAnnotatable annotatable, string name)

@@ -18,6 +18,10 @@ namespace KetPsi.EntityFrameworkCore.Binding;
 /// <param name="Children">The objects and collections nested in it.</param>
 /// <param name="OwnerKey">For an owned type, its key properties paired with the properties of its owner they hold.</param>
 /// <param name="OrdinalKey">For an owned collection, the key property that numbers the elements from 1.</param>
+/// <param name="ElementChildren">
+/// For an owned collection, the owned objects and collections nested in each element, which the change tracker tracks
+/// with it; their properties are the element's <paramref name="Members"/> named with their path.
+/// </param>
 internal sealed record BoundJson(
     string Path,
     Type ClrType,
@@ -29,7 +33,8 @@ internal sealed record BoundJson(
     IReadOnlyList<BoundProperty> Members,
     IReadOnlyList<BoundJson> Children,
     IReadOnlyList<(string Dependent, string Principal)> OwnerKey,
-    string? OrdinalKey)
+    string? OrdinalKey,
+    IReadOnlyList<BoundJson>? ElementChildren = null)
 {
     /// <summary>The name of the marker a generated reader asks the JSON column's ordinal of, such as <c>Prefs.&lt;json&gt;</c>.</summary>
     public const string JsonName = "<json>";

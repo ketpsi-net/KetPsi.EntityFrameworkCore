@@ -949,6 +949,7 @@ internal sealed class SqlBuilder
         PredicateValueTemplate predicate => new PredicateValueTemplate(Renamed(predicate.Predicate, rename, depth)),
         FunctionValueTemplate function => new FunctionValueTemplate(function.Function, [.. function.Arguments.Select(a => Renamed(a, rename, depth))]),
         CountValueTemplate count => new CountValueTemplate(Renamed(count.Collection, rename, depth), count.IsLong),
+        JsonElementValueTemplate element => new JsonElementValueTemplate(rename(element.CollectionPath, depth), Renamed(element.Index, rename, depth), element.MemberPath),
         CollectionAggregateTemplate aggregate => new CollectionAggregateTemplate(
             Renamed(aggregate.Collection, rename, depth), aggregate.Function, Renamed(aggregate.Selector, rename, depth + 1), aggregate.ValueType),
         _ => throw new UnreachableException(template.GetType().ToString()),
@@ -1769,6 +1770,7 @@ internal sealed class SqlBuilder
         PredicateValueTemplate predicate => TemplateNames(predicate.Predicate),
         FunctionValueTemplate function => function.Arguments.SelectMany(ValueNames),
         CountValueTemplate count => [count.Collection.NavigationPath],
+        JsonElementValueTemplate element => ValueNames(element.Index).Append(element.ContainerName ?? element.CollectionPath),
         CollectionAggregateTemplate aggregate => [aggregate.Collection.NavigationPath],
         _ => throw new UnreachableException(template.GetType().ToString()),
     };
@@ -1869,9 +1871,35 @@ internal sealed class SqlBuilder
             case PredicateValueTemplate predicate:
                 var expanded = ExpandNavigationChecks(predicate.Predicate);
                 return ReferenceEquals(expanded, predicate.Predicate) ? predicate : new PredicateValueTemplate(expanded);
+            case FunctionValueTemplate function:
+                var arguments = function.Arguments.Select(ExpandNavigationChecks).ToArray();
+                return arguments.Where((a, i) => !ReferenceEquals(a, function.Arguments[i])).Any()
+                    ? new FunctionValueTemplate(function.Function, arguments)
+                    : function;
+            case JsonElementValueTemplate { ContainerName: null } element:
+                return ResolveJsonElement(element);
             default:
                 return template;
         }
+    }
+
+    /// <summary>
+    /// An element of a collection stored as JSON read by index, resolved against the model: the column of its document,
+    /// the collection's place in it, and the member's place in the element.
+    /// </summary>
+    private JsonElementValueTemplate ResolveJsonElement(JsonElementValueTemplate element)
+    {
+        if (JsonAt(element.CollectionPath) is not (var owner, { IsCollection: true } json))
+        {
+            throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.JsonElementNotSupported, element.CollectionPath));
+        }
+
+        var memberName = element.MemberPath.Length == 0 ? BoundJson.ValueName : element.MemberPath;
+        var member = json.Members.FirstOrDefault(m => m.Name == memberName)
+            ?? throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.JsonElementNotSupported, element.CollectionPath));
+        var container = (owner.Length == 0 ? "" : owner + ".") + json.Container.Name;
+        return new JsonElementValueTemplate(
+            element.CollectionPath, ExpandNavigationChecks(element.Index), element.MemberPath, container, json.JsonPath, member.JsonPath![1..], member.StoreType, member.ClrType);
     }
 
     /// <summary>
@@ -1900,7 +1928,7 @@ internal sealed class SqlBuilder
                 return (string.Join(".", names[..i]), nested);
             }
 
-            if (entity.FindNested(names[i]) is not null || entity.HasProperty(names[i]))
+            if (entity.FindNested(names[i]) is not null || entity.HasProperty(names[i]) || entity.HasProperty(string.Join(".", names[i..])))
             {
                 return null;
             }
@@ -1953,7 +1981,8 @@ internal sealed class SqlBuilder
             return OuterBuilder(path).NavigationAt(path[1..]);
         }
 
-        if (JoinNode.IsJoinPath(path))
+        // A property named with its path, such as Device.Name of an element of a collection stored as JSON, is no navigation.
+        if (JoinNode.IsJoinPath(path) || _entity.HasProperty(path))
         {
             return null;
         }
@@ -2980,7 +3009,9 @@ internal sealed class SqlBuilder
                 return (string.Join(".", names[..i]), json);
             }
 
-            if (entity.FindJson(names[i]) is not null || entity.FindNested(names[i]) is not null || entity.HasProperty(names[i]))
+            // A property named with a path, such as Device.Name of an element of a collection stored as JSON, is no navigation.
+            if (entity.FindJson(names[i]) is not null || entity.FindNested(names[i]) is not null || entity.HasProperty(names[i])
+                || entity.HasProperty(string.Join(".", names[i..])))
             {
                 return null;
             }
@@ -3099,6 +3130,18 @@ internal sealed class SqlBuilder
 
             case BoundFunctionValue function:
                 return RenderFunction(function, values, column);
+
+            case BoundJsonElementValue element:
+            {
+                var index = RenderValue(element.Index, values, column, hint: null);
+                if (index.IsNull)
+                {
+                    return SqlValue.Null;
+                }
+
+                var sql = _dialect.JsonElementValue(column(element.Container), element.Prefix, index.Sql, element.Suffix, element.StoreType);
+                return new SqlValue(sql, IsNullable: true, Underlying(element.ClrType), ReadsRow: true);
+            }
 
             case BoundCountValue count:
                 return new SqlValue(

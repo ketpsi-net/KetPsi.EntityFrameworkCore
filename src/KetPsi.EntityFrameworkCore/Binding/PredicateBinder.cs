@@ -51,6 +51,10 @@ internal static class PredicateBinder
         PredicateValueTemplate predicate => new BoundPredicateValue(Bind(predicate.Predicate, resolve, owner)),
         FunctionValueTemplate function => new BoundFunctionValue(function.Function, [.. function.Arguments.Select(a => Bind(a, resolve, owner))]),
         CountValueTemplate count => new BoundCountValue(count.Collection, count.IsLong),
+        JsonElementValueTemplate { ContainerName: { } container } element => new BoundJsonElementValue(
+            resolve(container), Bind(element.Index, resolve, owner), element.Prefix, element.Suffix, element.StoreType, element.ClrType!),
+        JsonElementValueTemplate element => throw new NotSupportedException(string.Format(
+            CultureInfo.InvariantCulture, ExceptionMessages.JsonElementNotSupported, element.CollectionPath)),
         CollectionAggregateTemplate aggregate => new BoundCollectionAggregate(aggregate),
         _ => throw new UnreachableException(template.GetType().ToString()),
     };

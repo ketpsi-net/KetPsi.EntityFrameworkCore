@@ -22,6 +22,7 @@ internal sealed partial class ProjectionTranslator
     public const string CollectionHelper = "Collection";
     public const string ItemsHelper = "Items";
     public const string CollectionLocal = "__kpcollection";
+    private const string PrimitiveValue = "<value>";
 
     private const string Infrastructure = "global::KetPsi.EntityFrameworkCore.Infrastructure";
     private const string Templates = Infrastructure + ".Templates";
@@ -70,8 +71,17 @@ internal sealed partial class ProjectionTranslator
             source = Unwrapped(invocation.Arguments[0].Value);
         }
 
-        if (source is not IPropertyReferenceOperation || MemberPath(source) is not { IsColumn: false, Rest.Count: > 0 } path
-            || !EntityShapeBuilder.IsCollectionNavigation(path.Rest[path.Rest.Count - 1].Type))
+        if (source is not IPropertyReferenceOperation || MemberPath(source) is not { IsColumn: false, Rest.Count: > 0 } path)
+        {
+            return null;
+        }
+
+        // A primitive collection, such as x.Labels, is read whole from its column; with operators, its elements are rows.
+        var collectionProperty = path.Rest[path.Rest.Count - 1];
+        var primitive = EntityShapeBuilder.PrimitiveElement(collectionProperty.Type);
+        if (primitive is null
+            ? !EntityShapeBuilder.IsCollectionNavigation(collectionProperty.Type)
+            : calls.Count == 0 || !calls.TrueForAll(static c => c.TargetMethod.Name is "Where" or "OrderBy" or "OrderByDescending" or "ThenBy" or "ThenByDescending" or "Select" or "ToList" or "ToArray"))
         {
             return null;
         }
@@ -84,7 +94,9 @@ internal sealed partial class ProjectionTranslator
             }
         }
 
-        var element = EntityShapeBuilder.NavigationTarget(path.Rest[path.Rest.Count - 1].Type)!;
+        // A primitive element is read as the value of its row, named <value>.
+        var element = primitive is null ? EntityShapeBuilder.NavigationTarget(collectionProperty.Type)! : collectionProperty.ContainingType;
+        var elementAliases = primitive is null ? Alias.At("", element) : [new Alias("", PrimitiveValue, element, ScalarType: primitive)];
         var navigationPath = string.Join(".", path.RestNames);
         foreach (var call in calls)
         {
@@ -115,10 +127,10 @@ internal sealed partial class ProjectionTranslator
                     break;
                 case "OrderBy" or "OrderByDescending" when stage == 0 && lambda is not null:
                     orderings.Clear();
-                    orderings.Add(Ordering(lambda, element, call.TargetMethod.Name == "OrderByDescending"));
+                    orderings.Add(Ordering(lambda, element, call.TargetMethod.Name == "OrderByDescending", primitive is not null));
                     break;
                 case "ThenBy" or "ThenByDescending" when stage == 0 && lambda is not null && orderings.Count > 0:
-                    orderings.Add(Ordering(lambda, element, call.TargetMethod.Name == "ThenByDescending"));
+                    orderings.Add(Ordering(lambda, element, call.TargetMethod.Name == "ThenByDescending", primitive is not null));
                     break;
                 case "Select" when stage == 0 && lambda is not null && IsElementLambda(call):
                     (selector, selected, stage) = (lambda, call.TargetMethod.TypeArguments[1], 1);
@@ -132,7 +144,9 @@ internal sealed partial class ProjectionTranslator
         }
 
         ClaimSlotCaptures(slots, firstSlot: 0);
-        var (propertyNames, entityPaths, reader) = selector is null ? EntityElement(element, expression) : ProjectedElement(selector, element, selected!);
+        var (propertyNames, entityPaths, reader) = selector is not null ? ProjectedElement(selector, elementAliases, selected!)
+            : primitive is not null ? PrimitiveElement(primitive, element, expression)
+            : EntityElement(element, expression);
 
         var index = _collections.Count;
         _collections.Add(
@@ -272,10 +286,26 @@ internal sealed partial class ProjectionTranslator
     private static bool IsElementLambda(IInvocationOperation call)
         => call.TargetMethod.Parameters[call.TargetMethod.Parameters.Length - 1].Type is INamedTypeSymbol { TypeArguments.Length: 2 };
 
-    private string Ordering(LambdaExpressionSyntax lambda, INamedTypeSymbol element, bool descending)
+    private string Ordering(LambdaExpressionSyntax lambda, INamedTypeSymbol element, bool descending, bool isPrimitive = false)
     {
-        var path = TranslatePropertyPath(lambda, element, _model, _cancellationToken) ?? throw Fail(lambda, ReasonCollectionOrder);
+        var path = (isPrimitive ? PrimitiveOrdering(lambda) : TranslatePropertyPath(lambda, element, _model, _cancellationToken))
+            ?? throw Fail(lambda, ReasonCollectionOrder);
         return $"new {Infrastructure}.CollectionOrdering(\"{path}\", {(descending ? "true" : "false")})";
+    }
+
+    // An element of a primitive collection ordered by itself, s => s: its value.
+    private string? PrimitiveOrdering(LambdaExpressionSyntax lambda)
+        => lambda.Body is ExpressionSyntax body && _model.GetOperation(body, _cancellationToken) is IParameterReferenceOperation ? PrimitiveValue : null;
+
+    // The element of a primitive collection itself: its value.
+    private (List<string> PropertyNames, List<string> EntityPaths, string Reader) PrimitiveElement(ITypeSymbol primitive, INamedTypeSymbol owner, SyntaxNode syntax)
+    {
+        var translator = new ProjectionTranslator(_model, [_parameter], [[new Alias("", PrimitiveValue, owner, ScalarType: primitive)]], _location, _cancellationToken)
+        {
+            _isElement = true,
+        };
+        var code = translator.ScalarColumn(primitive, PrimitiveValue, syntax, asNullable: false);
+        return (translator._propertyPaths, [], $"static ({Reader}, {Ordinals}, {Entities}) => {code}");
     }
 
     // The related entity itself, which the runtime reads with its tracking and identity resolution.
@@ -288,6 +318,10 @@ internal sealed partial class ProjectionTranslator
     // The Select of the collection, translated over the related entity like a projection of its own.
     private (List<string> PropertyNames, List<string> EntityPaths, string Reader) ProjectedElement(
         LambdaExpressionSyntax selector, INamedTypeSymbol element, ITypeSymbol selected)
+        => ProjectedElement(selector, Alias.At("", element), selected);
+
+    private (List<string> PropertyNames, List<string> EntityPaths, string Reader) ProjectedElement(
+        LambdaExpressionSyntax selector, IReadOnlyList<Alias> element, ITypeSymbol selected)
     {
         var parameterSyntax = selector switch
         {
@@ -302,7 +336,7 @@ internal sealed partial class ProjectionTranslator
             throw Fail(selector, ReasonLambda);
         }
 
-        var translator = new ProjectionTranslator(_model, parameter, element, _location, _cancellationToken) { _isElement = true };
+        var translator = new ProjectionTranslator(_model, [parameter], [element], _location, _cancellationToken) { _isElement = true };
         var code = translator.Translate(operation);
         if (!selected.IsAnonymousType && !SymbolEqualityComparer.Default.Equals(selected, operation.Type))
         {

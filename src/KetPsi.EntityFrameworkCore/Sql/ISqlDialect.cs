@@ -61,6 +61,19 @@ public interface ISqlDialect
     }
 
     /// <summary>
+    /// A value of the element at <paramref name="index"/> of the JSON array at <paramref name="prefix"/> of
+    /// <paramref name="json"/>, at <paramref name="suffix"/> in the element, as EF Core reads <c>x.Visits[i].Pages</c>:
+    /// <c>JSON_VALUE</c> with the index written into the path, cast unless it is text.
+    /// </summary>
+    string JsonElementValue(string json, string prefix, string index, string suffix, string storeType)
+    {
+        var path = "N'" + prefix.Replace("'", "''", StringComparison.Ordinal) + "[' + CAST(" + index + " AS nvarchar(max)) + N']"
+            + suffix.Replace("'", "''", StringComparison.Ordinal) + "'";
+        var value = "JSON_VALUE(" + json + ", " + path + ")";
+        return storeType.Contains("char", StringComparison.OrdinalIgnoreCase) ? value : "CAST(" + value + " AS " + storeType + ")";
+    }
+
+    /// <summary>
     /// The rows of the JSON array at <paramref name="path"/> of <paramref name="json"/>, with the columns of
     /// <paramref name="columns"/> read at their paths, as EF Core queries a collection stored as JSON: <c>OPENJSON</c>.
     /// </summary>
