@@ -26,6 +26,18 @@ public sealed class SqlBuilderShapeTests : SqlBuilderTestBase
         => Assert.Equal(SelectAll, Build(SqlQuery.IgnoreQueryFilters(SqlQuery.AsNoTracking(Items))).CommandText);
 
     [Fact]
+    public void Tags_AreCommentsBeforeTheStatement_EachOnce()
+    {
+        var query = SqlQuery.TagWith(SqlQuery.TagWith(SqlQuery.TagWith(Items, "first"), "two\nlines"), "first");
+
+        Assert.Equal("-- first\n-- two\n-- lines\n\n" + SelectAll, Build(query).CommandText);
+    }
+
+    [Fact]
+    public void TagWithCallSite_NamesTheFileAndLine()
+        => Assert.Equal("-- File: C:\\app\\Query.cs:12\n\n" + SelectAll, Build(SqlQuery.TagWithCallSite(Items, "C:\\app\\Query.cs", 12)).CommandText);
+
+    [Fact]
     public void OrderByThenByDescending_RendersOrderByList()
     {
         var query = SqlQuery.ThenByDescending(SqlQuery.OrderBy(Items, nameof(Item.Name)), nameof(Item.Id));

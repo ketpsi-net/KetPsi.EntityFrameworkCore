@@ -837,6 +837,32 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             { "SelectManyTracked", [] },
             { "CrossJoinTags", [] },
             { "CrossJoinMatchingNames", ["zeta"] },
+            { "TaggedGadgetIds", [] },
+            { "TaggedTwice", [] },
+            { "TaggedProjection", [] },
+            { "TaggedCallSite", [] },
+            { "TaggedEntities", [] },
+            { "TaggedIncludeAsync", [] },
+            { "TaggedDelete", [] },
+            { "GadgetsAsAsyncEnumerable", [] },
+            { "SetAsAsyncEnumerable", [] },
+            { "ProjectionAsAsyncEnumerable", [] },
+            { "IncludeChain", [] },
+            { "IncludeChainNoTracking", [] },
+            { "IncludeChainThenInclude", [] },
+            { "IncludeChainToCollection", [] },
+            { "IncludeChainFiltered", [101] },
+            { "IncludeChainThroughCast", [] },
+            { "IncludeString", [] },
+            { "IncludeStringChain", [] },
+            { "IncludeStringReferences", [] },
+            { "IncludeStringPath", ["Author"] },
+            { "IncludeStringPath", ["Posts.Tags"] },
+            { "IncludeStringPath", ["Nothing"] },
+            { "IncludeStringPath", ["Posts.Nothing"] },
+            { "IncludeStringOfDerivedType", [] },
+            { "IncludeStringThroughDerivedType", [] },
+            { "IncludeStringManyToMany", [] },
         };
 
 #if NET10_0_OR_GREATER
@@ -998,8 +1024,8 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("BatchAverageOfNone", []);
         cases.Add("BatchOfNullableAggregates", [1]);
         cases.Add("BatchOfNullableAggregates", [100]);
-        cases.Add("FallbackTagged", [3]);
-        cases.Add("FallbackTaggedAsync", []);
+        cases.Add("FallbackUnincluded", [3]);
+        cases.Add("FallbackUnincludedAsync", []);
         cases.Add("FallbackElementAt", [1]);
         cases.Add("FallbackElementAtPastTheEnd", []);
         cases.Add("FallbackQuerySyntax", [2]);
@@ -1147,9 +1173,10 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "IncludeLabelPosts()", "SelectPostTagEntities()", "IncludeFilteredPosts(p101)", "IncludeSecondPost()", "IncludeFilteredTags(news)",
         "IncludeFilterAfterTracking()", "IncludeCatToy()", "IncludeDogCollars()", "IncludeShelterPetsThenToy()", "CollarsIncludeDogThenShelter()",
         "CatsOfTypeIncludeToy()", "PetToys()", "CorrelatedEntities()", "NavigationFirstPosts()", "RightJoinEntities()", "CustomersTracked()", "ShipmentsWithCustomer()", "CustomerFirstTracked()", "CustomersPaged(1, 2)", "CustomerSingleTracked(3)",
-        "ShipmentCustomerPhones()", "CustomersWithPrefsTracked()", "PageTracked()", "BatchTracked(2)", "FallbackTagged(3)",
+        "ShipmentCustomerPhones()", "CustomersWithPrefsTracked()", "PageTracked()", "BatchTracked(2)", "FallbackUnincluded(3)",
         "MediaTracked()", "BooksTracked()", "ShelvesWithItemsTracked()", "ShelvesWithItemsThenPublisher()", "MediaFirstFilm()", "FindMedia(4)",
         "PaymentsTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()",
+        "TaggedEntities()", "IncludeChain()", "IncludeString()", "SetAsAsyncEnumerable()",
     };
 
     // Queries whose results have a defined order; other results are compared sorted by Id.
@@ -1170,8 +1197,9 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "GadgetsPagedByTotal", "AuthorsOrderedByBlogCount", "BlogsOrderedByPostCount", "BlogsPagedByPostCount",
         "CategoriesOrderedByAverageRating", "BlogCountsPaged", "BlogPostsPaged", "GadgetMonthsPaged", "GadgetsOrderedByMonthAndDay", "GadgetsOrderedByDistanceFromTen",
         "CatsOrderedByLives", "PetsOrderedByLives", "LeftJoinPaged", "SelectManyThenOrder", "IncludePostTagsPaged",
-        "FallbackTaggedAsync", "FallbackQuerySyntax", "FallbackIgnoringAutoIncludes",
+        "FallbackUnincludedAsync", "FallbackQuerySyntax", "FallbackIgnoringAutoIncludes",
         "BooksOrderedByPages", "MediaPaged", "PaymentsOrderedByAmount",
+        "TaggedProjection", "GadgetsAsAsyncEnumerable", "ProjectionAsAsyncEnumerable",
     };
 
     private static string Key(string query, object?[] arguments)

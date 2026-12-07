@@ -200,6 +200,20 @@ internal sealed class BoundEntity
     /// <summary>Whether the entity is mapped to a view and to no table.</summary>
     public bool IsView { get; }
 
+    /// <summary>
+    /// The name a navigation named <paramref name="name"/> in a string include path is found by: the entity's own, or that
+    /// of a derived type with the type that declares it, as EF Core looks for it; <see langword="null"/> when there is none.
+    /// </summary>
+    public string? ResolveIncludedName(string name)
+    {
+        if (_navigationsByName.ContainsKey(name) || _skipNavigationsByName.ContainsKey(name))
+        {
+            return name;
+        }
+
+        return Navigations.FirstOrDefault(n => n.DeclaringClrType is not null && n.Name == name)?.PathName;
+    }
+
     /// <summary>The navigation named <paramref name="navigationName"/> of the entity itself, or <see langword="null"/>.</summary>
     public BoundNavigation? FindNavigation(string navigationName)
         => _navigationsByName.TryGetValue(navigationName, out var navigation) ? navigation : null;

@@ -49,4 +49,7 @@ internal enum OperatorKind
     OfType,
     GroupJoin,
     SelectMany,
+    TagWith,
+    TagWithCallSite,
+    AsAsyncEnumerable,
 }

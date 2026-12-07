@@ -53,7 +53,7 @@ Targets `net9.0`, `net10.0` and `net11.0`, each with its own EF Core major versi
 
 Preview. Done: filtering and ordering on properties and values computed from them (through reference navigations
 too), `Any`, `All`, counts and aggregates of related collections, paging, terminals, `Find`,
-`ExecuteDelete`, `ExecuteUpdate`, `FromSql` and `SqlQuery`, query filters, tracking, identity resolution, `Include` / `ThenInclude`,
+`ExecuteDelete`, `ExecuteUpdate`, `FromSql` and `SqlQuery`, query filters, tracking, identity resolution, `Include` / `ThenInclude` (chains and string paths too), `TagWith`, `AsAsyncEnumerable`,
 `Select` (properties, reference navigations, entities and computed members), `Distinct`, `Sum` / `Average` / `Min` /
 `Max`, `GroupBy` with keys, aggregates, `HAVING` and the groups themselves, joins in method syntax, inheritance mapped
 table-per-hierarchy, table-per-type or table-per-concrete-type, complex, owned and JSON types, and query batches (`ToPageAsync`, `CreateQueryBatch`) that run several queries in one round trip.

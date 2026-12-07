@@ -54,9 +54,7 @@ public sealed class GeneratorDiagnosticsTests
     [InlineData("var r = db.Blogs.Max();", "Max")]
     [InlineData("var r = db.Blogs.SkipLast(1).ToList();", "SkipLast")]
     [InlineData("var r = db.Blogs.IgnoreAutoIncludes().ToList();", "IgnoreAutoIncludes")]
-    [InlineData("var r = db.Blogs.TagWith(\"x\").ToList();", "TagWith")]
     [InlineData("var r = db.Blogs.TemporalAll().ToList();", "TemporalAll")]
-    [InlineData("var r = db.Blogs.AsAsyncEnumerable();", "AsAsyncEnumerable")]
     [InlineData("var r = db.Blogs.AsEnumerable().ToList();", "AsEnumerable")]
     [InlineData("var r = await db.Blogs.MaxAsync(ct);", "MaxAsync")]
     [InlineData("var r = Queryable.Reverse(db.Blogs).ToList();", "Reverse")]
@@ -79,17 +77,24 @@ public sealed class GeneratorDiagnosticsTests
     [InlineData("var r = db.Blogs.Include(b => b.Posts).AsSplitQuery().ToList();")]
     [InlineData("var r = db.Blogs.AsSingleQuery().Include(b => b.Posts).First();")]
     [InlineData("var r = await db.Blogs.Include(b => b.Posts).ToListAsync(ct);")]
+    [InlineData("var r = db.Posts.Include(p => p.Blog.Author).ToList();")]
+    [InlineData("var r = db.Posts.Include(p => p.Blog.Posts.Where(x => x.Id > 1)).ToList();")]
+    [InlineData("var r = db.Blogs.Include(\"Posts\").ToList();")]
+    [InlineData("var path = \"Posts.Blog\"; var r = db.Blogs.Include(path).Where(b => b.IsActive).ToList();")]
+    [InlineData("var r = db.Blogs.TagWith(\"x\").Where(b => b.IsActive).TagWithCallSite().ToList();")]
+    [InlineData("var r = db.Blogs.Select(b => b.Name).TagWith(\"x\").ToList();")]
+    [InlineData("var r = db.Blogs.AsAsyncEnumerable();")]
+    [InlineData("var r = db.Blogs.Where(b => b.IsActive).AsAsyncEnumerable();")]
+    [InlineData("var r = db.Blogs.Select(b => b.Name).AsAsyncEnumerable();")]
     public void SupportedIncludes_ReportNothing(string body)
         => Assert.Empty(GeneratorHost.Run(TestSources.WithBody(body)).Diagnostics);
 
     [Theory]
-    [InlineData("var r = db.Blogs.Include(\"Posts\").ToList();", "\"Posts\"", IncludePathTranslator.ReasonStringPath)]
     [InlineData("var r = db.Blogs.Include(b => b.Posts.Distinct()).ToList();", "b => b.Posts.Distinct()", IncludePathTranslator.ReasonFiltered)]
     [InlineData("var r = db.Blogs.Include(b => b.Posts.Take(1).Where(p => p.Id > 1)).ToList();", "b => b.Posts.Take(1).Where(p => p.Id > 1)", IncludePathTranslator.ReasonFiltered)]
     [InlineData("var r = db.Blogs.Include(b => b.Name).ToList();", "b => b.Name", IncludePathTranslator.ReasonNotNavigation)]
     [InlineData("var r = db.Blogs.Include(b => b.Posts).ThenInclude(p => p.BlogId).ToList();", "p => p.BlogId", IncludePathTranslator.ReasonNotNavigation)]
     [InlineData("var r = db.Blogs.Include(b => b).ToList();", "b => b", IncludePathTranslator.ReasonNotNavigation)]
-    [InlineData("var r = db.Posts.Include(p => p.Blog.Author).ToList();", "p => p.Blog.Author", IncludePathTranslator.ReasonMultiLevel)]
     public void UnsupportedIncludePath_ReportsKP1002(string body, string path, string reason)
     {
         var run = GeneratorHost.Run(TestSources.WithBody(body));
@@ -158,7 +163,7 @@ public sealed class GeneratorDiagnosticsTests
     [Fact]
     public void SeveralUnsupportedOperators_ReportEach()
     {
-        var run = GeneratorHost.Run(TestSources.WithBody("var r = db.Blogs.Include(\"Posts\").Reverse().ToList();"));
+        var run = GeneratorHost.Run(TestSources.WithBody("var r = db.Blogs.Include(b => b.Name).Reverse().ToList();"));
 
         Assert.Equal(["KP1002", "KP1001"], run.Diagnostics.OrderBy(d => d.Location.SourceSpan.Start).Select(d => d.Id));
     }

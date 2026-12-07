@@ -98,7 +98,10 @@ var page = await db.Blogs
   The SQL and the empty-set behavior are EF Core's: `Sum` of no rows is 0, a nullable or reference result is null, and
   `Min`, `Max` or `Average` of no rows into a non-nullable value type throws.
 
-**Not supported yet** (build error): `TagWith`, `AsAsyncEnumerable`.
+- Tags: `TagWith("text")` and `TagWithCallSite()`, anywhere in the query (after a `Select` too), write `-- text`
+  comment lines before the statement, once each and in order, as EF Core does; they tag `ExecuteUpdate` and
+  `ExecuteDelete` statements too.
+- `AsAsyncEnumerable()` on a set, a query or a projection streams the rows for `await foreach`, as EF Core does.
 
 Other `System.Linq.Enumerable` methods (`AsEnumerable`, `ToDictionary`, `ToHashSet`, ...) are rejected directly
 on a `DbSet`, but after any KetPsi operator they run the query and finish in memory:
@@ -262,8 +265,14 @@ var blogs = await db.Blogs
   apply per parent, and the children come in the filter's order. With tracking, children the context already tracks
   stay in the collection, as EF Core's fix-up leaves them. The same filter on one navigation twice is fine; two
   different ones throw EF Core's "Only one unique filter per navigation is allowed".
-- Not supported (KP1002): other operators in an include (`Distinct`, `Where` after `Take`), chains in one lambda
-  (`Include(p => p.Blog.Owner)`, use `ThenInclude`), and string paths (`Include("Posts")`).
+- Chains in one lambda include every navigation on the way, as EF Core does: `Include(c => c.Post.Blog.Author)`,
+  through casts (`Include(c => ((Dog)c.Pet).Shelter)`), ending in a collection, filtered at its end
+  (`Include(c => c.Post.Blog.Posts.Where(...))`), and followed by `ThenInclude` from the last navigation.
+- String paths (`Include("Posts.Comments")`, constant or a variable) are resolved when the query runs, navigations of
+  derived types by name too (`Include("Toy")`). A name that is no navigation is EF Core's
+  `InvalidIncludePathError` warning, an error by default, configurable in `ConfigureWarnings`.
+- Not supported (KP1002): other operators in a filtered include (`Distinct`, `Where` after `Take`), and member access
+  after a collection (`Include(b => b.Posts.Select(p => p.Comments))`, which EF Core rejects too).
 - `Where` and `OrderBy` through a navigation share the join with an included reference on the same path.
 
 ## Projections
@@ -707,7 +716,7 @@ use(count.Value, posts.Value, blog.Value);
 | KP0011 | Write the query as one expression from the `DbSet` to its terminal so EF Core can run it, or make it translatable |
 | KP0012 | Remove `KetPsiEfCoreFallback` from a Native AOT project, or don't publish it with `PublishAot` |
 | KP1001 | Rewrite without the operator, or load and finish in memory after `ToList()` |
-| KP1002 | Include one navigation per lambda, chain with `ThenInclude`; filter with `Where`, then `OrderBy`/`ThenBy`, then `Skip`/`Take` |
+| KP1002 | Chain references with `.` and continue after a collection with `ThenInclude`; filter with `Where`, then `OrderBy`/`ThenBy`, then `Skip`/`Take` |
 | KP1004 | Make the `SqlQuery<T>` result a scalar, or a class or record of column properties without navigations, constructible by generated code |
 | KP1005 | Write the lambda inline at the call |
 | KP1006 | Use the plain overload (no comparer, no index, no default value) |

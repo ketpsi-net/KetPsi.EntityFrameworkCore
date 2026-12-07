@@ -209,6 +209,10 @@ internal static class ExceptionMessages
         "The Include path '{0}->{1}' results in a cycle. Cycles are not allowed in no-tracking queries; either use a " +
         "tracking query or remove the cycle.";
 
+    /// <summary>EF Core's message for a name of a string include path that is no navigation.</summary>
+    public const string IncludeStringPathNotFound =
+        "Unable to find navigation '{0}' specified in string based include path '{1}'.";
+
     public const string ThenIncludeRequiresInclude =
         "ThenInclude continues the path of the Include or ThenInclude right before it.";
 

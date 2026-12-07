@@ -142,6 +142,7 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
             sites
                 .Where(static s => s.Operator is not null)
                 .SelectMany(static s => new[] { s.Entity, s.Include?.Target }
+                    .Concat(s.Include?.Between ?? [])
                     .Concat(s.Projection?.Entities ?? [])
                     .Concat(s.Group?.GroupBy?.Entities ?? [])),
             derived))
@@ -156,7 +157,7 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
         => Distinct(WithDerived(
             sites
                 .Where(static s => s.Operator is not null)
-                .SelectMany(static s => (s.Include is { } include ? new[] { include.Source, include.Target } : [])
+                .SelectMany(static s => (s.Include is { } include ? new[] { include.Source, include.Target }.Concat(include.Between) : [])
                     .Concat(s.Projection?.Entities ?? [])
                     .Concat(s.Group?.GroupBy?.Entities ?? [])),
             derived))
@@ -259,7 +260,9 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
                 && (site.ElementType == CallSiteAnalyzer.UnknownElementType
                     || site.ProjectedFrom == CallSiteAnalyzer.SqlQueryRoot
                     || entitySet.Contains(site.ProjectedFrom ?? site.ElementType)))
-            .Select(static site => site!)
+            .Select(site => site!.Include is { IsStringPath: true } include
+                ? site with { Include = include with { Between = include.Between.Where(e => entitySet.Contains(e.TypeName)).ToEquatableArray() } }
+                : site!)
             .ToEquatableArray();
     }
 

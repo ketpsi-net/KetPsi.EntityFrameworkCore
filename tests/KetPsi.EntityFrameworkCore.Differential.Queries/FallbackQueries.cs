@@ -6,10 +6,10 @@ namespace KetPsi.EntityFrameworkCore.Differential;
 
 public static partial class Queries
 {
-    public static List<Blog> FallbackTagged(DiffDb db, int rating) => db.Blogs.TagWith("fallback").Where(b => b.Rating >= rating).ToList();
+    public static List<Blog> FallbackUnincluded(DiffDb db, int rating) => db.Blogs.IgnoreAutoIncludes().Where(b => b.Rating >= rating).ToList();
 
-    public static Task<List<string>> FallbackTaggedAsync(DiffDb db)
-        => db.Posts.AsNoTracking().TagWith("fallback").OrderBy(p => p.Id).Select(p => p.Title).ToListAsync();
+    public static Task<List<string>> FallbackUnincludedAsync(DiffDb db)
+        => db.Posts.AsNoTracking().IgnoreAutoIncludes().OrderBy(p => p.Id).Select(p => p.Title).ToListAsync();
 
     public static Blog FallbackElementAt(DiffDb db, int index) => db.Blogs.AsNoTracking().OrderBy(b => b.Id).ElementAt(index);
 
@@ -21,23 +21,23 @@ public static partial class Queries
     // The query starts in one statement and ends in another: Count reaches the query EF Core composed and runs it there.
     public static int FallbackAcrossStatements(DiffDb db, int rating)
     {
-        var tagged = db.Blogs.TagWith("fallback").Where(b => b.Rating >= rating);
-        return tagged.Count();
+        var unincluded = db.Blogs.IgnoreAutoIncludes().Where(b => b.Rating >= rating);
+        return unincluded.Count();
     }
 
     // A batch runs the query KetPsi translated with the others, and the one left to EF Core alone after them.
     public static async Task<object> FallbackInBatch(DiffDb db, int rating)
     {
         var batch = db.CreateQueryBatch();
-        var tagged = batch.ToList(db.Blogs.AsNoTracking().TagWith("fallback").Where(b => b.Rating >= rating).OrderBy(b => b.Id));
+        var unincluded = batch.ToList(db.Blogs.AsNoTracking().IgnoreAutoIncludes().Where(b => b.Rating >= rating).OrderBy(b => b.Id));
         var count = batch.Count(db.Posts);
         await batch.ExecuteAsync();
-        return new { Tagged = tagged.Value, Count = count.Value };
+        return new { Unincluded = unincluded.Value, Count = count.Value };
     }
 
     public static async Task<object> FallbackPage(DiffDb db, int pageNumber)
     {
-        var page = await db.Blogs.AsNoTracking().TagWith("fallback").OrderBy(b => b.Id).ToPageAsync(pageNumber, 2);
+        var page = await db.Blogs.AsNoTracking().IgnoreAutoIncludes().OrderBy(b => b.Id).ToPageAsync(pageNumber, 2);
         return new { page.Items, page.TotalCount, page.TotalPages };
     }
 

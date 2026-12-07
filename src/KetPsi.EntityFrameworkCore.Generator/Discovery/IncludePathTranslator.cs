@@ -7,9 +7,9 @@ using Microsoft.CodeAnalysis.Operations;
 namespace KetPsi.EntityFrameworkCore.Generator.Discovery;
 
 /// <summary>
-/// Translates an <c>Include</c> or <c>ThenInclude</c> lambda, which must read one navigation of its parameter:
+/// Translates an <c>Include</c> or <c>ThenInclude</c> lambda, which must read a navigation of its parameter:
 /// <c>x =&gt; x.Posts</c>, or of a type derived from it through a cast, <c>x =&gt; ((Dog)x).Collars</c> or
-/// <c>x =&gt; (x as Cat)!.Toy</c>.
+/// <c>x =&gt; (x as Cat)!.Toy</c>, or a chain of them through references, <c>x =&gt; x.Blog.Author</c>.
 /// </summary>
 internal static class IncludePathTranslator
 {
@@ -18,11 +18,7 @@ internal static class IncludePathTranslator
 
     internal const string ReasonFilterOrdering = "an ordering of a filtered include must read a property of the related entity, or a path through its references";
 
-    internal const string ReasonMultiLevel = "a path is one navigation, such as x => x.Posts; use ThenInclude for the next level";
-
     internal const string ReasonNotNavigation = "it must read a navigation of the entity, such as x => x.Posts";
-
-    internal const string ReasonStringPath = "string paths are not supported; use Include(x => x.Navigation) and ThenInclude";
 
     public static (IncludePath? Path, DiagnosticInfo? Diagnostic) Translate(
         LambdaExpressionSyntax lambda, SemanticModel model, CancellationToken cancellationToken)
@@ -37,21 +33,13 @@ internal static class IncludePathTranslator
         var body = lambda.Body as ExpressionSyntax;
         var stripped = body is null ? null : PredicateTranslator.StripParentheses(body);
         if (parameterSyntax is not null
-            && model.GetDeclaredSymbol(parameterSyntax, cancellationToken) is IParameterSymbol { Type: INamedTypeSymbol source } parameter
-            && stripped is MemberAccessExpressionSyntax member)
+            && model.GetDeclaredSymbol(parameterSyntax, cancellationToken) is IParameterSymbol { Type: INamedTypeSymbol } parameter
+            && stripped is MemberAccessExpressionSyntax)
         {
-            var receiver = PredicateTranslator.StripParentheses(member.Expression);
-            if (Receiver(receiver, parameter, model, cancellationToken) is { } declaring
-                && model.GetSymbolInfo(member, cancellationToken).Symbol is IPropertySymbol property
-                && EntityShapeBuilder.NavigationTarget(property.Type) is { } target)
-            {
-                return (new IncludePath(NavigationName(property, source), declaring, target), null);
-            }
-
-            if (receiver is MemberAccessExpressionSyntax)
-            {
-                return Reject(lambda, ReasonMultiLevel);
-            }
+            // A navigation, or a chain of them through references, such as x => x.Blog.Author.
+            return Chain(stripped, parameter, model, cancellationToken) is { } chain
+                ? (Path(chain), null)
+                : Reject(lambda, ReasonNotNavigation);
         }
 
         if (stripped is InvocationExpressionSyntax && parameterSyntax is not null
@@ -61,6 +49,84 @@ internal static class IncludePathTranslator
         }
 
         return Reject(lambda, ReasonNotNavigation);
+    }
+
+    // The path of a chain of navigations; the entities between its first and last are read too.
+    private static IncludePath Path(IReadOnlyList<ChainLink> chain, IncludeFilterModel? filter = null)
+        => new(
+            string.Join(".", chain.Select(static l => l.Name)),
+            chain[0].Declaring,
+            chain[chain.Count - 1].Target,
+            filter,
+            chain.Take(chain.Count - 1).Select(static l => l.Target).ToList());
+
+    /// <summary>
+    /// The navigations an expression reads from the parameter, in order: <c>x.Blog.Author</c> is <c>Blog</c> then
+    /// <c>Author</c>. Each can be read through a cast to a derived type, such as <c>((Dog)x).Collars</c> or
+    /// <c>(x.Pet as Cat)!.Toy</c>. <see langword="null"/> when it reads anything else.
+    /// </summary>
+    private static List<ChainLink>? Chain(ExpressionSyntax expression, IParameterSymbol parameter, SemanticModel model, CancellationToken cancellationToken)
+    {
+        if (PredicateTranslator.StripParentheses(expression) is not MemberAccessExpressionSyntax member
+            || model.GetSymbolInfo(member, cancellationToken).Symbol is not IPropertySymbol property
+            || EntityShapeBuilder.NavigationTarget(property.Type) is not { } target)
+        {
+            return null;
+        }
+
+        var (operand, castType) = Cast(PredicateTranslator.StripParentheses(member.Expression), model, cancellationToken);
+        List<ChainLink> chain;
+        INamedTypeSymbol read;
+        if (PredicateTranslator.StripParentheses(operand) is IdentifierNameSyntax identifier
+            && SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(identifier, cancellationToken).Symbol, parameter))
+        {
+            chain = [];
+            read = (INamedTypeSymbol)parameter.Type;
+        }
+        else if (Chain(operand, parameter, model, cancellationToken) is { } before && !before[before.Count - 1].IsCollection)
+        {
+            chain = before;
+            read = before[before.Count - 1].Target;
+        }
+        else
+        {
+            return null;
+        }
+
+        var declaring = read;
+        if (castType is not null)
+        {
+            if (!SymbolEqualityComparer.Default.Equals(castType, read) && !DerivesFrom(castType, read))
+            {
+                return null;
+            }
+
+            declaring = castType;
+        }
+
+        chain.Add(new ChainLink(NavigationName(property, read), declaring, target, EntityShapeBuilder.IsCollectionNavigation(property.Type)));
+        return chain;
+    }
+
+    // A cast to a class, (Cat)x or x as Cat, through a null-forgiving operator: the expression cast and the type;
+    // otherwise the expression and null.
+    private static (ExpressionSyntax Operand, INamedTypeSymbol? Type) Cast(ExpressionSyntax expression, SemanticModel model, CancellationToken cancellationToken)
+    {
+        if (expression is PostfixUnaryExpressionSyntax suppressed && suppressed.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression))
+        {
+            return Cast(PredicateTranslator.StripParentheses(suppressed.Operand), model, cancellationToken);
+        }
+
+        var (operand, typeSyntax) = expression switch
+        {
+            CastExpressionSyntax cast => (cast.Expression, cast.Type),
+            BinaryExpressionSyntax binary when binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsExpression) && binary.Right is TypeSyntax type => (binary.Left, type),
+            _ => (expression, (TypeSyntax?)null),
+        };
+
+        return typeSyntax is not null && model.GetTypeInfo(typeSyntax, cancellationToken).Type is INamedTypeSymbol { TypeKind: TypeKind.Class } castType
+            ? (operand, castType)
+            : (operand, null);
     }
 
     // x => x.Posts.Where(...).OrderBy(...).ThenBy(...).Skip(n).Take(m): the operators in that order, each optional.
@@ -82,18 +148,9 @@ internal static class IncludePathTranslator
             }
         }
 
-        // The navigation of the parameter, or of a type derived from it through a cast.
-        var instance = (operation as IPropertyReferenceOperation)?.Instance;
-        if (instance is IConversionOperation { Operand: IParameterReferenceOperation, Type: INamedTypeSymbol castType } cast
-            && castType.TypeKind == TypeKind.Class && DerivesFrom(castType, owner))
-        {
-            owner = castType;
-            instance = cast.Operand;
-        }
-
-        if (operation is not IPropertyReferenceOperation { Property: var navigation }
-            || instance is not IParameterReferenceOperation { Parameter: var reference }
-            || !SymbolEqualityComparer.Default.Equals(reference, parameter)
+        // The collection navigation of the parameter, or at the end of a chain of references from it.
+        if (operation is not IPropertyReferenceOperation { Property: var navigation, Syntax: ExpressionSyntax navigationSyntax }
+            || Chain(navigationSyntax, parameter, model, cancellationToken) is not { } chain
             || !EntityShapeBuilder.IsCollectionNavigation(navigation.Type)
             || EntityShapeBuilder.NavigationTarget(navigation.Type) is not { } target
             || calls.Count == 0)
@@ -158,36 +215,51 @@ internal static class IncludePathTranslator
             orderings.ToEquatableArray(),
             skip,
             take);
-        return (new IncludePath(NavigationName(navigation, (INamedTypeSymbol)parameter.Type), owner, target, filter), null);
+        return (Path(chain, filter), null);
     }
 
-    // The parameter, or the parameter cast to a type derived from its own, (Cat)x or x as Cat: the type whose
-    // navigation is read; null for anything else.
-    private static INamedTypeSymbol? Receiver(ExpressionSyntax receiver, IParameterSymbol parameter, SemanticModel model, CancellationToken cancellationToken)
+    /// <summary>
+    /// The entities a string include path can reach from <paramref name="entity"/>: the targets of its navigations and
+    /// of those of the types derived from it, and so on from each of them.
+    /// </summary>
+    internal static IReadOnlyList<INamedTypeSymbol> Reachable(INamedTypeSymbol entity, Compilation compilation, CancellationToken cancellationToken)
     {
-        var (operand, typeSyntax) = receiver switch
+        var classes = EntityDiscovery.DerivedClasses(compilation, cancellationToken);
+        var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default) { entity };
+        var queue = new Queue<INamedTypeSymbol>();
+        queue.Enqueue(entity);
+        var reachable = new List<INamedTypeSymbol>();
+        while (queue.Count > 0)
         {
-            CastExpressionSyntax cast => (cast.Expression, cast.Type),
-            BinaryExpressionSyntax binary when binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsExpression) && binary.Right is TypeSyntax type => (binary.Left, type),
-            _ => (receiver, (TypeSyntax?)null),
-        };
-
-        if (PredicateTranslator.StripParentheses(operand) is not IdentifierNameSyntax identifier
-            || !SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(identifier, cancellationToken).Symbol, parameter)
-            || parameter.Type is not INamedTypeSymbol parameterType)
-        {
-            return null;
+            var type = queue.Dequeue();
+            var types = classes.Where(c => DerivesFrom(c, type)).Prepend(type);
+            foreach (var property in types.SelectMany(static t => Properties(t)))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (EntityShapeBuilder.NavigationTarget(property.Type) is { TypeKind: TypeKind.Class } target && seen.Add(target))
+                {
+                    reachable.Add(target);
+                    queue.Enqueue(target);
+                }
+            }
         }
 
-        if (typeSyntax is null)
-        {
-            return parameterType;
-        }
+        return reachable;
+    }
 
-        return model.GetTypeInfo(typeSyntax, cancellationToken).Type is INamedTypeSymbol { TypeKind: TypeKind.Class } derived
-            && (SymbolEqualityComparer.Default.Equals(derived, parameterType) || DerivesFrom(derived, parameterType))
-                ? derived
-                : null;
+    // A type's properties and those of its bases.
+    private static IEnumerable<IPropertySymbol> Properties(INamedTypeSymbol type)
+    {
+        for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+        {
+            foreach (var property in current.GetMembers().OfType<IPropertySymbol>())
+            {
+                if (!property.IsStatic && !property.IsIndexer)
+                {
+                    yield return property;
+                }
+            }
+        }
     }
 
     private static bool DerivesFrom(INamedTypeSymbol type, INamedTypeSymbol baseType)
@@ -243,4 +315,8 @@ internal static class IncludePathTranslator
 /// A translated include lambda: the navigation, the entity that declares it, the entity it includes, and the operators
 /// of a filtered include.
 /// </summary>
-internal sealed record IncludePath(string Navigation, INamedTypeSymbol Source, INamedTypeSymbol Target, IncludeFilterModel? Filter = null);
+internal sealed record IncludePath(
+    string Navigation, INamedTypeSymbol Source, INamedTypeSymbol Target, IncludeFilterModel? Filter = null, IReadOnlyList<INamedTypeSymbol>? Between = null);
+
+/// <summary>One navigation of a chain: its name, the type it is read on, the entity it leads to, and whether it is a collection.</summary>
+internal sealed record ChainLink(string Name, INamedTypeSymbol Declaring, INamedTypeSymbol Target, bool IsCollection);

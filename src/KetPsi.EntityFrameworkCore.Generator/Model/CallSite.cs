@@ -77,7 +77,19 @@ internal sealed record AggregateModel(string ValueType, string? PropertyPath, st
 /// <param name="Source">The entity that declares the navigation.</param>
 /// <param name="Target">The included entity: the navigation's type, or a collection's element type.</param>
 /// <param name="Filter">The operators on an included collection, or <see langword="null"/> for a plain include.</param>
-internal sealed record IncludeModel(string Navigation, string PropertyTypeName, EntityShape Source, EntityShape Target, IncludeFilterModel? Filter = null);
+/// <param name="Between">
+/// The entities a chain of navigations, such as <c>x =&gt; x.Blog.Author</c>, reads before its last one; for a string path,
+/// every entity its names can reach, which the generator keeps to the model's entities.
+/// </param>
+/// <param name="IsStringPath">Whether the path is the string of <c>Include("Posts.Comments")</c>, resolved when the query runs.</param>
+internal sealed record IncludeModel(
+    string Navigation,
+    string PropertyTypeName,
+    EntityShape Source,
+    EntityShape Target,
+    IncludeFilterModel? Filter = null,
+    EquatableArray<EntityShape> Between = default,
+    bool IsStringPath = false);
 
 /// <summary>A filtered include's operators, as the runtime's <c>IncludeFilter</c> takes them.</summary>
 /// <param name="Text">The filter as written, with its whitespace collapsed, which tells two filters apart.</param>

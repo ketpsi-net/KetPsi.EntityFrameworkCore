@@ -251,9 +251,9 @@ internal static class InterceptorEmitter
             return;
         }
 
-        if (site.Operator == OperatorKind.Find)
+        if (site.Operator == OperatorKind.Find || site.Operator == OperatorKind.AsAsyncEnumerable && signature.Parameters[0].Name == "set")
         {
-            // Find is a method of the set, so there is no other source to fall back for.
+            // Find and DbSet.AsAsyncEnumerable are methods of the set, so there is no other source to fall back for.
             writer.Line($"return {SqlQuery}.{signature.Name}({arguments});").Close();
             return;
         }
@@ -750,7 +750,8 @@ internal static class InterceptorEmitter
 
         var call = site.Operator switch
         {
-            OperatorKind.Skip or OperatorKind.Take => $"{SqlProjection}.{site.Operator}(query, {parameters[1].Name})",
+            OperatorKind.Skip or OperatorKind.Take or OperatorKind.TagWith => $"{SqlProjection}.{site.Operator}(query, {parameters[1].Name})",
+            OperatorKind.TagWithCallSite => $"{SqlProjection}.TagWithCallSite(query, {parameters[1].Name}, {parameters[2].Name})",
             OperatorKind.OrderBy or OperatorKind.OrderByDescending or OperatorKind.ThenBy or OperatorKind.ThenByDescending
                 => $"{SqlProjection}.{site.Operator}(query, \"{site.OrderProperty}\")",
             _ when site.Aggregate is { } aggregate => Aggregate(
@@ -995,10 +996,16 @@ internal static class InterceptorEmitter
                 return site.OrderKey is { } key
                     ? $"{SqlQuery}.{site.Operator}({source}, {template}, {Values(key)})"
                     : $"{SqlQuery}.{site.Operator}({source}, \"{site.OrderProperty}\")";
-            case OperatorKind.Skip or OperatorKind.Take:
+            case OperatorKind.Skip or OperatorKind.Take or OperatorKind.TagWith:
                 return $"{SqlQuery}.{site.Operator}({source}, {parameters[1].Name})";
+            case OperatorKind.TagWithCallSite:
+                return $"{SqlQuery}.TagWithCallSite({source}, {parameters[1].Name}, {parameters[2].Name})";
+            case OperatorKind.AsAsyncEnumerable:
+                return $"{SqlQuery}.AsAsyncEnumerable({source})";
             case OperatorKind.AsNoTracking or OperatorKind.AsNoTrackingWithIdentityResolution:
                 return $"{SqlQuery}.{site.Operator}({source})";
+            case OperatorKind.Include when site.Include!.IsStringPath:
+                return $"{SqlQuery}.Include<{site.ElementType}>({source}, {parameters[1].Name})";
             case OperatorKind.Include or OperatorKind.ThenInclude:
                 var include = site.Include!;
                 return $"{SqlQuery}.{site.Operator}<{site.ElementType}, {include.PropertyTypeName}>({source}, \"{include.Navigation}\")";

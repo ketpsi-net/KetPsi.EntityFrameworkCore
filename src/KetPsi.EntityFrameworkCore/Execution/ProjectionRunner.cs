@@ -240,7 +240,7 @@ internal static class ProjectionRunner
         var context = query.Context;
         var bind = QueryRunner.Binder(context);
         var entity = QueryRunner.RootEntity(bind, QueryRunner.RootOf(query.Tail));
-        var includes = IncludeTree.FromChain(entity, query.Tail, bind);
+        var includes = IncludeTree.FromChain(entity, query.Tail, bind, QueryRunner.InvalidPathReporter(query.Context));
         var dialect = SqlDialects.Resolve(context.Database.ProviderName);
         var filtersFor = QueryRunner.FiltersFor(context, query.Tail);
 
@@ -462,7 +462,7 @@ internal static class ProjectionRunner
         var context = query.Context;
         var bind = QueryRunner.Binder(context);
         var entity = QueryRunner.RootEntity(bind, QueryRunner.RootOf(query.Tail));
-        var includes = IncludeTree.FromChain(entity, query.Tail, bind);
+        var includes = IncludeTree.FromChain(entity, query.Tail, bind, QueryRunner.InvalidPathReporter(query.Context));
         var dialect = SqlDialects.Resolve(context.Database.ProviderName);
         var filtersFor = QueryRunner.FiltersFor(context, query.Tail);
         var tracking = QueryRunner.ResolveTracking(query.Tail, context.ChangeTracker.QueryTrackingBehavior);

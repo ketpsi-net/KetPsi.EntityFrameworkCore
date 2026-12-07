@@ -51,6 +51,22 @@ public static class SqlProjection
     public static Task<int> ExecuteUpdateAsync<T>(IQueryable<T> source, IReadOnlyList<UpdateSetter> setters, CancellationToken cancellationToken = default)
         => QueryRunner.ExecuteUpdateAsync(ToProjected(source), setters ?? throw new ArgumentNullException(nameof(setters)), cancellationToken);
 
+    /// <summary>Appends <c>TagWith</c>: the tag is written as SQL comments before the statement, as in EF Core.</summary>
+    public static IQueryable<T> TagWith<T>(IQueryable<T> source, string tag)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(tag);
+
+        var query = ToProjected(source);
+        return query.WithTail(new TagNode(query.Tail, tag));
+    }
+
+    /// <summary>Appends <c>TagWithCallSite</c>: the tag names the file and line of the call, as in EF Core.</summary>
+    public static IQueryable<T> TagWithCallSite<T>(IQueryable<T> source, string? filePath, int lineNumber)
+        => TagWith(source, Infrastructure.SqlQuery.CallSiteTag(filePath, lineNumber));
+
+    /// <summary>Returns the query as an <see cref="IAsyncEnumerable{T}"/>, which runs it when enumerated: <c>AsAsyncEnumerable</c>.</summary>
+    public static IAsyncEnumerable<T> AsAsyncEnumerable<T>(IQueryable<T> source) => ToProjected(source);
+
     /// <summary>Appends <c>Skip</c>.</summary>
     public static IQueryable<T> Skip<T>(IQueryable<T> source, int count)
     {

@@ -53,6 +53,9 @@ internal sealed class SqlBuilder
     // The builder of the statement a subquery belongs to, which owns the aliases and parameters.
     private readonly SqlBuilder? _outer;
     private readonly List<QueryParameter> _parameters = [];
+
+    // The query's tags, written before the statement.
+    private readonly List<string> _tags = [];
     private readonly List<EntitySegment> _segments = [];
     private readonly List<CollectionLoad> _collections = [];
     private readonly List<int> _roots = [];
@@ -160,10 +163,10 @@ internal sealed class SqlBuilder
         {
             var byName = builder._readsFirstColumn ? null : entity.Properties.Select(static p => p.ColumnName).ToList();
             var converted = builder._readsFirstColumn ? null : Converted(entity.Properties.Select(static p => p.Converter is null ? null : p));
-            return new SqlStatement(builder._rootSql!, builder._parameters, byName, converted);
+            return new SqlStatement(builder.Tagged(builder._rootSql!), builder._parameters, byName, converted);
         }
 
-        var commandText = builder.Finish(terminal, rowLimit, aggregate);
+        var commandText = builder.Tagged(builder.Finish(terminal, rowLimit, aggregate));
         return new SqlStatement(commandText, builder._parameters, ConvertedColumns: builder._converted);
     }
 
@@ -203,7 +206,7 @@ internal sealed class SqlBuilder
         var builder = new SqlBuilder(entity, dialect, filtersFor(entity), filtersFor, bindEntity, includes);
         builder.ApplyChain(tail);
 
-        var commandText = builder.FinishRows(rowLimit);
+        var commandText = builder.Tagged(builder.FinishRows(rowLimit));
         return builder.ToIncludeStatement(commandText);
     }
 
@@ -322,7 +325,7 @@ internal sealed class SqlBuilder
         var builder = new SqlBuilder(entity, dialect, filtersFor(entity), filtersFor, bindEntity, includes);
         builder.ApplyChain(tail);
 
-        return new SqlStatement(builder.FinishUpdate(setters), builder._parameters);
+        return new SqlStatement(builder.Tagged(builder.FinishUpdate(setters)), builder._parameters);
     }
 
     /// <summary>
@@ -361,10 +364,43 @@ internal sealed class SqlBuilder
         var builder = new SqlBuilder(entity, dialect, filtersFor(entity), filtersFor, bindEntity, includes);
         builder.ApplyChain(tail);
 
-        return new SqlStatement(builder.FinishDelete(deletedPath), builder._parameters);
+        return new SqlStatement(builder.Tagged(builder.FinishDelete(deletedPath)), builder._parameters);
     }
 
     private static IReadOnlyList<ResolvedQueryFilter> NoFilters(BoundEntity entity) => [];
+
+    // Each tag once, in the order the query added them, as EF Core keeps them.
+    private void AddTag(string tag)
+    {
+        if (!Statement._tags.Contains(tag))
+        {
+            Statement._tags.Add(tag);
+        }
+    }
+
+    /// <summary>
+    /// The statement after the query's tags, as EF Core writes them: each line of each tag as a <c>--</c> comment, then
+    /// an empty line.
+    /// </summary>
+    private string Tagged(string commandText)
+    {
+        if (_tags.Count == 0)
+        {
+            return commandText;
+        }
+
+        var text = new StringBuilder();
+        foreach (var tag in _tags)
+        {
+            using var reader = new StringReader(tag);
+            while (reader.ReadLine() is { } line)
+            {
+                text.Append("-- ").Append(line).Append('\n');
+            }
+        }
+
+        return text.Append('\n').Append(commandText).ToString();
+    }
 
     /// <summary>
     /// Applies the chain's nodes, after reserving the names of the DbParameters that FromSql was given anywhere in it,
@@ -458,7 +494,7 @@ internal sealed class SqlBuilder
 
     private void Apply(QueryNode node)
     {
-        _composed |= node is not (RootNode or TrackingNode or IgnoreQueryFiltersNode or ProjectionNode { ReadsTheSqlColumns: true });
+        _composed |= node is not (RootNode or TrackingNode or IgnoreQueryFiltersNode or TagNode or ProjectionNode { ReadsTheSqlColumns: true });
         switch (node)
         {
             case RootNode root:
@@ -585,6 +621,9 @@ internal sealed class SqlBuilder
             case TrackingNode or IgnoreQueryFiltersNode or IncludeNode:
                 // Tracking doesn't change the SQL, ignored filters were already left out of the resolved filters, and
                 // includes are applied when the rows are read; scalar terminals ignore them, as in EF Core.
+                break;
+            case TagNode tag:
+                AddTag(tag.Tag);
                 break;
             default:
                 throw new UnreachableException(node.GetType().ToString());
@@ -717,6 +756,9 @@ internal sealed class SqlBuilder
                     break;
                 case TrackingNode or IgnoreQueryFiltersNode:
                     break;
+                case TagNode tag:
+                    AddTag(tag.Tag);
+                    break;
                 default:
                     throw new UnreachableException("The inner query of a Join only filters its entity: " + node.GetType());
             }
@@ -781,6 +823,9 @@ internal sealed class SqlBuilder
                     limit = AddParameter(take.Count, property: null);
                     break;
                 case TrackingNode or IgnoreQueryFiltersNode:
+                    break;
+                case TagNode tag:
+                    AddTag(tag.Tag);
                     break;
                 default:
                     throw new UnreachableException("The inner query of a SelectMany only filters, orders and pages its entity: " + node.GetType());

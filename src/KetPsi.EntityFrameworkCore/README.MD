@@ -48,7 +48,8 @@ targets `net9.0`, `net10.0` and `net11.0` with EF Core 9, 10 and 11; EF Core 8 i
 | Paging | `Skip`, `Take`, in any order and combination, as EF Core translates them |
 | Tracking | `AsTracking()`, `AsTracking(behavior)`, `AsNoTracking()`, `AsNoTrackingWithIdentityResolution()`, and the context's `QueryTrackingBehavior` |
 | Query filters | Model query filters always apply, reading through reference navigations too (`p => !p.Blog.IsDeleted`); `IgnoreQueryFilters()` (and, on EF Core 10 and later, `IgnoreQueryFilters(["name"])`) |
-| Related data | `Include(x => x.Navigation)`, `ThenInclude(x => x.Navigation)`; `AsSplitQuery()` and `AsSingleQuery()` are accepted |
+| Related data | `Include(x => x.Navigation)`, chains (`Include(x => x.A.B)`), string paths (`Include("A.B")`), `ThenInclude(x => x.Navigation)`; `AsSplitQuery()` and `AsSingleQuery()` are accepted |
+| Tags and streams | `TagWith` and `TagWithCallSite` as SQL comments before the statement; `AsAsyncEnumerable()` for `await foreach` |
 | Projection | `Select` to anonymous types, records and constructors, object initializers, `ValueTuple.Create` or one member, reading properties, reference navigations and entities, with computed members; then `Skip`, `Take`, `Distinct`, aggregates and terminals |
 | Distinct | `Distinct()` on entities and on projections without computed members |
 | Aggregates | `Sum`, `Average`, `Min`, `Max` and their `Async` versions, over one property (through reference navigations too) or a projection of one property |
@@ -154,7 +155,9 @@ is loaded with one more statement that matches the keys of the parents already r
 parent apply exactly. A collection `Include` appends the key to the ordering, as EF Core does. Tracking, no-tracking
 and identity-resolution queries connect the entities the way EF Core does, and included collections are never null.
 Filtered includes (`Include(b => b.Posts.Where(...).OrderBy(...).Take(3))`) filter, order and page each parent's
-children, as EF Core does.
+children, as EF Core does. A chain in one lambda (`Include(c => c.Post.Blog.Author)`) includes each navigation on the
+way; string paths (`Include("Posts.Comments")`) are resolved when the query runs, and a wrong name is EF Core's
+`InvalidIncludePathError` warning.
 
 ### Projection
 
@@ -340,7 +343,7 @@ KetPsi itself produces no trim or AOT warnings. EF Core still needs a few things
 | KP0011 | KetPsi can't translate the query, and EF Core can't run it instead: it isn't one expression that starts at a `DbSet` |
 | KP0012 | Warning: `KetPsiEfCoreFallback` is ignored because `PublishAot` is true |
 | KP1001 | Query operator not supported |
-| KP1002 | Include path not supported: a filter with other operators than Where, OrderBy, ThenBy, Skip and Take in that order, a chain in one lambda, or a string path |
+| KP1002 | Include path not supported: a filter with other operators than Where, OrderBy, ThenBy, Skip and Take in that order, or member access after a collection |
 | KP1004 | `SqlQuery<T>` result type not supported: navigations, a collection, or no constructor generated code can use |
 | KP1005 | A lambda must be written at the call site |
 | KP1006 | Operator overload not supported |

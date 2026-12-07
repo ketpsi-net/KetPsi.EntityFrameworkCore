@@ -50,21 +50,26 @@ internal sealed class IncludeTree(BoundEntity entity)
     /// <param name="root">The queried entity.</param>
     /// <param name="tail">The last node of the chain.</param>
     /// <param name="bindEntity">Binds the target entity of a navigation.</param>
+    /// <param name="reportInvalidPath">
+    /// Reports a name of a string path that is no navigation, with the path, as EF Core's <c>InvalidIncludePathError</c>
+    /// warning does; the rest of the path is then ignored. Without it, such a name throws.
+    /// </param>
     /// <returns>The tree, or <see langword="null"/> when the chain includes nothing.</returns>
     /// <exception cref="InvalidOperationException">A path names a navigation the entity does not have.</exception>
     /// <exception cref="NotSupportedException">A path names a many-to-many navigation.</exception>
-    public static IncludeTree? FromChain(BoundEntity root, QueryNode tail, Func<Type, BoundEntity> bindEntity)
+    public static IncludeTree? FromChain(
+        BoundEntity root, QueryNode tail, Func<Type, BoundEntity> bindEntity, Action<string, string>? reportInvalidPath = null)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(tail);
         ArgumentNullException.ThrowIfNull(bindEntity);
 
-        var paths = new List<(IReadOnlyList<string> Path, IncludeFilter? Filter)>();
+        var paths = new List<(IReadOnlyList<string> Path, IncludeFilter? Filter, string? Text)>();
         for (var node = tail; node is not null; node = node.Parent)
         {
             if (node is IncludeNode include)
             {
-                paths.Add((include.Path, include.Filter));
+                paths.Add((include.Path, include.Filter, include.IsStringPath ? string.Join(".", include.Path) : null));
             }
         }
 
@@ -76,12 +81,25 @@ internal sealed class IncludeTree(BoundEntity entity)
 
         paths.Reverse();
         var tree = new IncludeTree(root);
-        foreach (var (path, filter) in paths)
+        foreach (var (path, filter, text) in paths)
         {
             var current = tree;
             for (var i = 0; i < path.Count; i++)
             {
-                current = current.GetOrAdd(path[i], bindEntity, i == path.Count - 1 ? filter : null);
+                var name = text is null ? path[i] : current.Entity.ResolveIncludedName(path[i]);
+                if (name is null)
+                {
+                    if (reportInvalidPath is null)
+                    {
+                        throw new InvalidOperationException(string.Format(
+                            System.Globalization.CultureInfo.InvariantCulture, ExceptionMessages.IncludeStringPathNotFound, path[i], text));
+                    }
+
+                    reportInvalidPath(text!, path[i]);
+                    break;
+                }
+
+                current = current.GetOrAdd(name, bindEntity, i == path.Count - 1 ? filter : null);
             }
         }
 
