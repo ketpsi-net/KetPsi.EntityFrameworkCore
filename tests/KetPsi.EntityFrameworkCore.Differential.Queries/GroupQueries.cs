@@ -105,6 +105,30 @@ public static partial class Queries
     public static Task<List<int>> GroupToListAsync(DiffDb db) => db.Blogs.GroupBy(b => b.Rating).Select(g => g.Count()).ToListAsync();
 
     // The groups themselves: read ordered by the key and grouped in memory, with tracked elements.
+    // Aggregates of values computed from each row, or read through a navigation, which keeps the rows without one.
+    public static object GadgetComputedAggregates(DiffDb db, int factor)
+        => db.Gadgets.GroupBy(g => g.CategoryId).Select(g => new
+        {
+            g.Key,
+            Total = g.Sum(x => x.Price * x.Quantity),
+            Longest = g.Max(x => x.Name.Length),
+            Scaled = g.Average(x => x.Quantity * factor),
+            Shortest = g.Min(x => x.Name.Trim()),
+        }).ToList();
+
+    public static object GadgetComputedAggregateHaving(DiffDb db)
+        => db.Gadgets.GroupBy(g => g.CategoryId).Where(g => g.Sum(x => x.Price * x.Quantity) > 100).OrderByDescending(g => g.Sum(x => x.Stock * 2))
+            .Select(g => new { g.Key, Count = g.Count() }).ToList();
+
+    public static object PostBlogRatings(DiffDb db)
+        => db.Posts.GroupBy(p => p.BlogId).Select(g => new { g.Key, Count = g.Count(), Sum = g.Sum(p => p.Blog.Rating), Max = g.Max(p => (int?)p.Blog.Rating) }).ToList();
+
+    public static object PostBlogNames(DiffDb db)
+        => db.Posts.GroupBy(p => p.Title.Length > 5).Select(g => new { g.Key, Name = g.Max(p => p.Blog.Name), Views = g.Sum(p => p.Blog.Views) }).ToList();
+
+    public static object CommentPostBlogRatings(DiffDb db)
+        => db.Comments.GroupBy(c => c.PostId).Select(g => new { g.Key, Rating = g.Average(c => (double?)c.Post.Blog.Rating) }).ToList();
+
     public static List<IGrouping<Status, Blog>> Groups(DiffDb db) => db.Blogs.GroupBy(b => b.Status).ToList();
 
     // The groups of a computed key: each row's key is read as it is grouped by, its expression or its derived column.

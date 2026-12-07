@@ -18,7 +18,8 @@ public sealed class GroupValue
         AggregateFunction function = default,
         string? propertyName = null,
         AggregateValueType valueType = AggregateValueType.Column,
-        PredicateTemplate? predicate = null)
+        PredicateTemplate? predicate = null,
+        ValueTemplate? selector = null)
     {
         Kind = kind;
         KeyIndex = keyIndex;
@@ -26,6 +27,7 @@ public sealed class GroupValue
         PropertyName = propertyName;
         ValueType = valueType;
         Predicate = predicate;
+        Selector = selector;
     }
 
     internal GroupValueKind Kind { get; }
@@ -42,6 +44,9 @@ public sealed class GroupValue
 
     /// <summary>For a count, the rows it counts: <c>g.Count(predicate)</c>; or <see langword="null"/> for every row.</summary>
     internal PredicateTemplate? Predicate { get; }
+
+    /// <summary>For an aggregate of a computed value or of one through a navigation, the value; its slots are the call's.</summary>
+    internal ValueTemplate? Selector { get; }
 
     /// <summary>A part of the key: <c>g.Key</c> for a single key, or <c>g.Key.Member</c> for a composite one.</summary>
     /// <param name="index">The index of the key part in the <c>GroupBy</c>'s key paths.</param>
@@ -74,6 +79,24 @@ public sealed class GroupValue
         }
 
         return new GroupValue(GroupValueKind.Aggregate, function: function, propertyName: propertyName, valueType: valueType);
+    }
+
+    /// <summary>
+    /// An aggregate of a value computed from each element, such as <c>g.Sum(x =&gt; x.Price * x.Quantity)</c>, or read
+    /// through a navigation, such as <c>g.Max(p =&gt; p.Blog.Rating)</c>, whose value slots are the call's.
+    /// </summary>
+    /// <param name="function">The aggregate function.</param>
+    /// <param name="selector">The value of each element; its names are paths of the grouped entity.</param>
+    /// <param name="valueType">The type the aggregate computes in.</param>
+    public static GroupValue Aggregate(AggregateFunction function, ValueTemplate selector, AggregateValueType valueType)
+    {
+        ArgumentNullException.ThrowIfNull(selector);
+        if (!Enum.IsDefined(function))
+        {
+            throw new ArgumentOutOfRangeException(nameof(function), function, message: null);
+        }
+
+        return new GroupValue(GroupValueKind.Aggregate, function: function, valueType: valueType, selector: selector);
     }
 
     /// <summary><c>g.Select(x =&gt; x.Property).Distinct().Count()</c>, or <c>LongCount</c>.</summary>

@@ -492,7 +492,10 @@ var stats = await db.Posts
   the aggregates read those members. An element selector on such a `GroupBy` is KP2010 (select the elements in the
   `Select`), and an operator between the `Select` and the `GroupBy` is KP1007.
 - Group values: `g.Key` and its members, `g.Count()`, `g.LongCount()`, `g.Count(predicate)` and
-  `g.Where(predicate).Count()` (`COUNT(CASE WHEN ...)`), `g.Sum/Average/Min/Max(x => x.Property)`, and
+  `g.Where(predicate).Count()` (`COUNT(CASE WHEN ...)`), `g.Sum/Average/Min/Max(x => x.Property)` and of a value
+  computed from the element (`g.Sum(x => x.Price * x.Quantity)`, `g.Max(x => x.Name.Length)`) or read through its
+  references (`g.Max(p => p.Blog.Rating)`, joined with `LEFT JOIN` so the group keeps rows without one, as EF Core's
+  correlated subquery does), and
   `g.Select(x => x.Property).Distinct().Count()` (`COUNT(DISTINCT ...)`). With an element selector that reads one
   property, `g.Sum()`, `g.Max()` and the rest work without a selector. The SQL is EF Core's.
 - A `Select` on the groups can compute in C# from those values (`g.Key + "!"`, `g.Count() * 2`), as projections do.
@@ -510,9 +513,8 @@ var stats = await db.Posts
   throws what `Nullable<T>.Value` throws when the groups are returned directly; a `Select` on the groups reads
   the null key.
 - Not supported yet (KP2011): `g.First()`, `g.ToList()`, `g.Select(...).ToList()` and other uses of the group's rows,
-  aggregates through navigations (`g.Max(p => p.Blog.Rating)`, a correlated subquery in EF Core), aggregate selectors
-  that compute (`g.Sum(p => p.Likes * 2)`), and count predicates that compare with the key. Operators other than the
-  ones above on the groups are KP1008.
+  and count predicates that compare with the key. An aggregate of a collection of the element
+  (`g.Sum(b => b.Posts.Count())`) is KP2003. Operators other than the ones above on the groups are KP1008.
 
 ## Tracking
 
@@ -697,7 +699,7 @@ use(count.Value, posts.Value, blog.Value);
 | KP2008 | Order by a property, or a value computed from properties with operators, `?:` and `??` |
 | KP2009 | Keep projected collections to `Where`, `OrderBy`/`ThenBy` and one `Select`, ending in `ToList()` or `ToArray()`, without reading the projected row; avoid instance methods in projections; aggregate one property; make projected types accessible |
 | KP2010 | Group by properties, ones through reference navigations, values, constants or type tests computed from the row, values that read a collection, or an anonymous type of them |
-| KP2011 | Read groups through `g.Key` and aggregates of one property of the grouped entity; query the rows separately |
+| KP2011 | Read groups through `g.Key` and aggregates of values of the grouped entity; query the rows separately |
 | KP2012 | Join a filtered `DbSet` on properties: properties or navigations on the outer side, the inner entity's own properties on the inner side; `RightJoin` on a filtered `DbSet`; a collection with `Where`, `OrderBy`, `ThenBy`, `Skip`, `Take` in that order |
 | KP2013 | Set a mapped property of the updated entity or of an entity it references in `ExecuteUpdate` (`p => p.Title`, `p => p.Blog.Name`; after `Select`, `x => x.p.Title`), with a value the database can compute |
 | KP3001–KP3004 | Change the mapping to a supported type and shape; for KP3002, convert a struct, `string` or `byte[]` property, configured with the generic `Property(x => x.Name)` or `Properties<T>()` |

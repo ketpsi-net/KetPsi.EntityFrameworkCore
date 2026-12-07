@@ -845,7 +845,6 @@ internal sealed partial class ProjectionTranslator
                     throw FailGroup(syntax, ReasonGroupOperator);
                 }
 
-                var (property, owner) = ElementProperty(selector, syntax);
                 var kind = method.Name switch
                 {
                     "Sum" => OperatorKind.Sum,
@@ -853,8 +852,21 @@ internal sealed partial class ProjectionTranslator
                     "Min" => OperatorKind.Min,
                     _ => OperatorKind.Max,
                 };
+                var valueType = $"{AggregateValueTypeType}.{CallSiteAnalyzer.AggregateValueType(kind, selected)}";
+
+                // A selector that computes, or reads through a navigation, is a value the database aggregates, as EF Core does.
+                if (ComputedSelector(selector) is { } computedSelector)
+                {
+                    var computedCode = $"{GroupValueType}.Aggregate({AggregateFunctionType}.{method.Name}, {computedSelector}, {valueType})";
+                    var computedOrdinal = Ordinal(Register(computedCode, hasPredicate: true));
+                    return kind is OperatorKind.Min or OperatorKind.Max
+                        ? ReadColumn(EntityShapeBuilder.ScalarShape(selected, "") ?? throw FailGroup(syntax, ReasonGroupSelector), computedOrdinal, throughNavigation: true, asNullable: false)
+                        : ReadNumber(method.ReturnType, computedOrdinal, syntax);
+                }
+
+                var (property, owner) = ElementProperty(selector, syntax);
                 var aggregateCode =
-                    $"{GroupValueType}.Aggregate({AggregateFunctionType}.{method.Name}, \"{property.Name}\", {AggregateValueTypeType}.{CallSiteAnalyzer.AggregateValueType(kind, selected)})";
+                    $"{GroupValueType}.Aggregate({AggregateFunctionType}.{method.Name}, \"{property.Name}\", {valueType})";
                 valueCode = aggregateCode;
                 var ordinal = Ordinal(Register(aggregateCode, hasPredicate: false));
                 return kind is OperatorKind.Min or OperatorKind.Max
@@ -903,6 +915,22 @@ internal sealed partial class ProjectionTranslator
         var lambda = Lambda(argument.Value) ?? throw FailGroup(syntax, ReasonGroupOperator);
         var (predicate, diagnostic) = PredicateTranslator.Translate(lambda, _model, _cancellationToken, ValueCode, operands: null, _predicateValues);
         return diagnostic is null ? predicate!.TemplateCode : throw new TranslationException(diagnostic);
+    }
+
+    // The template of an aggregate's selector over the grouped entity when it is not one of its own columns: a computed
+    // value, or one through a navigation; null for a column, which the aggregate reads by name.
+    private string? ComputedSelector(LambdaExpressionSyntax? selector)
+    {
+        if (selector is null || !_group!.Element.IsEntity
+            || Parameters(selector, _model, _cancellationToken) is not { Count: 1 } parameters
+            || selector.Body is not ExpressionSyntax body
+            || _model.GetOperation(body, _cancellationToken) is not { } operation
+            || PathOf(operation, parameters[0], _group.Entity) is { Path.Count: 1 })
+        {
+            return null;
+        }
+
+        return PredicateTranslator.TranslateGroupedValue(body, parameters[0], _model, ValueCode, _predicateValues, _cancellationToken);
     }
 
     // The property an aggregate of the group reads from its element, which must be a column of the entity itself.

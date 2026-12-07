@@ -71,6 +71,9 @@ internal sealed class SqlBuilder
     private bool _readsFirstColumn;
     private SelectState? _state;
 
+    // While an aggregate of a group is rendered, navigations are joined with LEFT JOIN, required ones included.
+    private bool _leftJoinsOnly;
+
     // Whether the predicate or value being rendered reads the queried entity's paths, so a related collection can be
     // queried through them.
     private bool _readsCollections;
@@ -937,7 +940,12 @@ internal sealed class SqlBuilder
     {
         var value = RenderEntityValue(template, values);
         var type = value.ClrType ?? typeof(object);
-        var storeType = type == typeof(int) ? "int"
+        return new GroupKey(Computed(value.Sql), new BoundProperty(GroupValueName, GroupValueName, StoreTypeOf(type), value.IsNullable || value.IsNull, type, IsShadow: false));
+    }
+
+    // The SQL Server type of a computed value, as a parameter compared with it is typed.
+    private static string StoreTypeOf(Type type)
+        => type == typeof(int) ? "int"
             : type == typeof(long) ? "bigint"
             : type == typeof(short) ? "smallint"
             : type == typeof(byte) ? "tinyint"
@@ -950,8 +958,6 @@ internal sealed class SqlBuilder
             : type == typeof(TimeSpan) || type == typeof(TimeOnly) ? "time"
             : type == typeof(Guid) ? "uniqueidentifier"
             : "nvarchar(max)";
-        return new GroupKey(Computed(value.Sql), new BoundProperty(GroupValueName, GroupValueName, storeType, value.IsNullable || value.IsNull, type, IsShadow: false));
-    }
 
     // Whether a value reads a column of the row, as a key SQL Server can group by must.
     private static bool ReadsTheRow(ValueTemplate template)
@@ -1028,6 +1034,24 @@ internal sealed class SqlBuilder
                 var distinctLong = value.ValueType == AggregateValueType.Int64;
                 var distinct = _dialect.DistinctCount(Column(_entity.GetProperty(value.PropertyName!), State.Alias), distinctLong);
                 return (Computed(distinct), CountValue(distinctLong));
+
+            case GroupValueKind.Aggregate when value.Selector is { } selector:
+                // A navigation an aggregate reads through is joined so the group keeps rows without its target, as the
+                // correlated subquery of EF Core does.
+                _leftJoinsOnly = true;
+                SqlValue rendered;
+                try
+                {
+                    rendered = RenderEntityValue(selector, values);
+                }
+                finally
+                {
+                    _leftJoinsOnly = false;
+                }
+
+                var selectedType = rendered.ClrType ?? typeof(object);
+                var selected = new BoundProperty(GroupValueName, GroupValueName, StoreTypeOf(selectedType), IsNullable: true, selectedType, IsShadow: false);
+                return (Computed(_dialect.Aggregate(value.Function, rendered.IsNull ? "NULL" : rendered.Sql, value.ValueType)), AggregateValue(value, selected));
 
             case GroupValueKind.Aggregate:
                 var property = _entity.GetProperty(value.PropertyName!);
@@ -1999,7 +2023,7 @@ internal sealed class SqlBuilder
         var alias = NextAlias();
 
         // A required reference always has its target, unless a reference before it was missing.
-        var inner = navigation.IsRequired && parent.AlwaysExists;
+        var inner = !_leftJoinsOnly && navigation.IsRequired && parent.AlwaysExists;
         var conditions = new List<string>();
         for (var i = 0; i < navigation.SourceKey.Count; i++)
         {

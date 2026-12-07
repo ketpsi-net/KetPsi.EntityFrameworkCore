@@ -208,6 +208,21 @@ internal sealed class PredicateTranslator
     }
 
     /// <summary>
+    /// Translates a value computed from each element of a group, such as the selector of <c>g.Sum(x =&gt; x.Price * n)</c>,
+    /// whose values <paramref name="readValue"/> reads, appended to <paramref name="valueSlots"/>.
+    /// </summary>
+    /// <exception cref="TranslationException">The value cannot be translated.</exception>
+    public static string TranslateGroupedValue(
+        ExpressionSyntax expression,
+        IParameterSymbol parameter,
+        SemanticModel model,
+        Func<ExpressionSyntax, string> readValue,
+        List<string> valueSlots,
+        CancellationToken cancellationToken)
+        => new PredicateTranslator(model, parameter, readValue, operands: null, valueSlots, allowNavigations: true, cancellationToken)
+            .TranslateValue(StripParentheses(expression));
+
+    /// <summary>
     /// Translates the value lambda of a <c>SetProperty</c> of EF Core 10's setters builder, such as
     /// <c>o =&gt; o.Quantity + 1</c>, into a value template; its values are computed from the variables it captures.
     /// </summary>
