@@ -224,6 +224,23 @@ internal static class SeedData
         new() { Id = 3, DogId = 3, Color = "red" },
     ];
 
+    // Assets of a table per type: a machine with a warranty and one without, a tool, and a plain asset.
+    public static IEnumerable<Asset> Assets() =>
+    [
+        new Asset { Id = 1, Name = "desk", Spot = new() { City = "Oslo", Zone = 1 }, Tags = ["wood"] },
+        new Machine { Id = 2, Name = "lathe", Spot = new() { City = "Rome", Zone = 2 }, Tags = ["metal", "big"], Power = 5, Warranty = new() { Years = 3, Vendor = "Acme" } },
+        new Machine { Id = 3, Name = "drill", Spot = new() { City = "Oslo", Zone = 3 }, Power = 2 },
+        new Tool { Id = 4, Name = "saw", Spot = new() { City = "Lima", Zone = 1 }, Size = new() { Width = 3, Height = 40 } },
+    ];
+
+    // Passes of a table per concrete type, each with a seat and codes.
+    public static IEnumerable<Pass> Passes() =>
+    [
+        new RailPass { Id = 1, Price = 12.5m, Seat = new() { Row = 4, Number = 2 }, Codes = [7, 9], Coach = "B", Route = new() { From = "Oslo", To = "Bergen" } },
+        new RailPass { Id = 2, Price = 30m, Seat = new() { Row = 1, Number = 1 }, Coach = "A", Route = new() { From = "Rome", To = "Pisa" } },
+        new BusPass { Id = 3, Price = 2m, Seat = new() { Row = 9, Number = 3 }, Codes = [1], Line = 42 },
+    ];
+
     // A club with an active member, one with only inactive ones and one without members, which its filter hides.
     public static IEnumerable<Club> Clubs() =>
     [

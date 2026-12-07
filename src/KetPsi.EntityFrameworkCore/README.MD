@@ -130,7 +130,8 @@ type names EF Core uses, so every operator above works on them, including type t
 tracking and query filters. `ExecuteUpdate` sets properties of one table, as EF Core does: a table of the entity or a
 base type for table-per-type, a leaf type's table for table-per-concrete-type; `ExecuteDelete` deletes only a
 table-per-concrete-type leaf's rows, as EF Core does. `FromSql` over such a hierarchy throws EF Core's own exception.
-Complex, owned and JSON members and primitive collections in these hierarchies aren't supported yet.
+Complex types, owned types in the row and primitive collections work in these hierarchies too, in the table of the
+type that declares them, with EF Core 11, which queries them (EF Core 9 and 10 throw for them).
 
 Value converters work as in EF Core, under Native AOT too: `HasConversion`, `HaveConversion` in `ConfigureConventions`,
 built-in and custom converters. Values sent to SQL and columns read back go through the converter, and structs of your

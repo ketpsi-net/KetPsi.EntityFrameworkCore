@@ -1237,6 +1237,19 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("GadgetsGreatest", [3]);
         cases.Add("GadgetsLeastOrdered", []);
         cases.Add("GadgetExtremes", [3]);
+
+        // EF Core 9 and 10 can't query complex and owned members of a table-per-type or table-per-concrete-type
+        // hierarchy; EF Core 11 can.
+        cases.Add("AssetsOfHierarchy", []);
+        cases.Add("AssetsTracked", []);
+        cases.Add("MachinesWithWarranty", [1]);
+        cases.Add("AssetSpots", []);
+        cases.Add("ToolsBySize", []);
+        cases.Add("AssetsWithTag", ["metal"]);
+        cases.Add("PassesOfHierarchy", []);
+        cases.Add("PassesTracked", []);
+        cases.Add("RailPassRoutes", []);
+        cases.Add("PassesWithCode", [7]);
 #endif
         return cases;
     }
@@ -1283,7 +1296,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "CatsOfTypeIncludeToy()", "PetToys()", "CorrelatedEntities()", "NavigationFirstPosts()", "RightJoinEntities()", "CustomersTracked()", "ShipmentsWithCustomer()", "CustomerFirstTracked()", "CustomersPaged(1, 2)", "CustomerSingleTracked(3)",
         "ShipmentCustomerPhones()", "CustomersWithPrefsTracked()", "PageTracked()", "BatchTracked(2)", "FallbackUnincluded(3)",
         "MediaTracked()", "BooksTracked()", "ShelvesWithItemsTracked()", "ShelvesWithItemsThenPublisher()", "MediaFirstFilm()", "FindMedia(4)",
-        "PaymentsTracked()", "VisibleClubsTracked()", "GadgetsOfFunctionTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()", "StoresTracked()", "GroupJoinPostsTracked()", "GroupLastOrDefault()", "CarsWithDriversTracked()",
+        "PaymentsTracked()", "VisibleClubsTracked()", "AssetsTracked()", "PassesTracked()", "GadgetsOfFunctionTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()", "StoresTracked()", "GroupJoinPostsTracked()", "GroupLastOrDefault()", "CarsWithDriversTracked()",
         "TaggedEntities()", "IncludeChain()", "IncludeString()", "SetAsAsyncEnumerable()",
         "VehiclesTracked()", "CarsTracked()",
     };
@@ -1416,7 +1429,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
     private static string SortKey(object? value) => value switch
     {
         null => "",
-        Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment or Shelf or Publisher or Media or Invoice or Payment or Vehicle or Driver or Store or Club or Member => value.GetType().Name + "#" + KeyOf(value).ToString("D6", CultureInfo.InvariantCulture),
+        Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment or Shelf or Publisher or Media or Invoice or Payment or Vehicle or Driver or Store or Club or Member or Asset or Pass => value.GetType().Name + "#" + KeyOf(value).ToString("D6", CultureInfo.InvariantCulture),
         _ when IsScalar(value) => Scalar(value),
         System.Runtime.CompilerServices.ITuple tuple => string.Join("|", Enumerable.Range(0, tuple.Length).Select(i => SortKey(tuple[i]))),
         _ when GroupingKey(value) is { } grouping => "group|" + SortKey(grouping.Key),
@@ -1484,6 +1497,8 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         Store store => store.Id,
         Club club => club.Id,
         Member member => member.Id,
+        Asset asset => asset.Id,
+        Pass pass => pass.Id,
         _ => throw new ArgumentException(entity.GetType().Name, nameof(entity)),
     };
 
@@ -1562,8 +1577,11 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         Driver d => string.Create(CultureInfo.InvariantCulture, $"{d.Id}|{d.Name}"),
         Store s => string.Create(CultureInfo.InvariantCulture, $"{s.Id}|{s.Name}|{(s.Office is { } o ? OfficeValues(o) : "no office")}|{(s.Dock is { } k ? LocationValues(k) : "no dock")}"),
         Office o => OfficeValues(o),
+        Warranty w => string.Create(CultureInfo.InvariantCulture, $"{w.Years} {w.Vendor}"),
         Club c => string.Create(CultureInfo.InvariantCulture, $"{c.Id}|{c.Name}"),
         Member m => string.Create(CultureInfo.InvariantCulture, $"{m.Id}|{m.ClubId}|{m.Name}|{m.IsActive}"),
+        Asset a => AssetValues(a),
+        Pass p => PassValues(p),
         _ => throw new ArgumentException(entity.GetType().Name, nameof(entity)),
     };
 
@@ -1584,6 +1602,26 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             : string.Create(CultureInfo.InvariantCulture, $"prefs {p.Theme} {p.Size} alerts {(p.Alerts is null ? "null" : p.Alerts.GetType().Name + "[" + string.Join(",", p.Alerts.Select(AlertValues)) + "]")}");
 
     private static string AlertValues(Alert a) => a.Name + " " + a.On;
+
+    private static string AssetValues(Asset a)
+        => string.Create(
+            CultureInfo.InvariantCulture,
+            $"{a.GetType().Name}|{a.Id}|{a.Name}|{a.Spot.City} {a.Spot.Zone}|{string.Join(",", a.Tags)}")
+            + a switch
+            {
+                Machine machine => string.Create(CultureInfo.InvariantCulture, $"|{machine.Power}|{(machine.Warranty is { } w ? w.Years + " " + w.Vendor : "no warranty")}"),
+                Tool tool => string.Create(CultureInfo.InvariantCulture, $"|{tool.Size.Width}x{tool.Size.Height}"),
+                _ => "",
+            };
+
+    private static string PassValues(Pass p)
+        => string.Create(CultureInfo.InvariantCulture, $"{p.GetType().Name}|{p.Id}|{p.Price}|{p.Seat.Row}-{p.Seat.Number}|{string.Join(",", p.Codes)}")
+            + p switch
+            {
+                RailPass rail => $"|{rail.Coach}|{rail.Route.From}>{rail.Route.To}",
+                BusPass bus => string.Create(CultureInfo.InvariantCulture, $"|{bus.Line}"),
+                _ => "",
+            };
 
     private static string OfficeValues(Office o) => string.Create(CultureInfo.InvariantCulture, $"{o.City} floor {o.Floor} phone {o.Phone ?? "null"}");
 
@@ -1650,7 +1688,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         private string Value(object? value) => value switch
         {
             null => "null",
-            Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment or Shelf or Publisher or Media or Invoice or Payment or Vehicle or Driver or Store or Club or Member => Ref(value),
+            Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment or Shelf or Publisher or Media or Invoice or Payment or Vehicle or Driver or Store or Club or Member or Asset or Pass => Ref(value),
             _ when IsScalar(value) => Scalar(value),
             System.Runtime.CompilerServices.ITuple tuple => "(" + string.Join(",", Enumerable.Range(0, tuple.Length).Select(i => Value(tuple[i]))) + ")",
             _ when GroupingKey(value) is { } grouping => "group " + Value(grouping.Key) + "[" + string.Join(",", grouping.Elements.Select(Value)) + "]",

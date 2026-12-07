@@ -51,7 +51,7 @@ internal static class ExceptionMessages
         "Types of the hierarchy of '{0}' each have a complex or owned property '{1}', which KetPsi.EntityFrameworkCore can't tell apart yet. Give them different names.";
 
     public const string HierarchyNestedNotSupported =
-        "The entity type '{0}' is part of a hierarchy mapped table-per-type or table-per-concrete-type and has complex, owned or JSON members, or a primitive collection, which KetPsi.EntityFrameworkCore does not support in such a hierarchy yet.";
+        "The entity type '{0}' is part of a hierarchy mapped table-per-type or table-per-concrete-type whose tables have JSON columns of the same name, which KetPsi.EntityFrameworkCore can't tell apart yet. Give them different names.";
 
     public const string FromSqlOnHierarchy =
         "Using '{0}' on DbSet of '{1}' is not supported since '{1}' is part of hierarchy and does not contain a discriminator property.";

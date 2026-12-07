@@ -519,6 +519,18 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
 
     public DbSet<Store> Stores => Set<Store>();
 
+    /// <summary>A table-per-type hierarchy with complex, owned and primitive collection members.</summary>
+    public DbSet<Asset> Assets => Set<Asset>();
+
+    public DbSet<Machine> Machines => Set<Machine>();
+
+    public DbSet<Tool> Tools => Set<Tool>();
+
+    /// <summary>A table-per-concrete-type hierarchy with complex and primitive collection members.</summary>
+    public DbSet<Pass> Passes => Set<Pass>();
+
+    public DbSet<RailPass> RailPasses => Set<RailPass>();
+
     public DbSet<Club> Clubs => Set<Club>();
 
     public DbSet<Member> Members => Set<Member>();
@@ -872,6 +884,42 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             });
             s.OwnsOne(x => x.Dock, d => d.Property(x => x.City).HasMaxLength(20));
         });
+        modelBuilder.Entity<Asset>(a =>
+        {
+            a.UseTptMappingStrategy();
+            a.ToTable("Assets", "diff");
+            a.Property(x => x.Id).ValueGeneratedNever();
+            a.Property(x => x.Name).HasMaxLength(20);
+            a.ComplexProperty(x => x.Spot, s => s.Property(x => x.City).HasMaxLength(20));
+        });
+        modelBuilder.Entity<Machine>(m =>
+        {
+            m.ToTable("Machines", "diff");
+            m.OwnsOne(x => x.Warranty, w => w.Property(x => x.Vendor).HasMaxLength(20));
+        });
+        modelBuilder.Entity<Tool>(t =>
+        {
+            t.ToTable("Tools", "diff");
+            t.ComplexProperty(x => x.Size);
+        });
+        modelBuilder.Entity<Pass>(p =>
+        {
+            p.UseTpcMappingStrategy();
+            p.Property(x => x.Id).ValueGeneratedNever();
+            p.Property(x => x.Price).HasPrecision(10, 2);
+            p.ComplexProperty(x => x.Seat);
+        });
+        modelBuilder.Entity<RailPass>(r =>
+        {
+            r.ToTable("RailPasses", "diff");
+            r.Property(x => x.Coach).HasMaxLength(5);
+            r.ComplexProperty(x => x.Route, route =>
+            {
+                route.Property(x => x.From).HasMaxLength(20);
+                route.Property(x => x.To).HasMaxLength(20);
+            });
+        });
+        modelBuilder.Entity<BusPass>(b => b.ToTable("BusPasses", "diff"));
         modelBuilder.Entity<Club>(c =>
         {
             c.ToTable("Clubs", "diff");
@@ -1082,6 +1130,98 @@ public sealed class Store
     public Office? Office { get; set; }
 
     public Location? Dock { get; set; }
+}
+
+/// <summary>An asset of a table-per-type hierarchy: a spot and tags of its own table.</summary>
+public class Asset
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public Spot Spot { get; set; } = new();
+
+    public List<string> Tags { get; set; } = [];
+}
+
+/// <summary>A machine, with an owned warranty in its own table's row.</summary>
+public sealed class Machine : Asset
+{
+    public int Power { get; set; }
+
+    public Warranty? Warranty { get; set; }
+}
+
+/// <summary>A tool, with a complex size in its own table's row.</summary>
+public sealed class Tool : Asset
+{
+    public Dims Size { get; set; } = new();
+}
+
+/// <summary>Where an asset is: a complex type.</summary>
+public sealed class Spot
+{
+    public string City { get; set; } = "";
+
+    public int Zone { get; set; }
+}
+
+/// <summary>A machine's warranty: an owned type.</summary>
+public sealed class Warranty
+{
+    public int Years { get; set; }
+
+    public string Vendor { get; set; } = "";
+}
+
+/// <summary>A tool's size: a complex type.</summary>
+public sealed class Dims
+{
+    public int Width { get; set; }
+
+    public int Height { get; set; }
+}
+
+/// <summary>A pass of a table-per-concrete-type hierarchy: a seat and codes in each concrete type's table.</summary>
+public abstract class Pass
+{
+    public int Id { get; set; }
+
+    public decimal Price { get; set; }
+
+    public Seat Seat { get; set; } = new();
+
+    public List<int> Codes { get; set; } = [];
+}
+
+/// <summary>A rail pass, with a route of its own.</summary>
+public sealed class RailPass : Pass
+{
+    public string Coach { get; set; } = "";
+
+    public Route Route { get; set; } = new();
+}
+
+/// <summary>A bus pass.</summary>
+public sealed class BusPass : Pass
+{
+    public int Line { get; set; }
+}
+
+/// <summary>A pass's seat: a complex type.</summary>
+public sealed class Seat
+{
+    public int Row { get; set; }
+
+    public int Number { get; set; }
+}
+
+/// <summary>A rail pass's route: a complex type.</summary>
+public sealed class Route
+{
+    public string From { get; set; } = "";
+
+    public string To { get; set; } = "";
 }
 
 /// <summary>An entity whose query filter reads a collection: a club shows when one of its members is active.</summary>

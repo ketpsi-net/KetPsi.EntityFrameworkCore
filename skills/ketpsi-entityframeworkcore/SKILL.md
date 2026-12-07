@@ -642,8 +642,11 @@ use(count.Value, posts.Value, blog.Value);
   table-per-hierarchy for every query, type tests included: KetPsi reads them through a derived table with a computed
   discriminator. Writes follow EF Core: `ExecuteUpdate` may set properties of one table only (TPT: the entity's or a
   base type's table; TPC: a leaf type), `ExecuteDelete` works only on a TPC leaf type, and `FromSql` on such a
-  hierarchy throws. Complex, owned and JSON members and primitive collections in these hierarchies throw
-  `NotSupportedException` when first queried.
+  hierarchy throws. Complex types, owned types in the row and primitive collections work in these hierarchies too,
+  on the base or on a derived type, as columns of the table of the type that declares them (each concrete type's
+  table, for table-per-concrete-type), loaded, filtered, ordered, projected and tracked as in a table-per-hierarchy
+  mapping. EF Core 11 queries them; EF Core 9 and 10 throw for them. JSON columns can't be in such a hierarchy, as EF
+  Core rejects them there.
 - Type tests read the discriminator, as in EF Core: `a is Cat`, `!(a is Cat)`, `a.GetType() == typeof(Dog)` (that type
   only), `OfType<Cat>()` on a query or on a collection navigation (`k.Animals.OfType<Cat>().Any(...)`), and
   `EF.Property<string>(a, "Discriminator")` (`EF.Property` works for any property, shadow ones included, in predicates

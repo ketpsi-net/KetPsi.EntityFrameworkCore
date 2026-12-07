@@ -142,7 +142,8 @@ internal static class EntityTracker
     /// </summary>
     private static void AttachOwned(Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry owner, BoundNested nested)
     {
-        if (!nested.IsOwned)
+        // A derived type's owned object is only on the rows of that type.
+        if (!nested.IsOwned || owner.Metadata.FindNavigation(nested.Name) is null)
         {
             return;
         }
