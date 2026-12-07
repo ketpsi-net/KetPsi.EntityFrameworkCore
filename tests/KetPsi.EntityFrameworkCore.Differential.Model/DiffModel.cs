@@ -514,6 +514,8 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
 
     public DbSet<Driver> Drivers => Set<Driver>();
 
+    public DbSet<Store> Stores => Set<Store>();
+
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         optionsBuilder.UseSqlServer(connectionString);
@@ -850,6 +852,18 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             d.Property(x => x.Id).ValueGeneratedNever();
             d.Property(x => x.Name).HasMaxLength(20);
         });
+        modelBuilder.Entity<Store>(s =>
+        {
+            s.ToTable("Stores", "diff");
+            s.Property(x => x.Id).ValueGeneratedNever();
+            s.Property(x => x.Name).HasMaxLength(20);
+            s.OwnsOne(x => x.Office, o =>
+            {
+                o.ToTable("StoreOffices", "diff");
+                o.Property(x => x.City).HasMaxLength(20);
+            });
+            s.OwnsOne(x => x.Dock, d => d.Property(x => x.City).HasMaxLength(20));
+        });
     }
 }
 
@@ -1038,6 +1052,28 @@ public sealed class Bike : Vehicle
 }
 
 /// <summary>Drives cars, a many-to-many navigation of a derived type.</summary>
+/// <summary>An owner of an owned type in a table of its own, and of an owned type its row shares with another owner's.</summary>
+public sealed class Store
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public Office? Office { get; set; }
+
+    public Location? Dock { get; set; }
+}
+
+/// <summary>An owned type in a table of its own (<c>OwnsOne</c> with <c>ToTable</c>).</summary>
+public sealed class Office
+{
+    public string City { get; set; } = "";
+
+    public int Floor { get; set; }
+
+    public string? Phone { get; set; }
+}
+
 public sealed class Driver
 {
     public int Id { get; set; }

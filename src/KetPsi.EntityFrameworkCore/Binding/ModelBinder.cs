@@ -32,10 +32,15 @@ internal static class ModelBinder
     private static BoundEntity Bind(IModel model, Type clrType)
     {
         // FindEntityType(Type) carries trimming annotations that a runtime Type cannot satisfy.
-        // An owned collection's type is named after its owner's navigation; it is found by its CLR type when only one
-        // owner has it.
+        // An owned type in a table of its own is named after its owner's navigation; it is found by its CLR type when
+        // only one owner has it in a table of its own. Owned types in their owners' rows are read with them.
         var entityType = model.GetEntityTypes().FirstOrDefault(e => e.ClrType == clrType && !e.HasSharedClrType)
-            ?? (model.GetEntityTypes().Where(e => e.ClrType == clrType && e.IsOwned()).ToList() is [var owned] ? owned : null)
+            ?? (model.GetEntityTypes().Where(e => e.ClrType == clrType && e.IsOwned() && IsOwnedInOwnTable(e.FindOwnership()!.PrincipalToDependent!)).ToList() switch
+            {
+                [var owned] => owned,
+                [] => null,
+                var several => throw new NotSupportedException(Format(ExceptionMessages.OwnedTypeInSeveralTables, clrType, string.Join(", ", several.Select(static e => e.Name)))),
+            })
             ?? throw new InvalidOperationException(Format(ExceptionMessages.EntityNotInModel, clrType));
         return Bind(entityType);
     }
@@ -56,9 +61,9 @@ internal static class ModelBinder
             _ => HierarchyStrategy.Tph,
         };
 
-        // An owned type is read through its owner, as EF Core queries it: an owned collection in a table of its own is
-        // loaded with it, an owned type in the owner's row is part of the owner's.
-        if (entityType.IsOwned() && !IsOwnedCollection(entityType.FindOwnership()!.PrincipalToDependent!))
+        // An owned type is read through its owner, as EF Core queries it: an owned type in a table of its own is loaded
+        // with it, an owned type in the owner's row is part of the owner's.
+        if (entityType.IsOwned() && !IsOwnedInOwnTable(entityType.FindOwnership()!.PrincipalToDependent!))
         {
             throw new NotSupportedException(Format(ExceptionMessages.OwnedEntityNotSupported, clrType));
         }
@@ -104,7 +109,7 @@ internal static class ModelBinder
             }
 
             var navigations = type == entityType ? type.GetNavigations() : type.GetDeclaredNavigations();
-            foreach (var owned in navigations.Where(static n => n.TargetEntityType.IsOwned() && !IsOwnedCollection(n) && !IsMappedToJson(n.TargetEntityType)))
+            foreach (var owned in navigations.Where(static n => n.TargetEntityType.IsOwned() && !IsOwnedInOwnTable(n) && !IsMappedToJson(n.TargetEntityType)))
             {
                 AddNested(BindOwned(owned, prefix: "", storeObject, clrType, table, schema), type.ClrType);
             }
@@ -188,7 +193,7 @@ internal static class ModelBinder
             properties,
             GetPrimaryKey(entityType, properties),
             GetFilterKeys(entityType.GetRootType()),
-            [.. entityType.GetNavigations().Where(static n => !n.TargetEntityType.IsOwned() || IsOwnedCollection(n)).Select(navigation => BindNavigation(navigation, bound, derived: false)),
+            [.. entityType.GetNavigations().Where(static n => !n.TargetEntityType.IsOwned() || IsOwnedInOwnTable(n)).Select(navigation => BindNavigation(navigation, bound, derived: false)),
                 .. entityType.GetDerivedTypes().SelectMany(static t => t.GetDeclaredNavigations()).Select(navigation => BindNavigation(navigation, bound, derived: true))],
             [.. entityType.GetSkipNavigations().Select(navigation => BindSkipNavigation(navigation, properties))],
             [.. entityType.GetForeignKeys().Concat(entityType.GetDerivedTypes().SelectMany(static t => t.GetDeclaredForeignKeys()))
@@ -398,9 +403,12 @@ internal static class ModelBinder
     private static string JsonName(Microsoft.EntityFrameworkCore.Infrastructure.IReadOnlyAnnotatable annotatable, string name)
         => annotatable.FindAnnotation(RelationalAnnotationNames.JsonPropertyName)?.Value as string ?? name;
 
-    /// <summary>An owned collection in a table of its own (<c>OwnsMany</c> without <c>ToJson</c>), which loads with its owner.</summary>
-    private static bool IsOwnedCollection(INavigation navigation)
-        => navigation is { IsCollection: true, TargetEntityType: var owned }
+    /// <summary>
+    /// An owned type in a table of its own (<c>OwnsMany</c> without <c>ToJson</c>, or <c>OwnsOne</c> with <c>ToTable</c>),
+    /// which loads with its owner, joined by the owner's key, as EF Core loads it.
+    /// </summary>
+    private static bool IsOwnedInOwnTable(INavigation navigation)
+        => navigation is { TargetEntityType: var owned }
             && owned.IsOwned()
             && !IsMappedToJson(owned)
             && (owned.GetTableName() != navigation.DeclaringEntityType.GetTableName() || owned.GetSchema() != navigation.DeclaringEntityType.GetSchema());

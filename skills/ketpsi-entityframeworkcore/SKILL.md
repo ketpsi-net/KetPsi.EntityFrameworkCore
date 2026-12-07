@@ -640,6 +640,11 @@ use(count.Value, posts.Value, blog.Value);
   EF Core's "owned entities cannot be tracked without their owner"; use `AsNoTracking()`.
   - A tracking query of complex members (`Select(c => c.Home)`) tracks nothing, as on EF Core 10 and later; EF Core 9
     tracks the whole owner.
+- An owned object in a table of its own (`OwnsOne(...).ToTable(...)`) loads with its owner as EF Core loads it,
+  joined with `LEFT JOIN` on the owner's key in the same statement, without an `Include`. Filter, order, project and
+  `ExecuteUpdate` through it (`s.Office!.Floor > 1`, `SetProperty(s => s.Office!.Floor, 7)`); it is missing when it
+  has no row (`s.Office == null`). One type owned by several owners works when at most one of them maps it to a table
+  of its own; several such owners throw `NotSupportedException`.
 - Owned collections in a table of their own (`OwnsMany` without `ToJson`) load with their owner wherever it is read,
   as in EF Core, without an `Include`: one more statement per query by the owners' keys, ordered by key. In
   conditions (`c.Phones.Any(...)`, `Count`), projections (`c.Phones.Where(...).Select(p => p.Number).ToList()`) and

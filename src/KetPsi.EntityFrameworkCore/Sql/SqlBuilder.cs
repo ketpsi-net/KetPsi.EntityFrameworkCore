@@ -1659,12 +1659,23 @@ internal sealed class SqlBuilder
             AddEntity(Append(path, branch.Navigation.PathName), branch.Target, segment, branch.Navigation, columns, offsets);
         }
 
-        // Owned collections load with their owner, as EF Core loads them, unless an include already loads them.
+        // Owned types in tables of their own load with their owner, as EF Core loads them, unless an include already
+        // loads them: a reference joined in the same statement, a collection with one of its own.
         foreach (var owned in target.Entity.Navigations)
         {
-            if (owned.IsOwned && owned.IsCollection && !(includes?.Branches.Any(b => ReferenceEquals(b.Navigation, owned)) ?? false))
+            if (!owned.IsOwned || (includes?.Branches.Any(b => ReferenceEquals(b.Navigation, owned)) ?? false))
             {
-                _collections.Add(new CollectionLoad(segment, new IncludeBranch(owned, new IncludeTree(Bind(owned.TargetClrType)))));
+                continue;
+            }
+
+            var ownedTree = new IncludeTree(Bind(owned.TargetClrType));
+            if (owned.IsCollection)
+            {
+                _collections.Add(new CollectionLoad(segment, new IncludeBranch(owned, ownedTree)));
+            }
+            else
+            {
+                AddEntity(Append(path, owned.PathName), ownedTree, segment, owned, columns, offsets);
             }
         }
 

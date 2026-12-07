@@ -1035,6 +1035,16 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("CustomerVisitsByPages", []);
         cases.Add("CustomerScoresSorted", []);
         cases.Add("CustomerLabelsBut", ["vip"]);
+        cases.Add("Stores", []);
+        cases.Add("StoresTracked", []);
+        cases.Add("StoresAbove", [1]);
+        cases.Add("StoresWithoutOffice", []);
+        cases.Add("StoresWithOffice", []);
+        cases.Add("StoreOfficeCities", []);
+        cases.Add("StoreOffices", []);
+        cases.Add("StoresByOfficeFloor", []);
+        cases.Add("StoreDocks", []);
+        cases.Add("UpdateStoreOfficeFloor", [7]);
         cases.Add("CustomersWithVisitOn", ["phone"]);
         cases.Add("CustomersWithVisitOn", ["laptop"]);
         cases.Add("CustomersWithFirstVisitOn", ["phone"]);
@@ -1218,7 +1228,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "CatsOfTypeIncludeToy()", "PetToys()", "CorrelatedEntities()", "NavigationFirstPosts()", "RightJoinEntities()", "CustomersTracked()", "ShipmentsWithCustomer()", "CustomerFirstTracked()", "CustomersPaged(1, 2)", "CustomerSingleTracked(3)",
         "ShipmentCustomerPhones()", "CustomersWithPrefsTracked()", "PageTracked()", "BatchTracked(2)", "FallbackUnincluded(3)",
         "MediaTracked()", "BooksTracked()", "ShelvesWithItemsTracked()", "ShelvesWithItemsThenPublisher()", "MediaFirstFilm()", "FindMedia(4)",
-        "PaymentsTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()",
+        "PaymentsTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()", "StoresTracked()",
         "TaggedEntities()", "IncludeChain()", "IncludeString()", "SetAsAsyncEnumerable()",
         "VehiclesTracked()", "CarsTracked()",
     };
@@ -1490,6 +1500,8 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         Car c => string.Create(CultureInfo.InvariantCulture, $"{c.Id}|{c.Name}|{c.Engine?.Power}|{c.Engine?.Fuel}"),
         Bike b => string.Create(CultureInfo.InvariantCulture, $"{b.Id}|{b.Name}|{b.Gears}"),
         Driver d => string.Create(CultureInfo.InvariantCulture, $"{d.Id}|{d.Name}"),
+        Store s => string.Create(CultureInfo.InvariantCulture, $"{s.Id}|{s.Name}|{(s.Office is { } o ? OfficeValues(o) : "no office")}|{(s.Dock is { } k ? LocationValues(k) : "no dock")}"),
+        Office o => OfficeValues(o),
         _ => throw new ArgumentException(entity.GetType().Name, nameof(entity)),
     };
 
@@ -1510,6 +1522,8 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             : string.Create(CultureInfo.InvariantCulture, $"prefs {p.Theme} {p.Size} alerts {(p.Alerts is null ? "null" : p.Alerts.GetType().Name + "[" + string.Join(",", p.Alerts.Select(AlertValues)) + "]")}");
 
     private static string AlertValues(Alert a) => a.Name + " " + a.On;
+
+    private static string OfficeValues(Office o) => string.Create(CultureInfo.InvariantCulture, $"{o.City} floor {o.Floor} phone {o.Phone ?? "null"}");
 
     private static string VisitValues(Visit v) => string.Create(CultureInfo.InvariantCulture, $"{v.At:O} {v.Pages}{(v.Device is { } d ? " on " + d.Name + " " + (d.Os ?? "null") : "")}");
 

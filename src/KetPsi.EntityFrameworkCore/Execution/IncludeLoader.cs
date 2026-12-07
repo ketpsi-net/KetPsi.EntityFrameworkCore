@@ -387,7 +387,8 @@ internal sealed class IncludeLoader
             tracked = new Dictionary<object?[], object>(KeyReader.Comparer);
             foreach (var entry in _context.ChangeTracker.Entries())
             {
-                if (entry.Entity.GetType() == entity.ClrType)
+                // A type owned in an owner's row too has entries keyed alike: only those of this table are this owned type's.
+                if (entry.Entity.GetType() == entity.ClrType && entry.Metadata.GetTableName() == entity.Table && entry.Metadata.GetSchema() == entity.Schema)
                 {
                     tracked[[.. entity.PrimaryKey!.Select(p => entry.Property(p.Name).CurrentValue)]] = entry.Entity;
                 }

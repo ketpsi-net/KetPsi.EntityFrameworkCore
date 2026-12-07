@@ -236,9 +236,10 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
             return;
         }
 
-        // An owner sets its owned collection, and an owned element its owner back, through accessors.
+        // An owner sets its owned collection or its owned object in a table of its own, and an owned element its owner
+        // back, through accessors.
         var navigationEntities = NavigationEntities(sites, derived)
-            .Concat(entities.Where(e => e.Navigations.Any(n => n.ElementTypeName is { } element && !names.Contains(element))))
+            .Concat(entities.Where(e => e.Navigations.Any(n => !names.Contains(n.ElementTypeName ?? n.TypeName))))
             .Concat(owned.Where(static o => o.Navigations.Count > 0))
             .GroupBy(static e => e.TypeName, StringComparer.Ordinal)
             .Select(static g => g.First())

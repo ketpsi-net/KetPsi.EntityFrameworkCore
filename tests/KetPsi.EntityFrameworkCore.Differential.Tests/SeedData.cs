@@ -224,6 +224,14 @@ internal static class SeedData
         new() { Id = 3, DogId = 3, Color = "red" },
     ];
 
+    // Stores with an office in a table of its own or none, and a dock of a type customers own too.
+    public static IEnumerable<Store> Stores() =>
+    [
+        new Store { Id = 1, Name = "s1", Office = new Office { City = "Lyon", Floor = 1, Phone = "11" }, Dock = new Location { City = "Lyon", Floor = 0 } },
+        new Store { Id = 2, Name = "s2" },
+        new Store { Id = 3, Name = "s3", Office = new Office { City = "Nice", Floor = 2 } },
+    ];
+
     // Two cars with engines and drivers, one shared, and a bike, which has no engine.
     public static IEnumerable<Vehicle> Vehicles()
     {

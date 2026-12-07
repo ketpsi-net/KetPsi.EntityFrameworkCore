@@ -68,6 +68,9 @@ internal static class ExceptionMessages
     public const string ComplexPropertyNotSupported =
         "The complex property '{0}.{1}' is a collection or stored as JSON, which KetPsi.EntityFrameworkCore does not support yet.";
 
+    public const string OwnedTypeInSeveralTables =
+        "The owned type '{0}' is mapped to a table of its own by several owners ({1}), which KetPsi.EntityFrameworkCore can't tell apart yet; give each owner a type of its own.";
+
     public const string OwnedNavigationNotSupported =
         "The owned navigation '{0}.{1}' is a collection, stored as JSON or in another table, which KetPsi.EntityFrameworkCore does not support yet.";
 
