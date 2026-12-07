@@ -89,6 +89,22 @@ public sealed class SqlBuilderUpdateTests : IDisposable
             Update(Where(Query<Book>(_library), new ComparisonTemplate("Writer.Name", ComparisonOperator.Equal, 0), "Ann"), Value(nameof(Book.EditorId), null)).CommandText);
 
     [Fact]
+    public void Update_OfAReferencedEntity_JoinsItsTableToTheKeysAndValuesTheRowsSelect()
+        => Assert.Equal(
+            $"{NoCountOff}UPDATE [t2] SET [t2].[Name] = [t3].[v0] FROM [Writer] AS [t2] INNER JOIN (SELECT [t1].[Id] AS [k0], [t1].[Name] + @p1 AS [v0] " +
+            "FROM [Book] AS [t0] INNER JOIN [Writer] AS [t1] ON [t0].[WriterId] = [t1].[Id] WHERE [t0].[Id] = @p0) AS [t3] ON [t2].[Id] = [t3].[k0]",
+            Update(Where(Query<Book>(_library), IdEquals, 3), Set("Writer.Name", new BinaryValueTemplate(ValueOperator.Add, P("Writer.Name"), S(0)), "!")).CommandText);
+
+    [Fact]
+    public void Update_OfTwoTables_Throws_AsInEfCore()
+    {
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => Update(Query<Book>(_library), Value(nameof(Book.EditorId), null), Value("Writer.Name", "y")));
+
+        Assert.Equal(ExceptionMessages.UpdateOfSeveralTables, exception.Message);
+    }
+
+    [Fact]
     public void Update_IgnoresOrderingAndDistinct()
         => Assert.Equal(
             $"{NoCountOff}UPDATE [t0] SET [t0].[Name] = @p0 FROM {Items} AS [t0]",

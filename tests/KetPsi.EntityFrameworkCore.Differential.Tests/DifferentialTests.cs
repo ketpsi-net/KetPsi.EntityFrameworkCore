@@ -677,6 +677,14 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             { "UpdateGadgetsAsync", [] },
             { "UpdateTrackedGadget", [] },
             { "UpdateTicketsConverted", [] },
+            { "UpdateGadgetsThroughProjection", [] },
+            { "UpdateCategoriesThroughProjection", ["!"] },
+            { "UpdateCategoriesFromGadgets", [] },
+            { "UpdateGadgetsThroughJoin", [] },
+            { "UpdateCategoriesThroughJoin", [] },
+            { "UpdateGadgetsThroughJoinAsync", [] },
+            { "DeleteCategoriesThroughProjection", [] },
+            { "DeleteCategoriesThroughProjectionAsync", [] },
             { "GadgetsByCreatedYear", [] },
             { "GadgetsByYearAndMonth", [] },
             { "GadgetsByExpensive", [] },
@@ -790,6 +798,10 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         // EF Core 10 and later take the setters as a delegate, which can set properties conditionally.
         cases.Add("UpdateGadgetsConditionally", [true]);
         cases.Add("UpdateGadgetsConditionally", [false]);
+
+        // EF Core 9 can't set a property through a navigation; EF Core 10 and later can.
+        cases.Add("UpdateCategoriesThroughNavigation", []);
+        cases.Add("UpdateAuthorsThroughNavigation", []);
 #endif
 
         cases.Add("IncludePostTags", []);

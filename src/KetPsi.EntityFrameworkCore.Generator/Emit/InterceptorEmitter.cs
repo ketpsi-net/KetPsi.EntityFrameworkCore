@@ -207,6 +207,18 @@ internal static class InterceptorEmitter
             return;
         }
 
+        if (site.Operator == OperatorKind.ExecuteUpdate)
+        {
+            WriteExecuteUpdate(writer, site, source, fallback);
+            return;
+        }
+
+        if (site is { Operator: OperatorKind.ExecuteDelete, DeletedPath: { } deletedPath })
+        {
+            WriteProjectedDelete(writer, site, deletedPath, source, fallback);
+            return;
+        }
+
         if (site.ProjectedFrom is not null)
         {
             WriteProjected(writer, site, source, fallback, template);
@@ -223,12 +235,6 @@ internal static class InterceptorEmitter
         {
             // FromSql is an extension of the set, which is always a KetPsi query's root.
             writer.Line($"return {SqlQuery}.{site.Operator}({arguments});").Close();
-            return;
-        }
-
-        if (site.Operator == OperatorKind.ExecuteUpdate)
-        {
-            WriteExecuteUpdate(writer, site, source, fallback);
             return;
         }
 
@@ -347,13 +353,30 @@ internal static class InterceptorEmitter
             .Close();
     }
 
-    // ExecuteUpdate: the setters translated from EF Core 9's expression, or those EF Core 10's delegate records.
+    // ExecuteDelete after Select of an entity: the rows of that entity are deleted.
+    private static void WriteProjectedDelete(CodeWriter writer, CallSite site, string deletedPath, string source, string fallback)
+    {
+        var parameters = site.Signature!.Parameters;
+        writer
+            .Open($"if (!{SqlProjection}.IsInterceptable({source}))")
+            .Line($"return {fallback};")
+            .Close()
+            .Line()
+            .Line(site.IsAsync
+                ? $"return {SqlProjection}.ExecuteDeleteAsync({source}, \"{deletedPath}\", {parameters[parameters.Count - 1].Name});"
+                : $"return {SqlProjection}.ExecuteDelete({source}, \"{deletedPath}\");")
+            .Close();
+    }
+
+    // ExecuteUpdate: the setters translated from EF Core 9's expression, or those EF Core 10's delegate records. After a
+    // Select, the projected query sets the entities it selects.
     private static void WriteExecuteUpdate(CodeWriter writer, CallSite site, string source, string fallback)
     {
         var parameters = site.Signature!.Parameters;
         var update = site.Update!;
+        var type = site.ProjectedFrom is null ? SqlQuery : SqlProjection;
         writer
-            .Open($"if (!{SqlQuery}.IsInterceptable({source}))")
+            .Open($"if (!{type}.IsInterceptable({source}))")
             .Line($"return {fallback};")
             .Close()
             .Line();
@@ -378,8 +401,8 @@ internal static class InterceptorEmitter
 
         writer
             .Line(site.IsAsync
-                ? $"return {SqlQuery}.ExecuteUpdateAsync({source}, {setters}, {parameters[parameters.Count - 1].Name});"
-                : $"return {SqlQuery}.ExecuteUpdate({source}, {setters});")
+                ? $"return {type}.ExecuteUpdateAsync({source}, {setters}, {parameters[parameters.Count - 1].Name});"
+                : $"return {type}.ExecuteUpdate({source}, {setters});")
             .Close();
     }
 

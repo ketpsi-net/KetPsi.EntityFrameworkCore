@@ -228,6 +228,15 @@ internal static class ExceptionMessages
     public const string GroupRowsWithComputedKey =
         "The groups of a GroupBy with a computed key cannot be returned yet; select their key and aggregates instead.";
 
+    public const string UpdateOfSeveralTables =
+        "ExecuteUpdate can't set properties of more than one table in a statement, as in EF Core: set the properties of each entity, such as p => p.Title and p => p.Blog.Name, in an ExecuteUpdate of its own.";
+
+    public const string UpdateThroughNavigationOfJson =
+        "ExecuteUpdate can't set '{0}' of '{1}' through a navigation or a join, as it is stored as JSON: query '{1}' and set it there.";
+
+    public const string WriteThroughNavigationNotSupported =
+        "ExecuteUpdate and ExecuteDelete can't write '{0}' through a navigation, a join or a projection, as it is keyless or mapped to several tables: query '{0}' and write it there.";
+
     public const string UpdateWithoutSetters =
         "An ExecuteUpdate call must set at least one property, as in EF Core.";
 

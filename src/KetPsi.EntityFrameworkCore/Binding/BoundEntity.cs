@@ -186,6 +186,10 @@ internal sealed class BoundEntity
             string.Format(CultureInfo.InvariantCulture, ExceptionMessages.NavigationNotFound, ClrType, navigationName));
     }
 
+    /// <summary>The navigation named <paramref name="navigationName"/> of the entity itself, or <see langword="null"/>.</summary>
+    public BoundNavigation? FindNavigation(string navigationName)
+        => _navigationsByName.TryGetValue(navigationName, out var navigation) ? navigation : null;
+
     /// <summary>The complex or owned object at <paramref name="path"/> in the entity's row, such as <c>Home</c>, or <see langword="null"/>.</summary>
     public BoundNested? FindNested(string path) => _nestedByPath.TryGetValue(path, out var nested) ? nested : null;
 

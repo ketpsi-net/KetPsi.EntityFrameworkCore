@@ -23,12 +23,28 @@ internal static class UpdateTranslator
     private const string Templates = "global::KetPsi.EntityFrameworkCore.Infrastructure.Templates";
     private const string ReasonChain = "the setters must be SetProperty calls chained on the lambda's parameter";
     private const string ReasonProperty =
-        "the set property must be a mapped property of the updated entity itself, such as o => o.Name, or of a complex or owned type in its row, such as o => o.Address.City, not one through a navigation";
+        "the set property must be a mapped property of the updated entity itself, such as o => o.Name, of a complex or owned type in its row, such as o => o.Address.City, or of an entity it references, such as o => o.Customer.Name";
     private const string ReasonLambda = "the property must be a lambda written at the call, such as o => o.Name";
+    private const string ReasonProjectedProperty =
+        "after Select, the set property must be a mapped property of an entity the projection selects, such as x => x.Post.Title or x => x.Blog.Name";
 
     /// <summary>The setters of EF Core 9's <c>s =&gt; s.SetProperty(...).SetProperty(...)</c>, in order.</summary>
+    /// <param name="lambda">The setters.</param>
+    /// <param name="entity">The updated entity.</param>
+    /// <param name="model">The semantic model of the lambda's tree.</param>
+    /// <param name="location">Where diagnostics about the entity point.</param>
+    /// <param name="cancellationToken">Cancels the translation.</param>
+    /// <param name="aliases">
+    /// After a <c>Select</c>, what the projection's members stand for: the setters read and set the entities through
+    /// them. <see langword="null"/> for the entity query itself.
+    /// </param>
     public static (EquatableArray<SetterModel> Setters, DiagnosticInfo? Diagnostic) TranslateExpression(
-        LambdaExpressionSyntax lambda, INamedTypeSymbol entity, SemanticModel model, LocationInfo location, CancellationToken cancellationToken)
+        LambdaExpressionSyntax lambda,
+        INamedTypeSymbol entity,
+        SemanticModel model,
+        LocationInfo location,
+        CancellationToken cancellationToken,
+        IReadOnlyList<Alias>? aliases = null)
     {
         if (Parameter(lambda, model, cancellationToken) is not { } parameter || lambda.Body is not ExpressionSyntax body
             || model.GetOperation(body, cancellationToken) is not { } operation)
@@ -51,14 +67,14 @@ internal static class UpdateTranslator
             return (default, Diagnostic(lambda, ReasonChain));
         }
 
-        var properties = EntityShapeBuilder.Build(entity, model.Compilation, location).Properties;
+        var properties = aliases is null ? EntityShapeBuilder.Build(entity, model.Compilation, location).Properties : default;
         var writer = new CapturedValueWriter(model, parameter, cancellationToken);
         var setters = new List<SetterModel>();
         try
         {
             foreach (var call in calls)
             {
-                var name = PropertyName(call.Arguments[0].Value, properties, model, cancellationToken);
+                var name = PropertyName(call.Arguments[0].Value, properties, model, cancellationToken, aliases);
                 var value = call.Arguments[1].Value;
 
                 // A value lambda is computed in SQL; any other value is computed in C#, in the property's type.
@@ -67,8 +83,9 @@ internal static class UpdateTranslator
                 if (Lambda(value) is { } valueLambda)
                 {
                     codes = [];
+                    var valueParameter = Parameter(valueLambda, model, cancellationToken)!;
                     template = PredicateTranslator.TranslateProjectedValue(
-                        (ExpressionSyntax)valueLambda.Body, Parameter(valueLambda, model, cancellationToken)!, model, codes, cancellationToken);
+                        (ExpressionSyntax)valueLambda.Body, valueParameter, model, codes, cancellationToken, Operands(valueParameter, aliases, model, cancellationToken));
                 }
                 else
                 {
@@ -99,16 +116,26 @@ internal static class UpdateTranslator
     /// <param name="model">The semantic model of the call's tree.</param>
     /// <param name="location">Where diagnostics about the entity point.</param>
     /// <param name="cancellationToken">Cancels the translation.</param>
+    /// <param name="aliases">After a <c>Select</c>, what the projection's members stand for; otherwise <see langword="null"/>.</param>
     public static (SetterModel? Setter, DiagnosticInfo? Diagnostic) TranslateCall(
-        IInvocationOperation call, INamedTypeSymbol entity, string valueParameter, SemanticModel model, LocationInfo location, CancellationToken cancellationToken)
+        IInvocationOperation call,
+        INamedTypeSymbol entity,
+        string valueParameter,
+        SemanticModel model,
+        LocationInfo location,
+        CancellationToken cancellationToken,
+        IReadOnlyList<Alias>? aliases = null)
     {
-        var properties = EntityShapeBuilder.Build(entity, model.Compilation, location).Properties;
+        var properties = aliases is null ? EntityShapeBuilder.Build(entity, model.Compilation, location).Properties : default;
         try
         {
-            var name = PropertyName(call.Arguments[0].Value, properties, model, cancellationToken);
+            var name = PropertyName(call.Arguments[0].Value, properties, model, cancellationToken, aliases);
             if (Lambda(call.Arguments[1].Value) is { } valueLambda && IsExpression(call.TargetMethod.Parameters[1].Type))
             {
-                var value = PredicateTranslator.TranslateSetterValue(valueLambda, model, cancellationToken);
+                var operands = Parameter(valueLambda, model, cancellationToken) is { } lambdaParameter
+                    ? Operands(lambdaParameter, aliases, model, cancellationToken)
+                    : null;
+                var value = PredicateTranslator.TranslateSetterValue(valueLambda, model, cancellationToken, operands);
                 return (new SetterModel(name, value.TemplateCode, value.ValueCodes, value.ReadsCaptures), null);
             }
 
@@ -120,8 +147,26 @@ internal static class UpdateTranslator
         }
     }
 
-    // The property a selector such as o => o.Name sets: a mapped property of the entity itself.
-    private static string PropertyName(IOperation selector, EquatableArray<PropertyShape> properties, SemanticModel model, CancellationToken cancellationToken)
+    // The operands a value lambda after a Select reads: the columns its parameter's members stand for.
+    private static Func<ExpressionSyntax, PredicateOperand?>? Operands(
+        IParameterSymbol parameter, IReadOnlyList<Alias>? aliases, SemanticModel model, CancellationToken cancellationToken)
+    {
+        if (aliases is null)
+        {
+            return null;
+        }
+
+        var parameters = new Dictionary<IParameterSymbol, IReadOnlyList<Alias>>(SymbolEqualityComparer.Default) { [parameter] = aliases };
+        return node => model.GetOperation(node, cancellationToken) is { } read && Alias.Resolve(read, parameters) is { } path
+            && CallSiteAnalyzer.ColumnOf(path) is var (column, type)
+                ? new PredicateOperand(column, type)
+                : null;
+    }
+
+    // The property a selector such as o => o.Name sets: a mapped property of the entity, of an object stored in its row,
+    // or of an entity it references, such as o => o.Customer.Name; after a Select, of an entity the projection selects.
+    private static string PropertyName(
+        IOperation selector, EquatableArray<PropertyShape> properties, SemanticModel model, CancellationToken cancellationToken, IReadOnlyList<Alias>? aliases)
     {
         if (Lambda(selector) is not { } lambda)
         {
@@ -134,6 +179,15 @@ internal static class UpdateTranslator
             || Unwrapped(operation) is not IPropertyReferenceOperation { Instance: var instance, Property: var property })
         {
             throw new TranslationException(Diagnostic(lambda, ReasonProperty));
+        }
+
+        if (aliases is not null)
+        {
+            var parameters = new Dictionary<IParameterSymbol, IReadOnlyList<Alias>>(SymbolEqualityComparer.Default) { [parameter!] = aliases };
+            return Alias.Resolve(Unwrapped(operation), parameters) is { IsColumn: false, Rest.Count: > 0 } aliased
+                && CallSiteAnalyzer.ColumnOf(aliased) is var (path, _)
+                    ? path
+                    : throw new TranslationException(Diagnostic(lambda, ReasonProjectedProperty));
         }
 
         // A member of a complex or owned object stored in the row, such as o.Address.City, is a column of the entity: the

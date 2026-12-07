@@ -332,6 +332,10 @@ internal sealed class SqlBuilder
     /// </param>
     /// <param name="filtersFor">The query filters to apply to an entity, already resolved against the context.</param>
     /// <param name="bindEntity">Binds the target entity of a navigation the chain reads through.</param>
+    /// <param name="deletedPath">
+    /// The path of the entity whose rows are deleted, such as <c>"Blog"</c> after <c>Select(p =&gt; p.Blog)</c>; the
+    /// queried entity when empty.
+    /// </param>
     /// <exception cref="NotSupportedException">The chain pages a keyless entity, whose rows the subquery cannot name.</exception>
     public static SqlStatement BuildDelete(
         BoundEntity entity,
@@ -339,7 +343,8 @@ internal sealed class SqlBuilder
         ISqlDialect dialect,
         IncludeTree? includes,
         Func<BoundEntity, IReadOnlyList<ResolvedQueryFilter>> filtersFor,
-        Func<Type, BoundEntity>? bindEntity = null)
+        Func<Type, BoundEntity>? bindEntity = null,
+        string deletedPath = RootPath)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(tail);
@@ -349,7 +354,7 @@ internal sealed class SqlBuilder
         var builder = new SqlBuilder(entity, dialect, filtersFor(entity), filtersFor, bindEntity, includes);
         builder.ApplyChain(tail);
 
-        return new SqlStatement(builder.FinishDelete(), builder._parameters);
+        return new SqlStatement(builder.FinishDelete(deletedPath), builder._parameters);
     }
 
     private static IReadOnlyList<ResolvedQueryFilter> NoFilters(BoundEntity entity) => [];
@@ -1168,11 +1173,16 @@ internal sealed class SqlBuilder
         return list.Exists(static p => p is not null) ? list : null;
     }
 
-    private string FinishDelete()
+    private string FinishDelete(string deletedPath)
     {
         EnsureRootComposable();
+        DropProjection();
         EnsureNotProjected();
         JoinIncludedReferences(_includes, RootPath);
+        if (deletedPath.Length > 0)
+        {
+            return FinishDeleteThrough(deletedPath);
+        }
 
         // A table-per-concrete-type leaf's rows are in one table; EF Core deletes no other hierarchy's rows.
         if (_entity.Hierarchy is { Tables: { } tables } hierarchy)
@@ -1216,8 +1226,22 @@ internal sealed class SqlBuilder
     private string FinishUpdate(IReadOnlyList<UpdateSetter> setters)
     {
         EnsureRootComposable();
+        DropProjection();
         EnsureNotProjected();
         JoinIncludedReferences(_includes, RootPath);
+
+        // The properties set are of one table, as EF Core requires: the queried entity's, or one the row reads through
+        // a navigation or a join, such as p => p.Blog.Name.
+        var written = setters.Select(setter => WrittenPath(setter.PropertyName)).ToList();
+        if (written.Select(static w => w.Path).Distinct(StringComparer.Ordinal).Count() > 1)
+        {
+            throw new InvalidOperationException(ExceptionMessages.UpdateOfSeveralTables);
+        }
+
+        if (written[0].Path.Length > 0)
+        {
+            return FinishUpdateThrough(written[0].Path, setters, [.. written.Select(static w => w.Name)]);
+        }
 
         // The properties set must be in one table, as EF Core requires: a table-per-type table of the entity or a base
         // type, or a table-per-concrete-type leaf's table.
@@ -1256,6 +1280,114 @@ internal sealed class SqlBuilder
         var matches = string.Join(" AND ", key.Select(k => Column(k, alias) + " = " + keys + "." + _dialect.QuoteIdentifier(k.ColumnName)));
         outer.State.Joins.Add("INNER JOIN (" + selected + ") AS " + keys + " ON " + matches);
         return _dialect.Update(alias, assignments, RenderFrom(outer.State));
+    }
+
+    /// <summary>
+    /// The entity path a setter's property is in, and its name there: <c>""</c> and <c>"Home.City"</c> for a property of
+    /// the queried entity, <c>"Blog"</c> and <c>"Name"</c> for <c>p =&gt; p.Blog.Name</c>, <c>"$0"</c> and <c>"Name"</c>
+    /// for a joined entity's.
+    /// </summary>
+    private (string Path, string Name) WrittenPath(string propertyName)
+    {
+        if (_entity.HasProperty(propertyName))
+        {
+            return (RootPath, propertyName);
+        }
+
+        var path = RootPath;
+        var entity = _entity;
+        var rest = propertyName;
+        while (rest.IndexOf('.', StringComparison.Ordinal) is var dot and > 0)
+        {
+            var name = rest[..dot];
+            if (path.Length == 0 && JoinNode.IsJoinPath(name) && State.Targets.TryGetValue(name, out var joined))
+            {
+                entity = joined.Entity;
+            }
+            else if (entity.FindNavigation(name) is { IsCollection: false } navigation)
+            {
+                entity = Bind(navigation.TargetClrType);
+            }
+            else
+            {
+                break;
+            }
+
+            path = Append(path, name);
+            rest = rest[(dot + 1)..];
+        }
+
+        return (path, rest);
+    }
+
+    /// <summary>
+    /// Sets properties of an entity the rows read through, as EF Core does: its table is joined to a derived table that
+    /// selects its key and the values from the rows the chain selects.
+    /// </summary>
+    private string FinishUpdateThrough(string path, IReadOnlyList<UpdateSetter> setters, IReadOnlyList<string> names)
+    {
+        var target = GetTarget(path, entity: null);
+        var entity = WrittenEntity(target.Entity);
+        var key = entity.PrimaryKey!;
+        var properties = names.Select(entity.GetProperty).ToList();
+        if (properties.Find(static p => p.JsonPath is not null) is { } json)
+        {
+            throw new NotSupportedException(string.Format(
+                CultureInfo.InvariantCulture, ExceptionMessages.UpdateThroughNavigationOfJson, json.Name, entity.ClrType.Name));
+        }
+
+        var selected = new List<string>();
+        selected.AddRange(key.Select((k, i) => Column(k, target.Alias) + " AS " + Numbered("k", i)));
+        for (var i = 0; i < setters.Count; i++)
+        {
+            var value = RenderEntityValue(setters[i].Value, setters[i].Values, properties[i]);
+            selected.Add((value.IsNull ? "NULL" : value.Sql) + " AS " + Numbered("v", i));
+        }
+
+        var rows = RenderSelect(State, string.Join(", ", selected), includeOrdering: State.HasPaging);
+        var (alias, keys, from) = JoinedToKeys(entity, rows);
+        var assignments = properties.Select((p, i) => Column(p, alias) + " = " + keys + "." + Numbered("v", i)).ToList();
+        return _dialect.Update(alias, assignments, from);
+    }
+
+    /// <summary>Deletes the rows of an entity the rows read through, such as the blogs of <c>Select(p =&gt; p.Blog)</c>, as EF Core does.</summary>
+    private string FinishDeleteThrough(string path)
+    {
+        var target = GetTarget(path, entity: null);
+        var entity = WrittenEntity(target.Entity);
+        var selected = entity.PrimaryKey!.Select((k, i) => Column(k, target.Alias) + " AS " + Numbered("k", i));
+        var rows = RenderSelect(State, string.Join(", ", selected), includeOrdering: State.HasPaging);
+        var (alias, _, from) = JoinedToKeys(entity, rows);
+        return _dialect.Delete(alias, from);
+    }
+
+    private string Numbered(string prefix, int index) => _dialect.QuoteIdentifier(prefix + index.ToString(CultureInfo.InvariantCulture));
+
+    // An entity written through a navigation or a join is one table with a key: EF Core writes no other either.
+    private static BoundEntity WrittenEntity(BoundEntity entity)
+        => entity.Hierarchy?.Tables is not null || entity.PrimaryKey is null
+            ? throw new NotSupportedException(string.Format(
+                CultureInfo.InvariantCulture, ExceptionMessages.WriteThroughNavigationNotSupported, entity.ClrType.Name))
+            : entity;
+
+    // The entity's table joined by key to the keys k0, k1, ... that the rows select.
+    private (string Alias, string Keys, string From) JoinedToKeys(BoundEntity entity, string rows)
+    {
+        var alias = NextAlias();
+        var keys = NextAlias();
+        var matches = entity.PrimaryKey!.Select((k, i) => Column(k, alias) + " = " + keys + "." + Numbered("k", i));
+        var from = _dialect.QualifyTable(entity.Table, entity.Schema) + " AS " + alias
+            + " INNER JOIN (" + rows + ") AS " + keys + " ON " + string.Join(" AND ", matches);
+        return (alias, keys, from);
+    }
+
+    // ExecuteUpdate and ExecuteDelete after Select write through the projected entities, whose paths the generator wrote.
+    private void DropProjection()
+    {
+        if (State.Columns is null && State.Keys is null)
+        {
+            State.Pending = null;
+        }
     }
 
     // column = value for each setter: a value is sent typed and converted like the column it sets, as EF Core sends it.

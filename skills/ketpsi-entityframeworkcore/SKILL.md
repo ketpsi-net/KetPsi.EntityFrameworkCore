@@ -65,7 +65,9 @@ var page = await db.Blogs
   references. After `Skip` or `Take` the rows are the ones whose keys a subquery selects (`WHERE [Id] IN (SELECT ...)`),
   which a keyless entity doesn't have (`NotSupportedException`); an ordering without paging, `Distinct` and tracking
   don't change what is deleted. Nothing is loaded and the change tracker is left alone, so a tracked entity that was
-  deleted stays `Unchanged`. Not after `Select` (KP1007) or `GroupBy` (KP1008).
+  deleted stays `Unchanged`. After a `Select` of an entity (`Select(p => p.Blog)`, or a `Join` whose result is one of
+  its entities) it deletes that entity's rows, whose keys the query selects, as EF Core does. After a projection of
+  other values (`new { p, p.Title }`) it is KP1007, and after `GroupBy` KP1008; EF Core can't delete those either.
 - `ExecuteUpdate(s => s.SetProperty(...))` and `ExecuteUpdateAsync` set properties on the rows the query selects and
   return how many, as in EF Core: `UPDATE [t0] SET [t0].[Name] = @p0, ... FROM [Posts] AS [t0] ... WHERE ...`.
   - A value can be a constant or a variable (`SetProperty(p => p.Title, title)`), sent typed and converted like the
@@ -75,8 +77,18 @@ var page = await db.Blogs
     `if` statements and loops (`s => { s.SetProperty(...); if (flag) s.SetProperty(...); }`). Both work.
   - The rows are chosen as `ExecuteDelete` chooses them: query filters, joined navigations, and after `Skip` or `Take`
     the keys a derived table selects (`INNER JOIN (SELECT ...)`). Tracked entities keep their values, as in EF Core.
-  - The set property must be a mapped property of the entity itself (KP2013), not one through a navigation.
-    Setting the same column twice fails in SQL Server, as in EF Core; no setter at all throws `InvalidOperationException`.
+  - The set property is a mapped property of the entity, of a complex or owned type in its row (`p => p.Home.City`), or
+    of an entity it references (`p => p.Blog.Name`, KP2013 otherwise). A referenced entity's table is updated, joined
+    by key to a derived table of the rows the query selects, as EF Core 10 and later do; KetPsi does it on EF Core 9 too,
+    which can't translate it. The properties set must all be in one table, as in EF Core: setting `p => p.Title` and
+    `p => p.Blog.Name` in one call throws `InvalidOperationException`.
+  - After `Select` or `Join`, the setters read and set the entities the projection selects, through its members:
+    `db.Posts.Select(p => new { p, p.Blog }).ExecuteUpdate(s => s.SetProperty(x => x.p.Title, x => x.Blog.Name))`,
+    `Join(..., (p, b) => new { p, b })` then `SetProperty(x => x.b.Name, ...)`, or `Select(p => p.Blog)` then
+    `SetProperty(b => b.Name, ...)`, as in EF Core. `Where` can come between them. A computed member of the projection
+    can't be set (KP2013), and `Skip`, `Take` or `Distinct` after the `Select` is KP1007: page before it.
+  - Setting the same column twice fails in SQL Server, as in EF Core; no setter at all throws `InvalidOperationException`.
+    `ExecuteUpdate` after `GroupBy` is KP1008, as EF Core can't translate it either.
 - `Last` and `LastOrDefault` need an `OrderBy` before them, on the entities or before a `Select`, as in EF Core: they
   read the query in reverse order and take the first row (`TOP(1) ... ORDER BY ... DESC`). Without an ordering they
   throw EF Core's `InvalidOperationException` ("must have a deterministic sort order") when they run; an ordering before
@@ -668,7 +680,7 @@ use(count.Value, posts.Value, blog.Value);
 | KP1004 | Make the `SqlQuery<T>` result a scalar, or a class or record of column properties without navigations, constructible by generated code |
 | KP1005 | Write the lambda inline at the call |
 | KP1006 | Use the plain overload (no comparer, no index, no default value) |
-| KP1007 | Filter and order before `Select`; after it use `Skip`, `Take`, `Distinct` (no computed members), aggregates of one property, and terminals, plus `Where`, `OrderBy`, `Select`, `Join` and terminals with a predicate that read its entity and column members before any paging (after a `Select` on groups, `Where` and `OrderBy` on keys and aggregates); group the entities, not a projection |
+| KP1007 | Filter and order before `Select`; after it use `Skip`, `Take`, `Distinct` (no computed members), aggregates of one property, and terminals, plus `Where`, `OrderBy`, `Select`, `Join`, `ExecuteUpdate`, `ExecuteDelete` (of a projected entity) and terminals with a predicate that read its entity and column members before any paging (after a `Select` on groups, `Where` and `OrderBy` on keys and aggregates); group the entities, not a projection |
 | KP1008 | On groups use `Where`, `OrderBy`/`ThenBy`, `Select`, `Count`, `LongCount`, `Any`, `ToList`, `ToArray`; select the key and aggregates to page or take the first |
 | KP1009 | Rewrite the query expression with methods: `where` is `Where`, `orderby` is `OrderBy`/`ThenBy`, `select` is `Select` |
 | KP2001–KP2005 | Simplify the predicate to comparisons, arithmetic and the supported string methods on properties (or ones through reference navigations) and values; use `EF.Functions.Like` for patterns; query related collections with `Any`, `All`, counts and aggregates on the entity query |
@@ -679,6 +691,6 @@ use(count.Value, posts.Value, blog.Value);
 | KP2010 | Group by properties, ones through reference navigations, values or type tests computed from the row, or an anonymous type of them; not by a collection's count |
 | KP2011 | Read groups through `g.Key` and aggregates of one property of the grouped entity; query the rows separately |
 | KP2012 | Join a filtered `DbSet` on properties: properties or navigations on the outer side, the inner entity's own properties on the inner side; `RightJoin` on a filtered `DbSet`; a collection with `Where`, `OrderBy`, `ThenBy`, `Skip`, `Take` in that order |
-| KP2013 | Set a mapped property of the updated entity itself in `ExecuteUpdate` (`p => p.Title`), with a value the database can compute |
+| KP2013 | Set a mapped property of the updated entity or of an entity it references in `ExecuteUpdate` (`p => p.Title`, `p => p.Blog.Name`; after `Select`, `x => x.p.Title`), with a value the database can compute |
 | KP3001–KP3004 | Change the mapping to a supported type and shape; for KP3002, convert a struct, `string` or `byte[]` property, configured with the generic `Property(x => x.Name)` or `Properties<T>()` |
 | KP3005 | Make the query filter a translatable predicate |

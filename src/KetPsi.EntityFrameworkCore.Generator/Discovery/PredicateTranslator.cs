@@ -192,10 +192,15 @@ internal sealed class PredicateTranslator
     /// </summary>
     /// <exception cref="TranslationException">The value cannot be translated; the projection computes it in C# instead.</exception>
     public static string TranslateProjectedValue(
-        ExpressionSyntax expression, IParameterSymbol parameter, SemanticModel model, List<string> valueSlots, CancellationToken cancellationToken)
+        ExpressionSyntax expression,
+        IParameterSymbol parameter,
+        SemanticModel model,
+        List<string> valueSlots,
+        CancellationToken cancellationToken,
+        Func<ExpressionSyntax, PredicateOperand?>? operands = null)
     {
         var translator = new PredicateTranslator(
-            model, parameter, readValue: null, operands: null, valueSlots, allowNavigations: true, cancellationToken)
+            model, parameter, readValue: null, operands, valueSlots, allowNavigations: operands is null, cancellationToken)
         {
             _valuesFromCaptures = true,
         };
@@ -207,7 +212,8 @@ internal sealed class PredicateTranslator
     /// <c>o =&gt; o.Quantity + 1</c>, into a value template; its values are computed from the variables it captures.
     /// </summary>
     /// <exception cref="TranslationException">The value cannot be translated.</exception>
-    public static PredicateModel TranslateSetterValue(LambdaExpressionSyntax lambda, SemanticModel model, CancellationToken cancellationToken)
+    public static PredicateModel TranslateSetterValue(
+        LambdaExpressionSyntax lambda, SemanticModel model, CancellationToken cancellationToken, Func<ExpressionSyntax, PredicateOperand?>? operands = null)
     {
         var parameterSyntax = lambda switch
         {
@@ -224,7 +230,7 @@ internal sealed class PredicateTranslator
         }
 
         var translator = new PredicateTranslator(
-            model, parameter, readValue: null, operands: null, valueSlots: null, allowNavigations: true, cancellationToken)
+            model, parameter, readValue: null, operands, valueSlots: null, allowNavigations: operands is null, cancellationToken)
         {
             _valuesFromCaptures = true,
         };
