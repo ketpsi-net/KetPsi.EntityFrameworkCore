@@ -18,6 +18,15 @@ namespace KetPsi.EntityFrameworkCore.Infrastructure;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public abstract class CollectionProjection
 {
+    /// <summary>
+    /// The path of the rows of a group, which a <c>Select</c> on groups reads as a collection, such as <c>g.ToList()</c>
+    /// or <c>g.OrderBy(x =&gt; x.Name).Select(x =&gt; x.Name).ToList()</c>.
+    /// </summary>
+    public const string GroupRowsPath = "<group>";
+
+    /// <summary>The path of the first row of a group, in its order, which <c>g.First()</c> and <c>g.FirstOrDefault()</c> read.</summary>
+    public const string GroupFirstPath = "<group:first>";
+
     private protected CollectionProjection(
         string navigationPath,
         PredicateTemplate? predicate,
@@ -46,6 +55,9 @@ public abstract class CollectionProjection
 
     /// <summary>The collection navigation, or a path to one through references, such as <c>Blog.Posts</c>.</summary>
     public string NavigationPath { get; }
+
+    /// <summary>Whether these are rows of a group: <see cref="GroupRowsPath"/> or <see cref="GroupFirstPath"/>.</summary>
+    internal bool IsGroupRows => NavigationPath is GroupRowsPath or GroupFirstPath;
 
     /// <summary>The condition on the related rows, or <see langword="null"/> for all of them.</summary>
     public PredicateTemplate? Predicate { get; }

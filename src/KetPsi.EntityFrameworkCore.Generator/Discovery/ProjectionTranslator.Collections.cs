@@ -31,6 +31,8 @@ internal sealed partial class ProjectionTranslator
         "the lambdas of a projected collection cannot read the projected row yet; use the collection's own elements";
     private const string ReasonCollectionOrder =
         "a projected collection is ordered by a property of its elements, or one through reference navigations";
+    private const string ReasonGroupRowsShape =
+        "the rows of a group are read with Where, OrderBy, ThenBy and one Select on it, ending in ToList(), ToArray(), First() or FirstOrDefault()";
     private const string ReasonCollectionType = "end the projected collection with ToList() or ToArray() to give it this type";
     private const string ReasonCollectionCreate =
         "the navigation's collection type cannot be created; declare it as List<T>, HashSet<T> or an interface they implement";
@@ -140,6 +142,107 @@ internal sealed partial class ProjectionTranslator
 
         var items = Hoist($"{ItemsHelper}({Entities}[{CollectionIndexPlaceholder(index)}], {CollectionLocal}{index.ToString(CultureInfo.InvariantCulture)})");
         return Converted(items, type, calls.Count == 0 ? element : null, expression);
+    }
+
+    /// <summary>
+    /// The rows of the group a <c>Select</c> on groups reads, such as <c>g.ToList()</c>,
+    /// <c>g.OrderBy(x =&gt; x.Name).Select(x =&gt; x.Name).ToList()</c> or <c>g.OrderBy(x =&gt; x.Id).First()</c>: a
+    /// collection of the grouped entity the runtime loads after the groups, matched to them by key, as EF Core joins
+    /// them; null for any other expression.
+    /// </summary>
+    /// <exception cref="TranslationException">The operators on the group cannot be translated.</exception>
+    private string? GroupRows(IInvocationOperation operation)
+    {
+        if (_group is not { Element.IsEntity: true } group || operation.Syntax is not ExpressionSyntax expression || operation.Type is not { } type
+            || IsContinued(expression))
+        {
+            return null;
+        }
+
+        var calls = new List<IInvocationOperation>();
+        IOperation source = operation;
+        while (source is IInvocationOperation invocation && IsEnumerable(invocation.TargetMethod) && invocation.Arguments.Length > 0)
+        {
+            calls.Insert(0, invocation);
+            source = Unwrapped(invocation.Arguments[0].Value);
+        }
+
+        if (source is not IParameterReferenceOperation { Parameter: var parameter } || !SymbolEqualityComparer.Default.Equals(parameter, _groupParameter)
+            || calls.Count == 0)
+        {
+            return null;
+        }
+
+        // First and FirstOrDefault read the first row of the group in its order; a group always has one, unless a Where
+        // before them filtered every row out, when the value is the default, as EF Core's left join reads it.
+        var first = calls[calls.Count - 1] is { TargetMethod.Name: "First" or "FirstOrDefault", Arguments.Length: 1 };
+        if (first)
+        {
+            calls.RemoveAt(calls.Count - 1);
+        }
+        else if (calls[calls.Count - 1].TargetMethod.Name is not ("ToList" or "ToArray"))
+        {
+            return null;
+        }
+
+        foreach (var call in calls)
+        {
+            foreach (var argument in call.Arguments.Skip(1))
+            {
+                if (argument.Syntax.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
+                    .Any(name => _model.GetSymbolInfo(name, _cancellationToken).Symbol is IParameterSymbol read && IsGroupParameter(read)))
+                {
+                    throw Fail(argument.Syntax, ReasonCollectionOuterRow);
+                }
+            }
+        }
+
+        var element = group.Entity;
+        var slots = new List<string>();
+        string? predicate = null;
+        var orderings = new List<string>();
+        LambdaExpressionSyntax? selector = null;
+        ITypeSymbol? selected = null;
+        var stage = 0;
+        foreach (var call in calls)
+        {
+            var lambda = call.Arguments.Length == 2 ? LambdaOf(call.Arguments[1].Value) : null;
+            switch (call.TargetMethod.Name)
+            {
+                case "Where" when stage == 0 && lambda is not null && IsElementLambda(call):
+                    var condition = PredicateTranslator.TranslateElementPredicate(lambda, _model, slots, _cancellationToken);
+                    predicate = predicate is null ? condition : $"new {Templates}.AndTemplate({predicate}, {condition})";
+                    break;
+                case "OrderBy" or "OrderByDescending" when stage == 0 && lambda is not null:
+                    orderings.Clear();
+                    orderings.Add(Ordering(lambda, element, call.TargetMethod.Name == "OrderByDescending"));
+                    break;
+                case "ThenBy" or "ThenByDescending" when stage == 0 && lambda is not null && orderings.Count > 0:
+                    orderings.Add(Ordering(lambda, element, call.TargetMethod.Name == "ThenByDescending"));
+                    break;
+                case "Select" when stage == 0 && lambda is not null && IsElementLambda(call):
+                    (selector, selected, stage) = (lambda, call.TargetMethod.TypeArguments[1], 1);
+                    break;
+                case "ToList" or "ToArray" when !first && stage < 2 && call.Arguments.Length == 1:
+                    stage = 2;
+                    break;
+                default:
+                    throw Fail(call.Syntax, ReasonGroupRowsShape);
+            }
+        }
+
+        ClaimSlotCaptures(slots, firstSlot: 0);
+        var (propertyNames, entityPaths, reader) = selector is null ? EntityElement(element, expression) : ProjectedElement(selector, element, selected!);
+
+        var index = _collections.Count;
+        var path = first ? "<group:first>" : "<group>";
+        _collections.Add(
+            $"{CollectionHelper}(\"{path}\", {predicate ?? "null"}, {ObjectArray(slots)}, " +
+            $"{(orderings.Count == 0 ? $"global::System.Array.Empty<{Infrastructure}.CollectionOrdering>()" : $"new {Infrastructure}.CollectionOrdering[] {{ {string.Join(", ", orderings)} }}")}, " +
+            $"{StringArray(propertyNames)}, {StringArray(entityPaths)}, {reader})");
+
+        var items = Hoist($"{ItemsHelper}({Entities}[{CollectionIndexPlaceholder(index)}], {CollectionLocal}{index.ToString(CultureInfo.InvariantCulture)})");
+        return first ? $"({items}.Count > 0 ? {items}[0] : default!)" : Converted(items, type, null, expression);
     }
 
     // Whether the expression is the source of a further call of Enumerable, such as x.Posts in x.Posts.Skip(1).

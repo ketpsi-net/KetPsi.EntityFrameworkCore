@@ -97,7 +97,8 @@ internal static class InterceptorEmitter
                 .Line($"private static {ProjectionReader}<T> {ReaderHelper}<T>({ProjectionReader}<T> reader) => reader;");
         }
 
-        if (sites.Any(static s => s.Projection is { Collections.Count: > 0 }))
+        if (sites.Any(static s => s.Projection is { Collections.Count: > 0 }
+            || s.Group is { } group && (group.Collections.Count > 0 || group.GroupBy?.Result is { Collections.Count: > 0 })))
         {
             // Create a projected collection and read its elements, inferring the element type, which can be anonymous,
             // and give a result's builder its delegate type.
@@ -825,13 +826,14 @@ internal static class InterceptorEmitter
             .Close()
             .Line();
         WriteCaptures(writer, group.CaptureCount, group.CaptureParameter);
+        var rows = WriteGroupRows(writer, group.Collections);
 
         var call = group.Kind switch
         {
             GroupCallKind.Where when site.Operator == OperatorKind.Where => $"{SqlGrouping}.Where({source}, {template}, {values}, {slots})",
             GroupCallKind.Order => $"{SqlGrouping}.{site.Operator}({source}, {values}[0], {slots})",
             GroupCallKind.Select =>
-                $"({Queryable}<{typeParameters[typeParameters.Count - 1]}>)(object){SqlGrouping}.Select({source}, {values}, {slots}, {ReaderHelper}({group.ReaderCode}))",
+                $"({Queryable}<{typeParameters[typeParameters.Count - 1]}>)(object){SqlGrouping}.Select({source}, {values}, {slots}, {rows}{ReaderHelper}({group.ReaderCode}))",
             _ => Terminal(site, group.Kind == GroupCallKind.Where ? $"{SqlGrouping}.Where({source}, {template}, {values}, {slots})" : source),
         };
         writer.Line($"return {call};").Close();
@@ -911,9 +913,23 @@ internal static class InterceptorEmitter
         }
 
         WriteCaptures(writer, result.CaptureCount, result.CaptureParameter);
+        var rows = WriteGroupRows(writer, result.Collections);
         writer
-            .Line($"return ({Queryable}<{typeParameters[typeParameters.Count - 1]}>)(object){SqlGrouping}.Select(groups, {values}, {Slots(result.PredicateValues)}, {ReaderHelper}({result.ReaderCode}));")
+            .Line($"return ({Queryable}<{typeParameters[typeParameters.Count - 1]}>)(object){SqlGrouping}.Select(groups, {values}, {Slots(result.PredicateValues)}, {rows}{ReaderHelper}({result.ReaderCode}));")
             .Close();
+    }
+
+    // The rows of the groups a Select reads, as locals, and the argument that passes them; empty without any.
+    private static string WriteGroupRows(CodeWriter writer, EquatableArray<string> collections)
+    {
+        for (var i = 0; i < collections.Count; i++)
+        {
+            writer.Line($"var {ProjectionTranslator.CollectionLocal}{i.ToString(CultureInfo.InvariantCulture)} = {collections[i]};");
+        }
+
+        return collections.Count == 0
+            ? ""
+            : $"new {CollectionProjection}[] {{ {string.Join(", ", System.Linq.Enumerable.Range(0, collections.Count).Select(static i => ProjectionTranslator.CollectionLocal + i.ToString(CultureInfo.InvariantCulture)))} }}, ";
     }
 
     // Captured values are read once per call, in source order, from the lambda the caller built.

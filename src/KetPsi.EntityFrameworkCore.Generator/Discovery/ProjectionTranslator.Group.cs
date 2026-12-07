@@ -181,6 +181,20 @@ internal sealed partial class ProjectionTranslator
         try
         {
             var code = translator.Translate(operation);
+
+            // A Select that reads the rows of its groups is built once they load: it is translated again, reading the
+            // values first, and reads every part of the key, which the rows are matched by.
+            if (translator._collections.Count > 0)
+            {
+                translator = ForGroup(lambda, group, model, location, cancellationToken)!;
+                translator._deferred = true;
+                code = translator.Translate(operation);
+                for (var i = 0; i < group.KeyParts.Count; i++)
+                {
+                    translator.Register($"{GroupValueType}.Key({i.ToString(CultureInfo.InvariantCulture)})", hasPredicate: false);
+                }
+            }
+
             translator.RecordGroupMember("", operation);
             if (translator._groupValues.Count == 0)
             {
@@ -203,7 +217,8 @@ internal sealed partial class ProjectionTranslator
                     translator.CaptureCount,
                     translator.Resolved(translator._groupValues),
                     translator.Resolved(translator._predicateValues),
-                    translator._groupMembers.ToEquatableArray()),
+                    translator._groupMembers.ToEquatableArray(),
+                    Collections: translator._collections.Select(translator.ResolveCaptures).ToEquatableArray()),
                 null);
         }
         catch (TranslationException exception)
@@ -293,7 +308,13 @@ internal sealed partial class ProjectionTranslator
 
     // A Select or result selector on groups, as an interceptor passes it.
     private static GroupCallModel SelectCall(ProjectionModel projection, GroupCallKind kind)
-        => new(kind, Values: projection.GroupValues, PredicateValues: projection.PredicateValues, ReaderCode: projection.ReaderCode, CaptureCount: projection.CaptureCount);
+        => new(
+            kind,
+            Values: projection.GroupValues,
+            PredicateValues: projection.PredicateValues,
+            ReaderCode: projection.ReaderCode,
+            CaptureCount: projection.CaptureCount,
+            Collections: projection.Collections);
 
     /// <summary>The model of a <c>Select</c> on groups, as an interceptor passes it.</summary>
     public static GroupCallModel SelectCall(ProjectionModel projection) => SelectCall(projection, GroupCallKind.Select);
@@ -651,6 +672,14 @@ internal sealed partial class ProjectionTranslator
         {
             code = ReadKeyPart(part, operation.Syntax, out valueCode);
         }
+        else if (operation is IInvocationOperation rows && GroupRows(rows) is { } collection)
+        {
+            // The rows of the group: no group value another call can read.
+            code = collection;
+            _lastLeaf = operation;
+            _lastLeafValue = null;
+            return true;
+        }
         else if (operation is IInvocationOperation invocation && IsGroupRooted(SourceOf(invocation)))
         {
             code = ReadAggregate(invocation, out valueCode);
@@ -661,6 +690,8 @@ internal sealed partial class ProjectionTranslator
             return false;
         }
 
+        // With the group's rows, the result is built after they load, so the row is read into locals first.
+        code = Hoist(code);
         _lastLeaf = operation;
         _lastLeafValue = valueCode;
         return true;

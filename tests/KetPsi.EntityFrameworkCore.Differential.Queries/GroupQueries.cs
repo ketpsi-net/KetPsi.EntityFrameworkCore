@@ -129,6 +129,32 @@ public static partial class Queries
     public static object CommentPostBlogRatings(DiffDb db)
         => db.Comments.GroupBy(c => c.PostId).Select(g => new { g.Key, Rating = g.Average(c => (double?)c.Post.Blog.Rating) }).ToList();
 
+    // The rows of each group inside a Select: read with one more statement and matched to the groups by key.
+    public static object GroupFirstGadgets(DiffDb db)
+        => db.Gadgets.GroupBy(g => g.CategoryId).Select(g => new { g.Key, First = g.OrderBy(x => x.Id).First() }).ToList();
+
+    public static object GroupFirstGadgetsNoTracking(DiffDb db)
+        => db.Gadgets.AsNoTracking().GroupBy(g => g.CategoryId).Select(g => g.OrderByDescending(x => x.Price).First()).ToList();
+
+    public static object GroupFirstNames(DiffDb db)
+        => db.Gadgets.GroupBy(g => g.CategoryId).Select(g => new { g.Key, Name = g.OrderByDescending(x => x.Price).Select(x => x.Name).FirstOrDefault() }).ToList();
+
+    public static object GroupGadgetLists(DiffDb db)
+        => db.Gadgets.AsNoTracking().GroupBy(g => g.CategoryId).Select(g => new { g.Key, Count = g.Count(), All = g.OrderBy(x => x.Id).ToList() }).ToList();
+
+    public static object GroupNameArrays(DiffDb db)
+        => db.Gadgets.GroupBy(g => g.Quantity > 5).Select(g => new { g.Key, Names = g.OrderBy(x => x.Name).Select(x => x.Name).ToArray() }).ToList();
+
+    public static object GroupFilteredIds(DiffDb db, int min)
+        => db.Gadgets.GroupBy(g => g.CategoryId).Where(g => g.Count() > 1)
+            .Select(g => new { g.Key, Ids = g.Where(x => x.Quantity > min).OrderBy(x => x.Id).Select(x => x.Id).ToList() }).ToList();
+
+    public static object GroupNullableKeyIds(DiffDb db)
+        => db.Blogs.GroupBy(b => b.AuthorId).Select(g => new { g.Key, Ids = g.OrderBy(b => b.Id).Select(b => new { b.Id, b.Name }).ToList() }).ToList();
+
+    public static object GroupFirstEmptyAfterWhere(DiffDb db)
+        => db.Gadgets.GroupBy(g => g.CategoryId).Select(g => new { g.Key, Big = g.Where(x => x.Price > 50).OrderBy(x => x.Id).Select(x => x.Name).FirstOrDefault() }).ToList();
+
     public static List<IGrouping<Status, Blog>> Groups(DiffDb db) => db.Blogs.GroupBy(b => b.Status).ToList();
 
     // The groups of a computed key: each row's key is read as it is grouped by, its expression or its derived column.

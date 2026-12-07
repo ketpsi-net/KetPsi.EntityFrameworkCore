@@ -238,9 +238,9 @@ with tracked elements. Keys can be computed from the row (`o => o.CreatedAt.Year
 Big = o.Price > 100 }`, a type test `a => a is Cat`), constant (`o => 1`) or read a collection (`b => b.Posts.Count()`,
 `x => x.Tags.Count`), which are computed in a derived table first and grouped by its column, as EF Core does; their
 groups can be returned too. `GroupBy` right after a `Select` groups the entities with the `Select` as the element
-selector, as EF Core does: `Select(o => new { o.CategoryId, o.Price }).GroupBy(x => x.CategoryId)`. Not supported yet:
-the group's rows inside a `Select` (`g.First()`, `g.ToList()`). Aggregates can compute (`g.Sum(o => o.Price *
-o.Quantity)`) and read through navigations (`g.Max(p => p.Blog.Rating)`), as EF Core does.
+selector, as EF Core does: `Select(o => new { o.CategoryId, o.Price }).GroupBy(x => x.CategoryId)`. Aggregates can
+compute (`g.Sum(o => o.Price * o.Quantity)`) and read through navigations (`g.Max(p => p.Blog.Rating)`), and a `Select`
+can read the group's rows (`g.OrderBy(o => o.Id).First()`, `g.Select(o => o.Name).ToList()`), as EF Core does.
 
 ### EF Core fallback (opt-in)
 
@@ -346,7 +346,7 @@ KetPsi itself produces no trim or AOT warnings. EF Core still needs a few things
 | KP2001–KP2008 | Expression, navigation, method, `EF.Functions`, collection, property comparison, value or order key not translatable; a value is KP2007 only when the generated code can't compute it, such as a call to a private method |
 | KP2009 | Projection not supported: a projected collection with other operators or reading the projected row, a `Min` or `Max` of an enum or converted type, an instance method or `this`, a computed aggregate selector, or a type the generated code cannot reach |
 | KP2010 | `GroupBy` key not supported: an entity, an enum or converted computed key, or a `ValueTuple.Create` key |
-| KP2011 | Group expression not supported: the group's rows (`g.First()`, `g.ToList()`), or a count predicate that compares with the key |
+| KP2011 | Group expression not supported: other uses of the group's rows (`g.Last()`, the rows of an element selector), or a count predicate that compares with the key |
 | KP2012 | Join not supported: an inner sequence that is not a filtered `DbSet`, an inner key through a navigation, a computed key, a `RightJoin` whose outer query is not a filtered `DbSet`, or a `SelectMany` collection with other operators than `Where`, `OrderBy`, `ThenBy`, `Skip` and `Take` in that order |
 | KP2013 | `ExecuteUpdate` setter not supported: a property not mapped, through a collection, or a computed member of a projection |
 | KP3001–KP3005 | Property type, value converter, JSON mapping, entity construction or query filter not supported |

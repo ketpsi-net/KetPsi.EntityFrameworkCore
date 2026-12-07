@@ -225,6 +225,47 @@ public static class SqlGrouping
         return new ProjectedQueryable<TResult>(query.Context, new GroupSelectNode(query.Tail, [.. values], predicateValues), reader);
     }
 
+    /// <summary>
+    /// Appends <c>Select</c> on groups that reads the rows of each group too, such as <c>g.ToList()</c> or
+    /// <c>g.OrderBy(x =&gt; x.Id).First()</c>: the groups are read first, then the rows of the grouped query with one
+    /// more statement per collection, each matched to its group by its key, as EF Core joins them.
+    /// </summary>
+    /// <param name="source">The grouped query.</param>
+    /// <param name="values">The values the reader reads, every part of the key among them.</param>
+    /// <param name="predicateValues">The value slots of the values' count predicates.</param>
+    /// <param name="rows">The rows the reader reads, as collections of the group's entity, which reach it after the values' entities.</param>
+    /// <param name="reader">Reads a row of values and returns what builds the result once the rows are loaded.</param>
+    /// <exception cref="ArgumentException">A collection is not the rows of a group, or a key part is not among the values.</exception>
+    public static IQueryable<TResult> Select<T, TResult>(
+        IQueryable<T> source,
+        IReadOnlyList<GroupValue> values,
+        object?[] predicateValues,
+        IReadOnlyList<CollectionProjection> rows,
+        ProjectionReader<Func<TResult>> reader)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        ArgumentNullException.ThrowIfNull(predicateValues);
+        ArgumentNullException.ThrowIfNull(rows);
+        ArgumentNullException.ThrowIfNull(reader);
+        if (values.Count == 0)
+        {
+            throw new ArgumentException(ExceptionMessages.GroupValuesRequired, nameof(values));
+        }
+
+        if (rows.Count == 0 || rows.Any(static r => !r.IsGroupRows))
+        {
+            throw new ArgumentException(ExceptionMessages.ProjectionRequiresCollections, nameof(rows));
+        }
+
+        ValidateValues(values, predicateValues);
+
+        var query = ToGrouped(source);
+        var select = new GroupSelectNode(query.Tail, [.. values], predicateValues, [.. rows], reader);
+
+        // The results are built by the rows' reader once the rows are loaded.
+        return new ProjectedQueryable<TResult>(query.Context, select, static (_, _, _) => throw new System.Diagnostics.UnreachableException());
+    }
+
     /// <summary>Returns the groups: <c>ToList</c>. Rows are read ordered by the key and grouped where it changes.</summary>
     public static List<T> ToList<T>(IQueryable<T> source) => (List<T>)ToGrouped(source).ToList();
 

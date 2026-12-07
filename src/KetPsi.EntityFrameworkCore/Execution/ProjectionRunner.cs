@@ -160,6 +160,11 @@ internal static class ProjectionRunner
     /// <summary>Prepares reading the query's results, at most <paramref name="rowLimit"/> of them, with their entities and collections.</summary>
     internal static PreparedQuery<List<T>> PrepareList<T>(ProjectedQueryable<T> query, int? rowLimit)
     {
+        if (query.Projection is GroupSelectNode { Rows.Count: > 0 })
+        {
+            return PrepareWithGroupRows(query, rowLimit);
+        }
+
         if (HasCollections(query))
         {
             return PrepareWithCollections(query, rowLimit);
@@ -262,7 +267,180 @@ internal static class ProjectionRunner
             (row, read) => reader(row, ordinals, read));
     }
 
-    private static bool HasCollections<T>(ProjectedQueryable<T> query) => query.Projection is ProjectionNode { Collections.Count: > 0 };
+    private static bool HasCollections<T>(ProjectedQueryable<T> query)
+        => query.Projection is ProjectionNode { Collections.Count: > 0 } or GroupSelectNode { Rows.Count: > 0 };
+
+    /// <summary>
+    /// Reads a <c>Select</c> on groups that reads their rows: the groups with their keys, then the rows of the grouped
+    /// query with one more statement per collection, matched to the groups by key, as EF Core joins them. Only the rows
+    /// a group reads are read as entities, so only they are tracked, as in EF Core.
+    /// </summary>
+    private static PreparedQuery<List<T>> PrepareWithGroupRows<T>(ProjectedQueryable<T> query, int? rowLimit)
+    {
+        var select = (GroupSelectNode)query.Projection;
+        var group = GroupByOf(select);
+        var keyOrdinals = Enumerable.Range(0, group.KeyPaths.Count)
+            .Select(part => select.Values.ToList().FindIndex(v => v.Kind == GroupValueKind.Key && v.KeyIndex == part))
+            .ToArray();
+        if (keyOrdinals.Contains(-1))
+        {
+            throw new UnreachableException("A Select that reads the rows of groups reads every part of their key.");
+        }
+
+        var context = query.Context;
+        var (_, dialect, statement) = QueryRunner.PrepareStatement(context, query.Tail, QueryTerminal.Rows, rowLimit);
+        var ordinals = Ordinals(select);
+        var reader = (ProjectionReader<Func<T>>)select.RowsReader!;
+        return new PreparedQuery<List<T>>(statement, async (isAsync, cancellationToken) =>
+        {
+            var groups = new List<(object?[] Key, object?[] Rows)>();
+            var builders = await QueryExecutor.ReadAllAsync(context, dialect, statement, row =>
+            {
+                var rows = new object?[select.Rows.Count];
+                for (var i = 0; i < rows.Length; i++)
+                {
+                    rows[i] = select.Rows[i].CreateItems();
+                }
+
+                groups.Add(([.. keyOrdinals.Select(o => GroupKeyValue(row.GetValue(o)))], rows));
+                return reader(row, ordinals, rows);
+            }, isAsync, cancellationToken).ConfigureAwait(false);
+
+            for (var i = 0; i < select.Rows.Count; i++)
+            {
+                var byKey = new Dictionary<object?[], List<IList>>(KeyReader.Comparer);
+                foreach (var (key, rows) in groups)
+                {
+                    if (!byKey.TryGetValue(key, out var lists))
+                    {
+                        byKey.Add(key, lists = []);
+                    }
+
+                    lists.Add((IList)rows[i]!);
+                }
+
+                await LoadGroupRowsAsync(context, group, select.Rows[i], byKey, dialect, isAsync, cancellationToken).ConfigureAwait(false);
+            }
+
+            return builders.ConvertAll(static build => build());
+        });
+    }
+
+    private static GroupByNode GroupByOf(QueryNode node)
+    {
+        for (var current = node; current is not null; current = current.Parent)
+        {
+            if (current is GroupByNode group)
+            {
+                return group;
+            }
+        }
+
+        throw new UnreachableException("A Select on groups follows GroupBy.");
+    }
+
+    // SQL Server compares keys as its default collation does: strings without case and trailing spaces.
+    private static object? GroupKeyValue(object value)
+        => value switch
+        {
+            DBNull => null,
+            string text => text.TrimEnd(' ').ToUpperInvariant(),
+            _ => value,
+        };
+
+    // The rows of the grouped query, with their key, in the collection's order; each is added to its group's list.
+    private static async ValueTask LoadGroupRowsAsync(
+        DbContext context,
+        GroupByNode group,
+        CollectionProjection rows,
+        Dictionary<object?[], List<IList>> byKey,
+        ISqlDialect dialect,
+        bool isAsync,
+        CancellationToken cancellationToken)
+    {
+        if (byKey.Count == 0)
+        {
+            return;
+        }
+
+        var bind = QueryRunner.Binder(context);
+        var entity = QueryRunner.RootEntity(bind, QueryRunner.RootOf(group));
+        var filtersFor = QueryRunner.FiltersFor(context, group);
+        var tracking = QueryRunner.ResolveTracking(group, context.ChangeTracker.QueryTrackingBehavior);
+
+        var chain = (QueryNode)group.Parent!;
+        if (rows.Predicate is { } predicate)
+        {
+            chain = new WhereNode(chain, predicate, rows.SlotValues);
+        }
+
+        // The grouped entity's key orders the rows last, as EF Core orders them.
+        var ordered = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var ordering in rows.Orderings)
+        {
+            chain = new OrderNode(chain, ordering.PropertyPath, ordering.Descending, isThenBy: ordered.Count > 0);
+            ordered.Add(ordering.PropertyPath);
+        }
+
+        foreach (var key in entity.PrimaryKey ?? [])
+        {
+            if (ordered.Add(key.Name))
+            {
+                chain = new OrderNode(chain, key.Name, descending: false, isThenBy: ordered.Count > 1);
+            }
+        }
+
+        // The element's paths, then the key: its property parts, then its computed ones.
+        var keyColumns = new List<string>();
+        var keyValues = new List<Infrastructure.Templates.ValueTemplate>();
+        var keyPositions = new int[group.KeyPaths.Count];
+        for (var i = 0; i < group.KeyPaths.Count; i++)
+        {
+            if (group.KeyValues?[i] is { } computed)
+            {
+                keyPositions[i] = -1 - keyValues.Count;
+                keyValues.Add(computed);
+            }
+            else
+            {
+                keyPositions[i] = keyColumns.Count;
+                keyColumns.Add(group.KeyPaths[i]);
+            }
+        }
+
+        var propertyNames = rows.PropertyNames.Concat(keyColumns).ToList();
+        var element = new ProjectionNode(chain, propertyNames, rows.EntityPaths, values: keyValues, valueSlots: group.KeySlots);
+        var statement = SqlBuilder.BuildRows(entity, element, dialect, includes: null, filtersFor, rowLimit: null, bind);
+        var ordinals = Ordinals(element);
+        var keyOrdinals = keyPositions
+            .Select(position => position >= 0 ? ordinals[rows.PropertyNames.Count + position] : ordinals[propertyNames.Count - 1 - position])
+            .ToArray();
+
+        // The first row of each group is the only one read for First, so the others are never tracked.
+        var taken = rows.NavigationPath == CollectionProjection.GroupFirstPath ? new HashSet<object?[]>(KeyReader.Comparer) : null;
+        List<IList>? current = null;
+        var loader = new IncludeLoader(context, dialect, tracking, filtersFor, bind);
+        await loader.LoadAsync(statement, (row, roots) =>
+        {
+            var item = rows.ReadElement(row, ordinals, roots);
+            foreach (var items in current!)
+            {
+                items.Add(item);
+            }
+
+            return true;
+        }, row =>
+        {
+            // EF Core joins the rows by key equality, which a null key part never matches, so a null key's group has none.
+            object?[] key = [.. keyOrdinals.Select(o => GroupKeyValue(row.GetValue(o)))];
+            if (key.Contains(null) || !byKey.TryGetValue(key, out current) || taken is not null && !taken.Add(key))
+            {
+                return false;
+            }
+
+            return true;
+        }, isAsync, cancellationToken).ConfigureAwait(false);
+    }
 
     // The collections load with the keys of every row read, so every row is read before any is returned.
     private static async IAsyncEnumerable<T> ReadAllAsync<T>(ProjectedQueryable<T> query, [EnumeratorCancellation] CancellationToken cancellationToken)
