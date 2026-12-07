@@ -31,6 +31,14 @@ public sealed class FunctionValueTemplate : ValueTemplate
             >= ValueFunction.AddYears and <= ValueFunction.AddMilliseconds => (2, 2),
             >= ValueFunction.DateDiffYear and <= ValueFunction.DateDiffMillisecond => (2, 2),
             ValueFunction.Pow or ValueFunction.Atan2 => (2, 2),
+            ValueFunction.Greatest or ValueFunction.Least or ValueFunction.Collate or ValueFunction.AtTimeZone => (2, 2),
+            ValueFunction.DateFromParts => (3, 3),
+            ValueFunction.DateTimeFromParts => (7, 7),
+            ValueFunction.DateTime2FromParts => (8, 8),
+            ValueFunction.DateTimeOffsetFromParts => (10, 10),
+            ValueFunction.SmallDateTimeFromParts or ValueFunction.TimeFromParts => (5, 5),
+            ValueFunction.Random => (0, 0),
+            ValueFunction.FullTextContains or ValueFunction.FreeText => (2, 3),
             _ => (1, 1),
         };
 

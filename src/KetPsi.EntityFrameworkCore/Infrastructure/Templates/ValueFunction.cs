@@ -176,4 +176,55 @@ public enum ValueFunction
 
     /// <summary><c>Math.Atan2(y, x)</c>: y and x.</summary>
     Atan2,
+
+    /// <summary><c>Math.Max(a, b)</c>: <c>GREATEST</c>, which EF Core 11 translates.</summary>
+    Greatest,
+
+    /// <summary><c>Math.Min(a, b)</c>: <c>LEAST</c>, which EF Core 11 translates.</summary>
+    Least,
+
+    /// <summary><c>EF.Functions.DateFromParts(year, month, day)</c>.</summary>
+    DateFromParts,
+
+    /// <summary><c>EF.Functions.DateTimeFromParts(year, month, day, hour, minute, second, millisecond)</c>.</summary>
+    DateTimeFromParts,
+
+    /// <summary><c>EF.Functions.DateTime2FromParts(...)</c>: its parts, the last one the precision, a constant.</summary>
+    DateTime2FromParts,
+
+    /// <summary><c>EF.Functions.DateTimeOffsetFromParts(...)</c>: its parts, the last one the precision, a constant.</summary>
+    DateTimeOffsetFromParts,
+
+    /// <summary><c>EF.Functions.SmallDateTimeFromParts(year, month, day, hour, minute)</c>.</summary>
+    SmallDateTimeFromParts,
+
+    /// <summary><c>EF.Functions.TimeFromParts(hour, minute, second, fractions, precision)</c>: the precision a constant.</summary>
+    TimeFromParts,
+
+    /// <summary><c>EF.Functions.DataLength(value)</c>: the bytes of the value.</summary>
+    DataLength,
+
+    /// <summary><c>EF.Functions.IsDate(text)</c>: a <see cref="bool"/>.</summary>
+    IsDate,
+
+    /// <summary><c>EF.Functions.IsNumeric(text)</c>: a <see cref="bool"/>.</summary>
+    IsNumeric,
+
+    /// <summary><c>EF.Functions.Collate(value, collation)</c>: the collation a constant name.</summary>
+    Collate,
+
+    /// <summary><c>EF.Functions.Random()</c>: no argument.</summary>
+    Random,
+
+    /// <summary><c>EF.Functions.AtTimeZone(dateTime, timeZone)</c>: a <see cref="DateTimeOffset"/>.</summary>
+    AtTimeZone,
+
+    /// <summary>
+    /// <c>EF.Functions.Contains(column, searchCondition)</c>, a full-text search, with a language term, a constant, as a
+    /// third argument or not: a <see cref="bool"/>.
+    /// </summary>
+    FullTextContains,
+
+    /// <summary><c>EF.Functions.FreeText(column, freeText)</c>, a full-text search, with a language term or not: a <see cref="bool"/>.</summary>
+    FreeText,
 }

@@ -225,6 +225,9 @@ internal static class ExceptionMessages
     public const string FindValueTypeMismatch =
         "The key value at position {0} of the call to 'DbSet<{1}>.Find' was of type '{2}', which does not match the property type of '{3}'.";
 
+    public const string CollationNotConstant =
+        "EF.Functions.Collate needs a collation name, such as \"Latin1_General_CS_AS\", as SQL Server takes it as a name rather than a value.";
+
     public const string UpdateOfSeveralTables =
         "ExecuteUpdate can't set properties of more than one table in a statement, as in EF Core: set the properties of each entity, such as p => p.Title and p => p.Blog.Name, in an ExecuteUpdate of its own.";
 

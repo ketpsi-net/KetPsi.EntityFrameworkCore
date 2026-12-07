@@ -179,11 +179,19 @@ on a `DbSet`, but after any KetPsi operator they run the query and finish in mem
   - `Math.Abs`, `Round(x)` and `Round(x, decimals)` (halves away from zero, as SQL rounds them), `Truncate`, `Floor`,
     `Ceiling`, `Pow`, `Sqrt`, `Log`, `Log10`, `Exp`, `Sign`, `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan` and
     `Atan2`, and `decimal.Round`, `Floor`, `Ceiling` and `Truncate`.
-  - Not translated, as in EF Core (KP2003): `DayOfWeek`, `Ticks`, `AddTicks`, `new DateTime(...)`, subtracting dates,
-    `Math.Max` and `Math.Min`, `Math.Log(x, base)`, `MidpointRounding` overloads and `MathF`.
+  - `Math.Max` and `Math.Min` are `GREATEST` and `LEAST` when the project uses EF Core 11, which translates them; with
+    EF Core 9 and 10, which don't, they are KP2003 in a filter or an ordering and computed in C# in a projection.
+  - The SQL Server functions of `EF.Functions`: `DateFromParts`, `DateTimeFromParts`, `DateTime2FromParts`,
+    `DateTimeOffsetFromParts`, `SmallDateTimeFromParts`, `TimeFromParts` (the precision written as a constant, as SQL
+    Server takes it), `DataLength`, `IsDate`, `IsNumeric`, `Collate(value, "Latin1_General_CS_AS")` (a constant
+    collation name), `Random()`, `AtTimeZone`, and the full-text `Contains` and `FreeText`, with a language term or not
+    (they need a full-text index, as in EF Core).
+  - Not translated, as in EF Core (KP2003): `DayOfWeek`, `Ticks`, `AddTicks`, `new DateTime(...)` of the row's values,
+    subtracting dates, `Math.Log(x, base)`, `MidpointRounding` overloads and `MathF`. A `new DateTime(2026, 1, 3)` that
+    reads no column is a value, as anywhere else.
 - Not translatable: comparing a navigation with anything but `null` (KP2002); `StringComparison` overloads,
   `ToUpperInvariant`, `Trim(chars)`, `PadLeft`, the indexer `Name[0]`, `ToString()` of enums, dates and decimals, and
-  other methods (KP2003); `EF.Functions` other than `Like` (KP2004); other collection queries, such as
+  other methods (KP2003); the other `EF.Functions`, such as `DateDiffMicrosecond` (KP2004); other collection queries, such as
   `Distinct()`, `First()`, `Take()` or `Contains(entity)` on a collection, an aggregate of a subquery
   (`b.Posts.Sum(p => p.Comments.Count())`), and collections after a `Select`, a `Join` or `GroupBy`, in query
   filters, or of an outer row inside a collection's condition (KP2005); `<<` and `>>`, and concatenating anything but strings and integers, which C# formats

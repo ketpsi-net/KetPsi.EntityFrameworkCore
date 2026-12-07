@@ -59,6 +59,8 @@ public sealed class ExecuteUpdateEmitTests
     [InlineData("var r = db.Orders.Join(db.Customers, o => o.CustomerId, c => c.Id, (o, c) => new { o, c }).ExecuteUpdate(s => s.SetProperty(x => x.c.Name, x => x.o.Name));")]
     [InlineData("var flag = true; var r = await db.Orders.Select(o => new { Order = o, Total = o.Price }).ExecuteUpdateAsync(s => { if (flag) { s.SetProperty(x => x.Order.Price, x => x.Total * 2); } }, ct);")]
     [InlineData("var r = db.Orders.Where(o => o.Quantity > 1).Select(o => o.Customer).ExecuteDelete();")]
+    [InlineData("var r = db.Orders.Where(o => o.CreatedAt > new DateTime(2026, 1, 3)).ExecuteUpdate(s => s.SetProperty(o => o.CreatedAt, new DateTime(2026, 2, 1)));")]
+    [InlineData("var r = db.Orders.Where(o => EF.Functions.DateFromParts(o.CreatedAt.Year, 1, 1) < new DateTime(2026, 1, 3) && EF.Functions.DataLength(o.Name) > 2).ExecuteDelete();")]
     [InlineData("var r = await db.Orders.Join(db.Customers, o => o.CustomerId, c => c.Id, (o, c) => c).ExecuteDeleteAsync(ct);")]
     public void ExecuteUpdateShapes_CompileInTheGeneratedCode(string body)
     {

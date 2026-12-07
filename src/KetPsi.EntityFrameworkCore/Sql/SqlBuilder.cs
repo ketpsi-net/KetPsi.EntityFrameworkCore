@@ -2433,6 +2433,11 @@ internal sealed class SqlBuilder
             return computed;
         }
 
+        if (RenderServerFunction(function, arguments, values) is { } server)
+        {
+            return server;
+        }
+
         var value = arguments[0];
         var isNullable = arguments.Exists(static a => a.IsNullable);
         var readsRow = arguments.Exists(static a => a.ReadsRow);
@@ -2481,6 +2486,75 @@ internal sealed class SqlBuilder
                 throw new UnreachableException(function.Function.ToString());
         }
     }
+
+    /// <summary>
+    /// <c>Math.Max</c> and <c>Math.Min</c>, and the SQL Server functions of <c>EF.Functions</c>, as EF Core writes them;
+    /// null for any other function. An argument SQL Server takes as a constant, such as a precision or a collation, is
+    /// written as one, as EF Core writes it.
+    /// </summary>
+    private static SqlValue? RenderServerFunction(BoundFunctionValue function, List<SqlValue> arguments, IReadOnlyList<object?> values)
+    {
+        var isNullable = arguments.Exists(static a => a.IsNullable);
+        var readsRow = arguments.Exists(static a => a.ReadsRow);
+        var sql = arguments.ConvertAll(static a => a.Sql);
+        SqlValue Call(string name, Type clrType, bool nullable)
+            => new(name + "(" + string.Join(", ", sql) + ")", nullable, clrType, readsRow);
+
+        // An argument as a whole number, which SQL Server takes only as a constant.
+        string Constant(int index)
+            => function.Arguments[index] is BoundSlotValue slot && values[slot.ValueIndex] is { } value
+                ? Convert.ToInt32(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)
+                : sql[index];
+
+        switch (function.Function)
+        {
+            case ValueFunction.Greatest:
+                return Call("GREATEST", arguments[0].ClrType ?? typeof(object), isNullable);
+            case ValueFunction.Least:
+                return Call("LEAST", arguments[0].ClrType ?? typeof(object), isNullable);
+            case ValueFunction.DateFromParts:
+                return Call("DATEFROMPARTS", typeof(DateTime), isNullable);
+            case ValueFunction.DateTimeFromParts:
+                return Call("DATETIMEFROMPARTS", typeof(DateTime), isNullable);
+            case ValueFunction.SmallDateTimeFromParts:
+                return Call("SMALLDATETIMEFROMPARTS", typeof(DateTime), isNullable);
+            case ValueFunction.DateTime2FromParts:
+                sql[^1] = Constant(sql.Count - 1);
+                return Call("DATETIME2FROMPARTS", typeof(DateTime), isNullable);
+            case ValueFunction.DateTimeOffsetFromParts:
+                sql[^1] = Constant(sql.Count - 1);
+                return Call("DATETIMEOFFSETFROMPARTS", typeof(DateTimeOffset), isNullable);
+            case ValueFunction.TimeFromParts:
+                sql[^1] = Constant(sql.Count - 1);
+                return Call("TIMEFROMPARTS", typeof(TimeSpan), isNullable);
+            case ValueFunction.DataLength:
+                return Call("DATALENGTH", typeof(int), nullable: true);
+            case ValueFunction.IsDate:
+                return new SqlValue("CAST(ISDATE(" + sql[0] + ") AS bit)", IsNullable: false, typeof(bool), readsRow);
+            case ValueFunction.IsNumeric:
+                return new SqlValue("CAST(ISNUMERIC(" + sql[0] + ") AS bit)", IsNullable: false, typeof(bool), readsRow);
+            case ValueFunction.Random:
+                return new SqlValue("RAND()", IsNullable: false, typeof(double), ReadsRow: false);
+            case ValueFunction.AtTimeZone:
+                return new SqlValue(sql[0] + " AT TIME ZONE " + sql[1], isNullable, typeof(DateTimeOffset), readsRow, IsCompound: true);
+            case ValueFunction.FullTextContains or ValueFunction.FreeText:
+                // A full-text predicate, read as a value so it can be one, and the language as a constant, as EF Core writes it.
+                var search = (function.Function == ValueFunction.FreeText ? "FREETEXT(" : "CONTAINS(") + sql[0] + ", " + sql[1]
+                    + (sql.Count > 2 ? ", LANGUAGE " + Constant(2) : "") + ")";
+                return new SqlValue("CASE WHEN " + search + " THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END", IsNullable: false, typeof(bool), readsRow);
+            case ValueFunction.Collate:
+                var collation = function.Arguments[1] is BoundSlotValue name && values[name.ValueIndex] is string text && IsCollationName(text)
+                    ? text
+                    : throw new InvalidOperationException(ExceptionMessages.CollationNotConstant);
+                return new SqlValue(sql[0] + " COLLATE " + collation, arguments[0].IsNullable, arguments[0].ClrType, readsRow, IsCompound: true);
+            default:
+                return null;
+        }
+    }
+
+    // A collation name is written into the SQL, so it can only be a name.
+    private static bool IsCollationName(string name)
+        => name.Length > 0 && name.All(static c => char.IsAsciiLetterOrDigit(c) || c == '_');
 
     /// <summary>
     /// A date or math function, as EF Core writes it, in the type C# gives it; null for any other function. A null

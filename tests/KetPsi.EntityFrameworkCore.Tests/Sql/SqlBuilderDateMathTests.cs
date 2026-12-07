@@ -201,6 +201,51 @@ public sealed class SqlBuilderDateMathTests : IDisposable
         Assert.Equal(3, new FunctionValueTemplate(ValueFunction.Pow, S(0), S(2)).ValueCount);
     }
 
+    // --- Math.Max and Math.Min of EF Core 11, and the SQL Server functions of EF.Functions.
+
+    [Fact]
+    public void GreatestAndLeast_TakeTheirArguments()
+    {
+        Assert.Equal("GREATEST([t0].[Quantity], @p0) > @p1", WhereSql(Compare(F(ValueFunction.Greatest, Quantity, S(0)), ComparisonOperator.GreaterThan, S(1)), 3, 4));
+        Assert.Equal("LEAST([t0].[Price], [t0].[Cost]) > @p0", WhereSql(Compare(F(ValueFunction.Least, Price, Cost), ComparisonOperator.GreaterThan, S(0)), 1m));
+    }
+
+    [Fact]
+    public void FromParts_WriteThePrecisionAsAConstant()
+    {
+        Assert.Equal(
+            "DATEFROMPARTS(DATEPART(year, [t0].[CreatedAt]), @p0, @p1) > @p2",
+            WhereSql(Compare(F(ValueFunction.DateFromParts, F(ValueFunction.Year, Created), S(0), S(1)), ComparisonOperator.GreaterThan, S(2)), 1, 1, new DateTime(2026, 1, 1)));
+        Assert.Equal(
+            "TIMEFROMPARTS([t0].[Quantity], @p0, @p1, @p2, 3) > @p4",
+            WhereSql(Compare(F(ValueFunction.TimeFromParts, Quantity, S(0), S(1), S(2), S(3)), ComparisonOperator.GreaterThan, S(4)), 0, 0, 0, 3, TimeSpan.FromHours(5)));
+    }
+
+    [Fact]
+    public void Tests_AreBits_AndCollateWritesItsName()
+    {
+        var name = new PropertyValueTemplate(nameof(Gadget.Name));
+        Assert.Equal("CAST(ISDATE([t0].[Name]) AS bit) = CAST(1 AS bit)", WhereSql(new BooleanValueTemplate(F(ValueFunction.IsDate, name))));
+        Assert.Equal("CAST(ISNUMERIC([t0].[Code]) AS bit) = CAST(0 AS bit)", WhereSql(new NotTemplate(new BooleanValueTemplate(F(ValueFunction.IsNumeric, new PropertyValueTemplate(nameof(Gadget.Code)))))));
+        Assert.Equal("[t0].[Name] COLLATE Latin1_General_CS_AS = @p1", WhereSql(Compare(F(ValueFunction.Collate, name, S(0)), ComparisonOperator.Equal, S(1)), "Latin1_General_CS_AS", "a"));
+        Assert.Throws<InvalidOperationException>(() => WhereSql(Compare(F(ValueFunction.Collate, name, S(0)), ComparisonOperator.Equal, S(1)), "x; DROP", "a"));
+        Assert.Equal("DATALENGTH([t0].[Note]) > @p0", WhereSql(Compare(F(ValueFunction.DataLength, new PropertyValueTemplate(nameof(Gadget.Note))), ComparisonOperator.GreaterThan, S(0)), 2));
+        Assert.Equal("RAND() >= @p0", WhereSql(Compare(F(ValueFunction.Random), ComparisonOperator.GreaterThanOrEqual, S(0)), 0.0));
+        Assert.Equal("[t0].[CreatedAt] AT TIME ZONE @p0 > @p1", WhereSql(Compare(F(ValueFunction.AtTimeZone, Created, S(0)), ComparisonOperator.GreaterThan, S(1)), "UTC", DateTimeOffset.UnixEpoch));
+    }
+
+    [Fact]
+    public void FullTextSearches_AreConditions()
+    {
+        var name = new PropertyValueTemplate(nameof(Gadget.Name));
+        Assert.Equal(
+            "CASE WHEN CONTAINS([t0].[Name], @p0) THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END = CAST(1 AS bit)",
+            WhereSql(new BooleanValueTemplate(F(ValueFunction.FullTextContains, name, S(0))), "dune"));
+        Assert.Equal(
+            "CASE WHEN FREETEXT([t0].[Name], @p0, LANGUAGE 1033) THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END = CAST(1 AS bit)",
+            WhereSql(new BooleanValueTemplate(F(ValueFunction.FreeText, name, S(0), S(1))), "dune", 1033));
+    }
+
     private static FunctionValueTemplate F(ValueFunction function, params ValueTemplate[] arguments) => new(function, arguments);
 
     private static SlotValueTemplate S(int index) => new(index);

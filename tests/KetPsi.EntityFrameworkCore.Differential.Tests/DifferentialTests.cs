@@ -685,6 +685,18 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             { "UpdateGadgetsThroughJoinAsync", [] },
             { "DeleteCategoriesThroughProjection", [] },
             { "DeleteCategoriesThroughProjectionAsync", [] },
+            { "GadgetsByDateParts", [] },
+            { "GadgetDateTimesFromParts", [3] },
+            { "GadgetTimesFromParts", [] },
+            { "GadgetOffsetsFromParts", [] },
+            { "GadgetDataLengths", [] },
+            { "GadgetDateAndNumberTests", [] },
+            { "GadgetsNotNumeric", [] },
+            { "GadgetsCollated", ["doom"] },
+            { "GadgetsCollated", ["DOOM"] },
+            { "GadgetsCollatedOrder", [] },
+            { "GadgetsRandom", [] },
+            { "GadgetsAtTimeZone", [] },
             { "GroupFirstGadgets", [] },
             { "GroupFirstGadgetsNoTracking", [] },
             { "GroupFirstNames", [] },
@@ -1073,6 +1085,8 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("RightJoinFilteredInner", [3]);
         cases.Add("RightJoinNonNullable", []);
         cases.Add("GadgetSigns", []);
+        cases.Add("GadgetsGreatest", [3]);
+        cases.Add("GadgetsLeastOrdered", []);
 #endif
         return cases;
     }
