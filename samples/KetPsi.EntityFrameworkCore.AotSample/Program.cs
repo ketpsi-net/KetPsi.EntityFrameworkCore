@@ -761,6 +761,28 @@ await CheckAsync(
     },
     "False:2,True:1|scifi,game,classic|True|True");
 
+await CheckAsync(
+    "Writes through navigations and projections, constant and collection GroupBy keys, the rows and aggregates of groups, and EF.Functions",
+    async db =>
+    {
+        var products = db.Products.AsNoTracking().Include(p => p.Reviews).ToList();
+        var constant = db.Products.GroupBy(p => 1).Select(g => g.Count()).First() == products.Count;
+        var byReviews = db.Products.GroupBy(p => p.Reviews.Count()).Select(g => new { g.Key, Count = g.Count() }).ToList()
+            .OrderBy(static g => g.Key).Select(static g => Invariant($"{g.Key}:{g.Count}"));
+        var expectedByReviews = products.GroupBy(static p => p.Reviews.Count).OrderBy(static g => g.Key).Select(static g => Invariant($"{g.Key}:{g.Count()}"));
+        var firsts = db.Products.AsNoTracking().GroupBy(p => p.IsActive).Select(g => new { g.Key, First = g.OrderBy(p => p.Id).First() }).ToList()
+            .OrderBy(static g => g.Key).Select(static g => g.First.Id);
+        var expectedFirsts = products.GroupBy(static p => p.IsActive).OrderBy(static g => g.Key).Select(static g => g.Min(static p => p.Id));
+        var aggregates = db.Reviews.GroupBy(r => r.Stars).Select(g => new { g.Key, Max = g.Max(r => r.Product.Price), Double = g.Sum(r => r.Stars * 2) }).ToList()
+            .All(g => g.Double == 2 * g.Key * products.Sum(p => p.Reviews.Count(r => r.Stars == g.Key)));
+        var lengths = db.Products.Count(p => EF.Functions.DataLength(p.Name) > 0) == products.Count;
+        var updated = await db.Reviews.Where(r => r.Stars > 100).ExecuteUpdateAsync(s => s.SetProperty(r => r.Product.Name, "x"), cancellationToken)
+            + await db.Reviews.Select(r => new { r, r.Product }).Where(x => x.r.Stars > 100)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.r.Stars, x => x.Product.Stock ?? 0), cancellationToken);
+        return Invariant($"{constant}|{byReviews.SequenceEqual(expectedByReviews)}|{firsts.SequenceEqual(expectedFirsts)}|{aggregates}|{lengths}|{updated}");
+    },
+    "True|True|True|True|True|0");
+
 var title = "dune";
 var cheapest = 10m;
 await CheckAsync(
