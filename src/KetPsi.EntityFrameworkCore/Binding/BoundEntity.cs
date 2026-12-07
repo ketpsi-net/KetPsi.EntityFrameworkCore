@@ -37,8 +37,12 @@ internal sealed class BoundEntity
         IReadOnlyList<BoundNested>? nested = null,
         IReadOnlyList<BoundProperty>? presence = null,
         bool isOwned = false,
-        IReadOnlyList<BoundJson>? json = null)
+        IReadOnlyList<BoundJson>? json = null,
+        string? source = null,
+        bool isView = false)
     {
+        Source = source;
+        IsView = isView;
         ClrType = clrType;
         Table = table;
         Schema = schema;
@@ -185,6 +189,15 @@ internal sealed class BoundEntity
         throw new InvalidOperationException(
             string.Format(CultureInfo.InvariantCulture, ExceptionMessages.NavigationNotFound, ClrType, navigationName));
     }
+
+    /// <summary>
+    /// What a query selects the entity's rows from instead of its table: the SQL of <c>ToSqlQuery</c> in parentheses, or
+    /// the call of the table-valued function of <c>ToFunction</c>; <see langword="null"/> for a table or a view.
+    /// </summary>
+    public string? Source { get; }
+
+    /// <summary>Whether the entity is mapped to a view and to no table.</summary>
+    public bool IsView { get; }
 
     /// <summary>The navigation named <paramref name="navigationName"/> of the entity itself, or <see langword="null"/>.</summary>
     public BoundNavigation? FindNavigation(string navigationName)

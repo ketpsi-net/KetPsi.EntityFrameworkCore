@@ -685,6 +685,13 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             { "UpdateGadgetsThroughJoinAsync", [] },
             { "DeleteCategoriesThroughProjection", [] },
             { "DeleteCategoriesThroughProjectionAsync", [] },
+            { "GadgetNamesOfView", [2] },
+            { "GadgetNamesOfViewProjected", [] },
+            { "ExpensiveGadgetsOfSql", [] },
+            { "ExpensiveGadgetCount", [15m] },
+            { "ActiveGadgetsOfFunction", [] },
+            { "GadgetStatsOfKeylessView", [] },
+            { "GadgetsJoinedToSql", [] },
             { "GadgetsByDateParts", [] },
             { "GadgetDateTimesFromParts", [3] },
             { "GadgetTimesFromParts", [] },
@@ -843,6 +850,9 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         // EF Core 9 can't set a property through a navigation; EF Core 10 and later can.
         cases.Add("UpdateCategoriesThroughNavigation", []);
         cases.Add("UpdateAuthorsThroughNavigation", []);
+#else
+        // EF Core 9 writes through a view; EF Core 10 and later reject it, which KetPsi follows on each.
+        cases.Add("GadgetNamesOfViewDeleted", []);
 #endif
 
         cases.Add("IncludePostTags", []);
@@ -1121,7 +1131,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "LoadModifyShadowSaveAsync(7)", "IncludePosts()", "IncludeAuthor()", "IncludeRequiredBlog()", "IncludePostsThenComments()",
         "IncludeBlogThenPosts()", "IncludeFirst()", "IncludeSingleAsync(1)", "IncludeSingleAsync(2)", "IncludeAfterTrackingBlog()",
         "LoadGraphModifySave()", "SelectEntityAndColumn()", "SelectAuthors()", "SelectBlogAndAuthor()", "SelectPostAndBlog()",
-        "SelectNavigationWithInclude()", "SelectEntityFirst()", "Groups()", "GroupsOfComputedKey()", "GroupFirstGadgets()",
+        "SelectNavigationWithInclude()", "SelectEntityFirst()", "Groups()", "GroupsOfComputedKey()", "GroupFirstGadgets()", "GadgetNamesOfView(2)", "ActiveGadgetsOfFunction()",
         "FindBlog(1)", "FindPostAsync(101)", "FindTrackedTwice(3)", "DeleteTrackedComment()", "JoinEntities()",
         "FromSqlTracked()", "FromSqlAsWrittenTracked()",
         "TicketsTracked()", "FindTicket(2)", "FindTicketTwice(3)", "TicketsWithNotesTracked()", "LoadModifySaveTicket(3)",
@@ -1393,6 +1403,10 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         Prefs p => PrefsValues(p),
         Alert a => AlertValues(a),
         Visit v => VisitValues(v),
+        GadgetName n => string.Create(CultureInfo.InvariantCulture, $"{n.Id}|{n.Name}|{n.Quantity}"),
+        ExpensiveGadget e => string.Create(CultureInfo.InvariantCulture, $"{e.Id}|{e.Name}|{e.Price:0.00}"),
+        ActiveGadget a => string.Create(CultureInfo.InvariantCulture, $"{a.Id}|{a.Name}"),
+        GadgetStat s => string.Create(CultureInfo.InvariantCulture, $"{s.Name}|{s.Quantity}"),
         _ => throw new ArgumentException(entity.GetType().Name, nameof(entity)),
     };
 

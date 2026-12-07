@@ -1243,6 +1243,7 @@ internal sealed class SqlBuilder
 
     private string FinishDelete(string deletedPath)
     {
+        EnsureWritable(_entity);
         EnsureRootComposable();
         DropProjection();
         EnsureNotProjected();
@@ -1293,6 +1294,7 @@ internal sealed class SqlBuilder
     /// </summary>
     private string FinishUpdate(IReadOnlyList<UpdateSetter> setters)
     {
+        EnsureWritable(_entity);
         EnsureRootComposable();
         DropProjection();
         EnsureNotProjected();
@@ -1433,7 +1435,7 @@ internal sealed class SqlBuilder
 
     // An entity written through a navigation or a join is one table with a key: EF Core writes no other either.
     private static BoundEntity WrittenEntity(BoundEntity entity)
-        => entity.Hierarchy?.Tables is not null || entity.PrimaryKey is null
+        => EnsureWritable(entity).Hierarchy?.Tables is not null || entity.PrimaryKey is null
             ? throw new NotSupportedException(string.Format(
                 CultureInfo.InvariantCulture, ExceptionMessages.WriteThroughNavigationNotSupported, entity.ClrType.Name))
             : entity;
@@ -3300,9 +3302,29 @@ internal sealed class SqlBuilder
     /// hierarchy, a derived table with the columns of every type and a discriminator, as one table would have them.
     /// </summary>
     private string TableSource(BoundEntity entity)
-        => entity.Hierarchy is { Tables: { } tables } hierarchy
-            ? "(" + HierarchySource(entity, hierarchy, tables) + ")"
-            : _dialect.QualifyTable(entity.Table, entity.Schema);
+        => entity.Source
+            ?? (entity.Hierarchy is { Tables: { } tables } hierarchy
+                ? "(" + HierarchySource(entity, hierarchy, tables) + ")"
+                : _dialect.QualifyTable(entity.Table, entity.Schema));
+
+    // SQL or a table-valued function has no table to write, as EF Core can't write one either; nor has a view from EF
+    // Core 10 on, which rejects it, while EF Core 9 writes through it.
+    private static BoundEntity EnsureWritable(BoundEntity entity)
+    {
+        if (entity.Source is not null)
+        {
+            throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.WriteOfQueryMappedEntity, entity.ClrType.Name));
+        }
+#if NET10_0_OR_GREATER
+
+        if (entity.IsView)
+        {
+            throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.WriteOfView, entity.ClrType.Name));
+        }
+#endif
+
+        return entity;
+    }
 
     // Table-per-type joins the entity's tables on the key, the deepest type with a row naming the row's type, as EF Core
     // reads it; table-per-concrete-type unions the concrete types' tables, each naming its own type.

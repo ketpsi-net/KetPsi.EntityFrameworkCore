@@ -157,3 +157,15 @@ public sealed class ViewContext : BindingContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
         => modelBuilder.Entity<Product>().ToView("ProductsView");
 }
+
+public sealed class SqlQueryContext : BindingContext
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+        => modelBuilder.Entity<Product>().ToSqlQuery("SELECT * FROM Products WHERE Price > 1");
+}
+
+public sealed class FunctionContext : BindingContext
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+        => modelBuilder.Entity<Product>().ToFunction("CheapProducts");
+}

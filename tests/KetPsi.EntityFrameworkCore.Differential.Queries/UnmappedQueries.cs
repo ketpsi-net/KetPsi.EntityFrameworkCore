@@ -1,0 +1,45 @@
+// Entities not mapped to a table: read from a view, SQL or a table-valued function, as EF Core reads them.
+using Microsoft.EntityFrameworkCore;
+
+namespace KetPsi.EntityFrameworkCore.Differential;
+
+public static partial class Queries
+{
+    public static object GadgetNamesOfView(DiffDb db, int min)
+        => db.GadgetNames.Where(v => v.Quantity > min).OrderBy(v => v.Id).ToList();
+
+    public static object GadgetNamesOfViewProjected(DiffDb db)
+        => db.GadgetNames.OrderByDescending(v => v.Quantity).Select(v => new { v.Name, Big = v.Quantity > 5 }).ToList();
+
+    public static object ExpensiveGadgetsOfSql(DiffDb db)
+        => db.ExpensiveGadgets.AsNoTracking().OrderBy(g => g.Name).ToList();
+
+    public static object ExpensiveGadgetCount(DiffDb db, decimal price)
+        => db.ExpensiveGadgets.Count(g => g.Price > price);
+
+    public static object ActiveGadgetsOfFunction(DiffDb db)
+        => db.ActiveGadgets.OrderBy(a => a.Id).ToList();
+
+    public static object GadgetStatsOfKeylessView(DiffDb db)
+        => db.GadgetStats.Where(s => s.Quantity > 1).OrderBy(s => s.Name).ToList();
+
+    public static object GadgetsJoinedToSql(DiffDb db)
+        => db.Gadgets.Join(db.ExpensiveGadgets, g => g.Id, e => e.Id, (g, e) => new { g.Id, e.Name, e.Price }).OrderBy(x => x.Id).ToList();
+
+#if !NET10_0_OR_GREATER
+    // EF Core 9 writes through a view; EF Core 10 and later reject it.
+    public static object GadgetNamesOfViewDeleted(DiffDb db)
+    {
+        using var transaction = db.Database.BeginTransaction();
+        try
+        {
+            var deleted = db.GadgetNames.Where(v => v.Quantity == 0).ExecuteDelete();
+            return new { Deleted = deleted, Left = db.Gadgets.AsNoTracking().Count() };
+        }
+        finally
+        {
+            transaction.Rollback();
+        }
+    }
+#endif
+}

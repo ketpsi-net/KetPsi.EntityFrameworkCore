@@ -658,9 +658,13 @@ use(count.Value, posts.Value, blog.Value);
   - Not supported yet: a whole complex struct as a projected value (`Select(c => c.Balance)`; select its members),
     aggregates of complex members inside `GroupBy` (`g.Sum(c => c.Balance.Amount)`, KP2011), complex equality
     (`c.Home == address`, KP2002), and complex types of derived types of a hierarchy.
+- Entities not mapped to a table are read as EF Core reads them: from the view of `ToView` (keyless or not; it wins
+  over a table mapped too), the SQL of `ToSqlQuery` (a derived table), and the parameterless table-valued function of
+  `ToFunction` (`[dbo].[Fn]()`); a function with parameters, queried through `FromExpression`, is not supported.
+  `ExecuteUpdate` and `ExecuteDelete` can't write SQL or a function, as EF Core can't, nor a view from EF Core 10 on,
+  as EF Core 10 rejects it (EF Core 9 writes through it, and so does KetPsi there).
 - Not supported yet: converters on class types other than `string` and `byte[]`, on a non-generic
-  `Property("Name")`, and in `DefaultTypeMapping` for `SqlQuery` (KP3002);
-  entities not mapped to a table (views count as unsupported). `SqlQuery<T>` applies no
+  `Property("Name")`, and in `DefaultTypeMapping` for `SqlQuery` (KP3002). `SqlQuery<T>` applies no
   converters, so a result or property only a converter can store is KP1004.
 - Query filters (`HasQueryFilter`) are translated at build time with the same predicate rules (KP3005 otherwise) and
   always apply unless `IgnoreQueryFilters()` is used. Values read from the context (for example a tenant id field)

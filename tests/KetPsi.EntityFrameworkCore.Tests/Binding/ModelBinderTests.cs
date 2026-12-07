@@ -179,8 +179,25 @@ public sealed class ModelBinderTests
     }
 
     [Fact]
-    public void GetEntity_MappedToView_Throws()
-        => Assert.Throws<NotSupportedException>(Bind<ViewContext, Product>);
+    public void GetEntity_MappedToView_ReadsTheView()
+    {
+        var entity = Bind<ViewContext, Product>();
+
+        Assert.Equal("ProductsView", entity.Table);
+        Assert.Null(entity.Source);
+        Assert.True(entity.IsView);
+    }
+
+    [Fact]
+    public void GetEntity_MappedToSql_ReadsTheSql_AndAFunction_ItsCall()
+    {
+        var sql = Bind<SqlQueryContext, Product>();
+        var function = Bind<FunctionContext, Product>();
+
+        Assert.Equal("(\nSELECT * FROM Products WHERE Price > 1\n)", sql.Source);
+        Assert.Equal("[dbo].[CheapProducts]()", function.Source);
+        Assert.False(sql.IsView);
+    }
 
     [Fact]
     public void GetEntity_NullArguments_Throw()

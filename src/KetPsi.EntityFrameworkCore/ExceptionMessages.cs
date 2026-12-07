@@ -27,7 +27,16 @@ internal static class ExceptionMessages
         "The type '{0}' is not an entity type in the EF Core model.";
 
     public const string EntityNotMappedToTable =
-        "The entity type '{0}' is not mapped to a table. KetPsi.EntityFrameworkCore only queries entities mapped to a table.";
+        "The entity type '{0}' is not mapped to a table, a view, SQL or a table-valued function, so there is nothing to query, as in EF Core.";
+
+    public const string FunctionWithParameters =
+        "The entity type '{0}' is mapped to the table-valued function '{1}', which takes parameters: query it with FromExpression, which only EF Core runs, as KetPsi.EntityFrameworkCore reads parameterless functions only.";
+
+    public const string WriteOfView =
+        "'ExecuteUpdate' or 'ExecuteDelete' was called on entity type '{0}', but that entity type is not mapped to a table.";
+
+    public const string WriteOfQueryMappedEntity =
+        "ExecuteUpdate and ExecuteDelete can't write '{0}', which is mapped to SQL or a table-valued function rather than a table, as EF Core can't either.";
 
     public const string DiscriminatorNotMatched =
         "Unable to materialize entity instance of type '{0}'. No discriminators matched the discriminator value '{1}'.";
