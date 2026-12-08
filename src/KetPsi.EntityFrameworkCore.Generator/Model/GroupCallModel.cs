@@ -12,6 +12,7 @@ namespace KetPsi.EntityFrameworkCore.Generator.Model;
 /// <param name="ReaderCode">For a <c>Select</c> or a result selector, the reader lambda over the values.</param>
 /// <param name="CaptureCount">How many captured values the code reads from <c>captures</c>.</param>
 /// <param name="CaptureParameter">The interceptor parameter whose expression tree holds the captured values.</param>
+/// <param name="Collections">For a <c>Select</c> on groups that reads their rows, the construction of each collection of rows.</param>
 internal sealed record GroupCallModel(
     GroupCallKind Kind,
     GroupByModel? GroupBy = null,
@@ -20,7 +21,8 @@ internal sealed record GroupCallModel(
     string? TemplateCode = null,
     string? ReaderCode = null,
     int CaptureCount = 0,
-    string? CaptureParameter = null);
+    string? CaptureParameter = null,
+    EquatableArray<string> Collections = default);
 
 internal enum GroupCallKind
 {

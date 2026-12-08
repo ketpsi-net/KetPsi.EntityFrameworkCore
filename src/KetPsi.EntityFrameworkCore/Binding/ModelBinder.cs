@@ -63,11 +63,9 @@ internal static class ModelBinder
         }
 
         // An abstract type of a table-per-concrete-type mapping has no table: its rows are in its derived types' tables.
+        // An entity mapped to SQL, a table-valued function or a view is read from it, as EF Core queries it.
         var byTable = strategy != HierarchyStrategy.Tph;
-        var table = entityType.GetTableName()
-            ?? (byTable ? "" : throw new NotSupportedException(Format(ExceptionMessages.EntityNotMappedToTable, clrType)));
-        var schema = entityType.GetSchema();
-        var storeObject = StoreObjectIdentifier.Table(table, schema);
+        var (table, schema, storeObject, source, isView) = QuerySource(entityType, byTable);
 
         // The entity's properties, inherited ones included, then those of the types derived from it, whose columns its
         // rows can have; a property of two sibling types can have a column of its own each, such as Dog_Color. With a
@@ -180,7 +178,51 @@ internal static class ModelBinder
             hierarchy,
             nested,
             isOwned: entityType.IsOwned(),
-            json: json);
+            json: json,
+            source: source,
+            isView: isView);
+    }
+
+    /// <summary>
+    /// Where EF Core reads the entity's rows from, in its order: the SQL of <c>ToSqlQuery</c>, the table-valued function
+    /// of <c>ToFunction</c>, the view of <c>ToView</c>, or the table; with the store object its columns are named in, and,
+    /// for SQL or a function, the source a query selects from instead of a table.
+    /// </summary>
+    private static (string Table, string? Schema, StoreObjectIdentifier StoreObject, string? Source, bool IsView) QuerySource(IEntityType entityType, bool byTable)
+    {
+        if (entityType.GetSqlQuery() is { } sql)
+        {
+            return ("", null, StoreObjectIdentifier.SqlQuery(entityType), "(\n" + sql + "\n)", false);
+        }
+
+        if (entityType.GetFunctionName() is { } functionName)
+        {
+            // A function with parameters is queried through FromExpression, which only EF Core can run.
+            var function = entityType.Model.FindDbFunction(functionName);
+            if (function is null || function.Parameters.Count > 0)
+            {
+                throw new NotSupportedException(Format(ExceptionMessages.FunctionWithParameters, entityType.ClrType, functionName));
+            }
+
+            var name = "[" + (function.Schema ?? "dbo").Replace("]", "]]", StringComparison.Ordinal) + "].["
+                + function.Name.Replace("]", "]]", StringComparison.Ordinal) + "]()";
+            return (function.Name, function.Schema, StoreObjectIdentifier.DbFunction(functionName), name, false);
+        }
+
+        // An entity mapped to a view and a table is queried from the view and saved to the table, as in EF Core.
+        if (entityType.GetViewName() is { } view)
+        {
+            return (view, entityType.GetViewSchema(), StoreObjectIdentifier.View(view, entityType.GetViewSchema()), null, entityType.GetTableName() is null);
+        }
+
+        if (entityType.GetTableName() is { } table)
+        {
+            return (table, entityType.GetSchema(), StoreObjectIdentifier.Table(table, entityType.GetSchema()), null, false);
+        }
+
+        return byTable
+            ? ("", entityType.GetSchema(), StoreObjectIdentifier.Table("", entityType.GetSchema()), null, false)
+            : throw new NotSupportedException(Format(ExceptionMessages.EntityNotMappedToTable, entityType.ClrType));
     }
 
     /// <summary>

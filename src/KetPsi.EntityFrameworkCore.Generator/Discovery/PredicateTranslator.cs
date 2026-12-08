@@ -192,10 +192,15 @@ internal sealed class PredicateTranslator
     /// </summary>
     /// <exception cref="TranslationException">The value cannot be translated; the projection computes it in C# instead.</exception>
     public static string TranslateProjectedValue(
-        ExpressionSyntax expression, IParameterSymbol parameter, SemanticModel model, List<string> valueSlots, CancellationToken cancellationToken)
+        ExpressionSyntax expression,
+        IParameterSymbol parameter,
+        SemanticModel model,
+        List<string> valueSlots,
+        CancellationToken cancellationToken,
+        Func<ExpressionSyntax, PredicateOperand?>? operands = null)
     {
         var translator = new PredicateTranslator(
-            model, parameter, readValue: null, operands: null, valueSlots, allowNavigations: true, cancellationToken)
+            model, parameter, readValue: null, operands, valueSlots, allowNavigations: operands is null, cancellationToken)
         {
             _valuesFromCaptures = true,
         };
@@ -203,11 +208,27 @@ internal sealed class PredicateTranslator
     }
 
     /// <summary>
+    /// Translates a value computed from each element of a group, such as the selector of <c>g.Sum(x =&gt; x.Price * n)</c>,
+    /// whose values <paramref name="readValue"/> reads, appended to <paramref name="valueSlots"/>.
+    /// </summary>
+    /// <exception cref="TranslationException">The value cannot be translated.</exception>
+    public static string TranslateGroupedValue(
+        ExpressionSyntax expression,
+        IParameterSymbol parameter,
+        SemanticModel model,
+        Func<ExpressionSyntax, string> readValue,
+        List<string> valueSlots,
+        CancellationToken cancellationToken)
+        => new PredicateTranslator(model, parameter, readValue, operands: null, valueSlots, allowNavigations: true, cancellationToken)
+            .TranslateValue(StripParentheses(expression));
+
+    /// <summary>
     /// Translates the value lambda of a <c>SetProperty</c> of EF Core 10's setters builder, such as
     /// <c>o =&gt; o.Quantity + 1</c>, into a value template; its values are computed from the variables it captures.
     /// </summary>
     /// <exception cref="TranslationException">The value cannot be translated.</exception>
-    public static PredicateModel TranslateSetterValue(LambdaExpressionSyntax lambda, SemanticModel model, CancellationToken cancellationToken)
+    public static PredicateModel TranslateSetterValue(
+        LambdaExpressionSyntax lambda, SemanticModel model, CancellationToken cancellationToken, Func<ExpressionSyntax, PredicateOperand?>? operands = null)
     {
         var parameterSyntax = lambda switch
         {
@@ -224,7 +245,7 @@ internal sealed class PredicateTranslator
         }
 
         var translator = new PredicateTranslator(
-            model, parameter, readValue: null, operands: null, valueSlots: null, allowNavigations: true, cancellationToken)
+            model, parameter, readValue: null, operands, valueSlots: null, allowNavigations: operands is null, cancellationToken)
         {
             _valuesFromCaptures = true,
         };
@@ -503,6 +524,12 @@ internal sealed class PredicateTranslator
                 var pattern = TranslateValue(like.Arguments[2].Value);
                 var escape = like.Arguments.Length == 4 ? ", " + TranslateValue(like.Arguments[3].Value) : "";
                 return $"new {Templates}.LikeTemplate({matched}, {pattern}{escape})";
+            }
+
+            // EF.Functions.IsDate, IsNumeric and the full-text Contains and FreeText are conditions.
+            if (method.Name is "IsDate" or "IsNumeric" or "Contains" or "FreeText" && operation is not null && DateOrMathFunction(operation) is { } test)
+            {
+                return $"new {Templates}.BooleanValueTemplate({test})";
             }
 
             throw Fail(DiagnosticDescriptors.DbFunctionsNotSupported, invocation);
@@ -1137,6 +1164,18 @@ internal sealed class PredicateTranslator
                 when DateKind(method.ContainingType) == KindDateOnly:
                 return Function("DateFromDateTime", date[0].Value);
 
+            // Math.Max and Math.Min are GREATEST and LEAST from EF Core 11 on; EF Core 9 and 10 don't translate them.
+            case IInvocationOperation { Instance: null, TargetMethod: { Name: "Max" or "Min" } extreme, Arguments: { Length: 2 } pair }
+                when extreme.ContainingType is { Name: "Math", ContainingNamespace.Name: "System" } && IsNumber(pair[0].Value.Type)
+                    && EntityFrameworkMajor() >= 11:
+                return Function(extreme.Name == "Max" ? "Greatest" : "Least", pair[0].Value, pair[1].Value);
+
+            // The SQL Server functions of EF.Functions, as EF Core translates them.
+            case IInvocationOperation { TargetMethod: var server, Arguments: var serverArguments } when IsDbFunction(server)
+                && server.Name is "DateFromParts" or "DateTimeFromParts" or "DateTime2FromParts" or "DateTimeOffsetFromParts" or "SmallDateTimeFromParts"
+                    or "TimeFromParts" or "DataLength" or "IsDate" or "IsNumeric" or "Collate" or "Random" or "AtTimeZone" or "Contains" or "FreeText":
+                return Function(server.Name == "Contains" ? "FullTextContains" : server.Name, [.. serverArguments.Skip(1).Select(static a => a.Value)]);
+
             case IInvocationOperation { Instance: null, TargetMethod: var method, Arguments: var arguments } when IsMathType(method.ContainingType):
                 // Overloads of numbers only: one with MidpointRounding is evaluated by EF Core on the client.
                 if (!method.Parameters.All(static p => IsNumber(p.Type)))
@@ -1181,6 +1220,13 @@ internal sealed class PredicateTranslator
         { Name: "DateTimeOffset", ContainingNamespace.Name: "System" } => KindOffset,
         _ => null,
     };
+
+    private static bool IsDbFunction(IMethodSymbol method)
+        => (method.ReducedFrom ?? method).Parameters.FirstOrDefault()?.Type.ToDisplayString() == DbFunctions;
+
+    // The major version of the EF Core the compilation references, which decides what EF Core itself translates.
+    private int EntityFrameworkMajor()
+        => _model.Compilation.ReferencedAssemblyNames.FirstOrDefault(static a => a.Name == "Microsoft.EntityFrameworkCore")?.Version.Major ?? 0;
 
     private static bool IsMathType(INamedTypeSymbol type)
         => type.SpecialType == SpecialType.System_Decimal || type is { Name: "Math", ContainingNamespace.Name: "System" };
@@ -1748,9 +1794,14 @@ internal sealed class PredicateTranslator
     // The prefix of a name of the row a number of collection conditions out.
     private static string Outer(int depth) => depth == 0 ? "" : new string('^', depth);
 
-    // A value that reads the row, or the database's clock, which EF Core reads in SQL rather than when the query is built.
+    // A value that reads the row, the database's clock or an EF.Functions function, which EF Core computes in SQL rather
+    // than when the query is built.
     private bool ReferencesParameter(SyntaxNode node)
-        => node.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(IsParameter) || ReadsClock(node);
+        => node.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(IsParameter) || ReadsClock(node) || CallsDbFunction(node);
+
+    private bool CallsDbFunction(SyntaxNode node)
+        => node.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>()
+            .Any(call => _model.GetSymbolInfo(call, _cancellationToken).Symbol is IMethodSymbol method && IsDbFunction(method));
 
     // DateTime.Now, UtcNow or Today: GETDATE() and the like, as EF Core writes them.
     private bool ReadsClock(SyntaxNode node)

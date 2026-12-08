@@ -1,4 +1,5 @@
 using Testcontainers.MsSql;
+using Microsoft.EntityFrameworkCore;
 
 [assembly: AssemblyFixture(typeof(KetPsi.EntityFrameworkCore.Differential.Tests.SqlServerFixture))]
 
@@ -22,6 +23,9 @@ public sealed class SqlServerFixture : IAsyncLifetime
 
         await using var db = new DiffDb(ConnectionString, Tenant);
         await db.Database.EnsureCreatedAsync();
+        await db.Database.ExecuteSqlRawAsync("CREATE VIEW diff.GadgetNames AS SELECT Id, Name, Quantity FROM diff.Gadgets");
+        await db.Database.ExecuteSqlRawAsync("CREATE VIEW diff.GadgetStats AS SELECT Name, Quantity FROM diff.Gadgets");
+        await db.Database.ExecuteSqlRawAsync("CREATE FUNCTION dbo.ActiveGadgets() RETURNS TABLE AS RETURN SELECT Id, Name FROM diff.Gadgets WHERE IsActive = 1");
         db.Authors.AddRange(SeedData.Authors());
         foreach (var blog in SeedData.Blogs())
         {
@@ -36,6 +40,7 @@ public sealed class SqlServerFixture : IAsyncLifetime
         db.TicketNotes.AddRange(SeedData.TicketNotes());
         db.GadgetCategories.AddRange(SeedData.GadgetCategories());
         db.Gadgets.AddRange(SeedData.Gadgets());
+        db.Accessories.AddRange(SeedData.Accessories());
         db.Shelters.AddRange(SeedData.Shelters());
         var labels = SeedData.Labels().ToDictionary(static l => l.Id);
         db.Labels.AddRange(labels.Values);

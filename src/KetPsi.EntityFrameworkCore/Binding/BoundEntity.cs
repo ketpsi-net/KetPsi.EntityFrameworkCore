@@ -14,6 +14,7 @@ internal sealed class BoundEntity
     private readonly Dictionary<string, BoundNavigation> _navigationsByName;
     private readonly Dictionary<string, BoundSkipNavigation> _skipNavigationsByName;
     private readonly ConcurrentDictionary<PredicateTemplate, BoundPredicate> _predicates = new();
+    private readonly ConcurrentDictionary<PredicateTemplate, BoundPredicate> _filters = new();
     private readonly ConcurrentDictionary<ValueTemplate, BoundValue> _values = new();
     private readonly ConcurrentDictionary<IReadOnlyList<string>, int[]> _ordinals = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<(IReadOnlyList<string> Names, BoundConcreteType Type), int[]> _typeOrdinals = new(NamesAndTypeComparer.Instance);
@@ -37,8 +38,12 @@ internal sealed class BoundEntity
         IReadOnlyList<BoundNested>? nested = null,
         IReadOnlyList<BoundProperty>? presence = null,
         bool isOwned = false,
-        IReadOnlyList<BoundJson>? json = null)
+        IReadOnlyList<BoundJson>? json = null,
+        string? source = null,
+        bool isView = false)
     {
+        Source = source;
+        IsView = isView;
         ClrType = clrType;
         Table = table;
         Schema = schema;
@@ -185,6 +190,19 @@ internal sealed class BoundEntity
         throw new InvalidOperationException(
             string.Format(CultureInfo.InvariantCulture, ExceptionMessages.NavigationNotFound, ClrType, navigationName));
     }
+
+    /// <summary>
+    /// What a query selects the entity's rows from instead of its table: the SQL of <c>ToSqlQuery</c> in parentheses, or
+    /// the call of the table-valued function of <c>ToFunction</c>; <see langword="null"/> for a table or a view.
+    /// </summary>
+    public string? Source { get; }
+
+    /// <summary>Whether the entity is mapped to a view and to no table.</summary>
+    public bool IsView { get; }
+
+    /// <summary>The navigation named <paramref name="navigationName"/> of the entity itself, or <see langword="null"/>.</summary>
+    public BoundNavigation? FindNavigation(string navigationName)
+        => _navigationsByName.TryGetValue(navigationName, out var navigation) ? navigation : null;
 
     /// <summary>The complex or owned object at <paramref name="path"/> in the entity's row, such as <c>Home</c>, or <see langword="null"/>.</summary>
     public BoundNested? FindNested(string path) => _nestedByPath.TryGetValue(path, out var nested) ? nested : null;
@@ -345,6 +363,57 @@ internal sealed class BoundEntity
     }
 
     /// <summary>Binds <paramref name="template"/> against this entity, once per template instance.</summary>
+    /// <summary>
+    /// Binds a query filter, whose names can read through reference navigations, such as <c>Blog.IsDeleted</c>, as EF
+    /// Core expands them: each is a property <see cref="BoundProperty.Through"/> the navigation. A required navigation is
+    /// an inner join in EF Core, so a row whose target is missing or filtered out is filtered out too.
+    /// </summary>
+    /// <param name="template">The filter.</param>
+    /// <param name="bind">Binds the target entity of a navigation.</param>
+    public BoundPredicate BindFilter(PredicateTemplate template, Func<Type, BoundEntity> bind)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        ArgumentNullException.ThrowIfNull(bind);
+
+        return _filters.GetOrAdd(template, t =>
+        {
+            var required = new List<BoundNavigation>();
+            var bound = PredicateBinder.Bind(t, name => ResolveThrough(name, bind, required), ClrType);
+            foreach (var navigation in required.Distinct())
+            {
+                bound = new BoundAnd(bound, new BoundNullCheck(ResolveThrough(navigation.Name, bind, required: null), IsNull: false));
+            }
+
+            return bound;
+        });
+    }
+
+    // A property of the entity, or one read through its reference navigations; the navigation itself reads its target's key.
+    private BoundProperty ResolveThrough(string name, Func<Type, BoundEntity> bind, List<BoundNavigation>? required)
+    {
+        if (HasProperty(name) || name == KeyName)
+        {
+            return GetProperty(name);
+        }
+
+        var dot = name.IndexOf('.', StringComparison.Ordinal);
+        if (FindNavigation(dot < 0 ? name : name[..dot]) is not { IsCollection: false } navigation)
+        {
+            return GetProperty(name);
+        }
+
+        if (navigation.IsRequired)
+        {
+            required?.Add(navigation);
+        }
+
+        var target = bind(navigation.TargetClrType);
+        var read = dot < 0
+            ? target.PrimaryKey is { Count: > 0 } key ? key[0] : throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.LeftJoinKeyless, target.ClrType))
+            : target.ResolveThrough(name[(dot + 1)..], bind, required: null);
+        return read with { Name = name, IsNullable = true, Through = new BoundReference(navigation, target, read) };
+    }
+
     public BoundPredicate BindPredicate(PredicateTemplate template)
     {
         ArgumentNullException.ThrowIfNull(template);

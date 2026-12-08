@@ -483,6 +483,21 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
 
     public DbSet<BankPayment> BankPayments => Set<BankPayment>();
 
+    /// <summary>Gadgets read from a view, which the fixture creates.</summary>
+    public DbSet<GadgetName> GadgetNames => Set<GadgetName>();
+
+    /// <summary>Gadgets read from SQL of their own.</summary>
+    public DbSet<ExpensiveGadget> ExpensiveGadgets => Set<ExpensiveGadget>();
+
+    /// <summary>Gadgets read from a table-valued function, which the fixture creates.</summary>
+    public DbSet<ActiveGadget> ActiveGadgets => Set<ActiveGadget>();
+
+    /// <summary>Keyless rows of a view.</summary>
+    public DbSet<GadgetStat> GadgetStats => Set<GadgetStat>();
+
+    /// <summary>Accessories, whose query filter reads through a required and an optional navigation.</summary>
+    public DbSet<Accessory> Accessories => Set<Accessory>();
+
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         optionsBuilder.UseSqlServer(connectionString);
@@ -664,6 +679,32 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             i.Property(x => x.Number).HasMaxLength(10);
             i.HasMany(x => x.Payments).WithOne(x => x.Invoice).HasForeignKey(x => x.InvoiceId);
         });
+        // Entities not mapped to a table: a view, SQL and a table-valued function, read as EF Core reads them.
+        modelBuilder.Entity<GadgetName>().ToView("GadgetNames", "diff");
+        modelBuilder.Entity<ExpensiveGadget>(e =>
+        {
+            e.ToTable((string?)null);
+            e.ToSqlQuery("SELECT Id, Name, Price FROM diff.Gadgets WHERE Price > 9");
+            e.Property(x => x.Price).HasPrecision(18, 2);
+        });
+        modelBuilder.Entity<ActiveGadget>(a =>
+        {
+            a.ToTable((string?)null);
+            a.ToFunction("ActiveGadgets");
+        });
+        modelBuilder.Entity<GadgetStat>().HasNoKey().ToView("GadgetStats", "diff");
+
+        // A query filter through navigations: a required one, which drops the rows whose gadget it filters out, and an
+        // optional one to a filtered entity, which reads null for a hidden category.
+        modelBuilder.Entity<Accessory>(a =>
+        {
+            a.ToTable("Accessories", "diff");
+            a.Property(x => x.Id).ValueGeneratedNever();
+            a.HasOne(x => x.Gadget).WithMany().HasForeignKey(x => x.GadgetId).IsRequired();
+            a.HasOne(x => x.Category).WithMany().HasForeignKey(x => x.CategoryId).OnDelete(DeleteBehavior.NoAction);
+            a.HasQueryFilter(x => x.Gadget.Quantity > 0 && (x.Category == null || x.Category.Name != "Toys"));
+        });
+
         modelBuilder.Entity<Payment>(p =>
         {
             p.UseTpcMappingStrategy();
@@ -871,6 +912,58 @@ public class BankPayment : Payment
 public sealed class WirePayment : BankPayment
 {
     public string Swift { get; set; } = "";
+}
+
+/// <summary>A gadget's name and quantity, read from a view.</summary>
+public sealed class GadgetName
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public int Quantity { get; set; }
+}
+
+/// <summary>A gadget above a price, read from SQL.</summary>
+public sealed class ExpensiveGadget
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public decimal Price { get; set; }
+}
+
+/// <summary>An active gadget, read from a table-valued function.</summary>
+public sealed class ActiveGadget
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+}
+
+/// <summary>An accessory of a gadget, in a category or not.</summary>
+public sealed class Accessory
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public int GadgetId { get; set; }
+
+    public Gadget Gadget { get; set; } = null!;
+
+    public int? CategoryId { get; set; }
+
+    public GadgetCategory? Category { get; set; }
+}
+
+/// <summary>A keyless row of a view.</summary>
+public sealed class GadgetStat
+{
+    public string Name { get; set; } = "";
+
+    public int Quantity { get; set; }
 }
 
 public sealed class CommandCounter : DbCommandInterceptor

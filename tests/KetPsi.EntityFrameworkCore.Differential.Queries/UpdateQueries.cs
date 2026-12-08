@@ -90,7 +90,60 @@ public static partial class Queries
         }
     }
 
+    // ExecuteUpdate after Select and Join sets the entities the projection selects, through its members, as EF Core does;
+    // a setter of a referenced entity updates that entity's table.
+    public static object UpdateGadgetsThroughProjection(DiffDb db)
+        => UpdatedWithCategories(db, () => db.Gadgets.Select(g => new { g, g.Category })
+            .Where(x => x.Category.Name.StartsWith("G"))
+            .ExecuteUpdate(s => s.SetProperty(x => x.g.Note, x => x.Category.Name).SetProperty(x => x.g.Quantity, x => x.g.Quantity + 1)));
+
+    public static object UpdateCategoriesThroughProjection(DiffDb db, string suffix)
+        => UpdatedWithCategories(db, () => db.Gadgets.Where(g => g.Quantity > 2).Select(g => g.Category).ExecuteUpdate(s => s.SetProperty(c => c.Name, c => c.Name + suffix)));
+
+    public static object UpdateCategoriesFromGadgets(DiffDb db)
+        => UpdatedWithCategories(db, () => db.Gadgets.Select(g => new { g, g.Category }).Where(x => x.g.Id == 3)
+            .ExecuteUpdate(s => s.SetProperty(x => x.Category.Prefix, x => x.g.Code)));
+
+    public static object UpdateGadgetsThroughJoin(DiffDb db)
+        => UpdatedWithCategories(db, () => db.Gadgets.Join(db.GadgetCategories, g => g.CategoryId, c => c.Id, (g, c) => new { g, c })
+            .ExecuteUpdate(s => s.SetProperty(x => x.g.Code, x => x.c.Prefix)));
+
+    public static object UpdateCategoriesThroughJoin(DiffDb db)
+        => UpdatedWithCategories(db, () => db.Gadgets.Join(db.GadgetCategories, g => g.CategoryId, c => c.Id, (g, c) => new { g, c })
+            .Where(x => x.g.Quantity > 5)
+            .ExecuteUpdate(s => s.SetProperty(x => x.c.Prefix, "J")));
+
+    public static Task<object> UpdateGadgetsThroughJoinAsync(DiffDb db)
+        => UpdatedWithCategoriesAsync(db, () => db.Gadgets.Join(db.GadgetCategories, g => g.CategoryId, c => c.Id, (g, c) => new { g, c })
+            .Where(x => x.c.Name == "Books")
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.g.Name, "joined")));
+
+    // ExecuteDelete after Select of an entity deletes that entity's rows; the gadgets of a deleted category cascade.
+    public static object DeleteCategoriesThroughProjection(DiffDb db)
+        => UpdatedWithCategories(db, () => db.Gadgets.Where(g => g.Quantity > 10).Select(g => g.Category).ExecuteDelete());
+
+    public static Task<object> DeleteCategoriesThroughProjectionAsync(DiffDb db)
+        => UpdatedWithCategoriesAsync(db, () => db.Gadgets.Where(g => g.Name == "Zork").Select(g => g.Category).ExecuteDeleteAsync());
+
 #if NET10_0_OR_GREATER
+    // EF Core 10 and later set a property through a reference navigation, which EF Core 9 can't translate.
+    public static object UpdateCategoriesThroughNavigation(DiffDb db)
+        => UpdatedWithCategories(db, () => db.Gadgets.Where(g => g.Quantity > 2).ExecuteUpdate(s => s.SetProperty(g => g.Category.Prefix, g => g.Name)));
+
+    public static object UpdateAuthorsThroughNavigation(DiffDb db)
+    {
+        using var transaction = db.Database.BeginTransaction();
+        try
+        {
+            var updated = db.Blogs.Where(b => b.Rating > 1).ExecuteUpdate(s => s.SetProperty(b => b.Author!.Name, b => b.Name));
+            return new { Updated = updated, Authors = db.Authors.AsNoTracking().OrderBy(a => a.Id).ToList() };
+        }
+        finally
+        {
+            transaction.Rollback();
+        }
+    }
+
     public static object UpdateGadgetsConditionally(DiffDb db, bool flag)
         => Updated(db, () => db.Gadgets.ExecuteUpdate(s =>
         {
@@ -101,6 +154,45 @@ public static partial class Queries
             }
         }));
 #endif
+
+    // The rows written, then every gadget and category, the hidden one included, as the statement left them.
+    private static object UpdatedWithCategories(DiffDb db, Func<int> write)
+    {
+        using var transaction = db.Database.BeginTransaction();
+        try
+        {
+            var written = write();
+            return new
+            {
+                Written = written,
+                Gadgets = db.Gadgets.AsNoTracking().OrderBy(g => g.Id).ToList(),
+                Categories = db.GadgetCategories.IgnoreQueryFilters().AsNoTracking().OrderBy(c => c.Id).ToList(),
+            };
+        }
+        finally
+        {
+            transaction.Rollback();
+        }
+    }
+
+    private static async Task<object> UpdatedWithCategoriesAsync(DiffDb db, Func<Task<int>> write)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        try
+        {
+            var written = await write();
+            return new
+            {
+                Written = written,
+                Gadgets = await db.Gadgets.AsNoTracking().OrderBy(g => g.Id).ToListAsync(),
+                Categories = await db.GadgetCategories.IgnoreQueryFilters().AsNoTracking().OrderBy(c => c.Id).ToListAsync(),
+            };
+        }
+        finally
+        {
+            await transaction.RollbackAsync();
+        }
+    }
 
     // The rows updated, then every gadget as the update left it.
     private static object Updated(DiffDb db, Func<int> update)

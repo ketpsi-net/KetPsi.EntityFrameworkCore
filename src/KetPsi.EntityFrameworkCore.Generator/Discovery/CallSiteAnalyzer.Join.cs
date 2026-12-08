@@ -617,7 +617,7 @@ internal static partial class CallSiteAnalyzer
     }
 
     /// <summary>The column path a resolved member chain reads and its type, or null when it reads an entity or past a column.</summary>
-    private static (string Path, ITypeSymbol Type)? ColumnOf(AliasedPath path)
+    internal static (string Path, ITypeSymbol Type)? ColumnOf(AliasedPath path)
     {
         if (path.Column is { } column)
         {

@@ -22,6 +22,17 @@ public sealed class ModelConfigurationDiagnosticsTests
     }
 
     [Fact]
+    public void FilterThroughANavigation_ReadsItsPath()
+    {
+        var run = GeneratorHost.Run(Source("modelBuilder.Entity<Blog>().HasQueryFilter(b => b.Author == null || b.Author.Id > 1);"));
+
+        Assert.Empty(run.Diagnostics);
+        var filters = run.Generated(QueryFilterEmitter.HintName);
+        Assert.Contains("NullCheckTemplate(\"Author\", isNull: true)", filters, StringComparison.Ordinal);
+        Assert.Contains("\"Author.Id\"", filters, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void FilterWithUnsupportedShape_ReportsTranslatorDiagnostic()
     {
         var run = GeneratorHost.Run(Source("modelBuilder.Entity<Blog>().HasQueryFilter(b => b.Name.PadLeft(3) == \"a\");"));

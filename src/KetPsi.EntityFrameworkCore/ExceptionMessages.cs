@@ -27,7 +27,19 @@ internal static class ExceptionMessages
         "The type '{0}' is not an entity type in the EF Core model.";
 
     public const string EntityNotMappedToTable =
-        "The entity type '{0}' is not mapped to a table. KetPsi.EntityFrameworkCore only queries entities mapped to a table.";
+        "The entity type '{0}' is not mapped to a table, a view, SQL or a table-valued function, so there is nothing to query, as in EF Core.";
+
+    public const string FunctionWithParameters =
+        "The entity type '{0}' is mapped to the table-valued function '{1}', which takes parameters: query it with FromExpression, which only EF Core runs, as KetPsi.EntityFrameworkCore reads parameterless functions only.";
+
+    public const string QueryFilterCycle =
+        "The query filters read each other through navigations without end; EF Core rejects such a cycle too. Remove the navigation from one of the filters.";
+
+    public const string WriteOfView =
+        "'ExecuteUpdate' or 'ExecuteDelete' was called on entity type '{0}', but that entity type is not mapped to a table.";
+
+    public const string WriteOfQueryMappedEntity =
+        "ExecuteUpdate and ExecuteDelete can't write '{0}', which is mapped to SQL or a table-valued function rather than a table, as EF Core can't either.";
 
     public const string DiscriminatorNotMatched =
         "Unable to materialize entity instance of type '{0}'. No discriminators matched the discriminator value '{1}'.";
@@ -225,8 +237,17 @@ internal static class ExceptionMessages
     public const string FindValueTypeMismatch =
         "The key value at position {0} of the call to 'DbSet<{1}>.Find' was of type '{2}', which does not match the property type of '{3}'.";
 
-    public const string GroupRowsWithComputedKey =
-        "The groups of a GroupBy with a computed key cannot be returned yet; select their key and aggregates instead.";
+    public const string CollationNotConstant =
+        "EF.Functions.Collate needs a collation name, such as \"Latin1_General_CS_AS\", as SQL Server takes it as a name rather than a value.";
+
+    public const string UpdateOfSeveralTables =
+        "ExecuteUpdate can't set properties of more than one table in a statement, as in EF Core: set the properties of each entity, such as p => p.Title and p => p.Blog.Name, in an ExecuteUpdate of its own.";
+
+    public const string UpdateThroughNavigationOfJson =
+        "ExecuteUpdate can't set '{0}' of '{1}' through a navigation or a join, as it is stored as JSON: query '{1}' and set it there.";
+
+    public const string WriteThroughNavigationNotSupported =
+        "ExecuteUpdate and ExecuteDelete can't write '{0}' through a navigation, a join or a projection, as it is keyless or mapped to several tables: query '{0}' and write it there.";
 
     public const string UpdateWithoutSetters =
         "An ExecuteUpdate call must set at least one property, as in EF Core.";

@@ -71,6 +71,13 @@ internal sealed class SqlBuilder
     private bool _readsFirstColumn;
     private SelectState? _state;
 
+    // While an aggregate of a group is rendered, navigations are joined with LEFT JOIN, required ones included.
+    private bool _leftJoinsOnly;
+
+    // How deep the filters read through navigations, which filters that read each other would make endless.
+    private const int MaxThroughDepth = 16;
+    private int _throughDepth;
+
     // Whether the predicate or value being rendered reads the queried entity's paths, so a related collection can be
     // queried through them.
     private bool _readsCollections;
@@ -332,6 +339,10 @@ internal sealed class SqlBuilder
     /// </param>
     /// <param name="filtersFor">The query filters to apply to an entity, already resolved against the context.</param>
     /// <param name="bindEntity">Binds the target entity of a navigation the chain reads through.</param>
+    /// <param name="deletedPath">
+    /// The path of the entity whose rows are deleted, such as <c>"Blog"</c> after <c>Select(p =&gt; p.Blog)</c>; the
+    /// queried entity when empty.
+    /// </param>
     /// <exception cref="NotSupportedException">The chain pages a keyless entity, whose rows the subquery cannot name.</exception>
     public static SqlStatement BuildDelete(
         BoundEntity entity,
@@ -339,7 +350,8 @@ internal sealed class SqlBuilder
         ISqlDialect dialect,
         IncludeTree? includes,
         Func<BoundEntity, IReadOnlyList<ResolvedQueryFilter>> filtersFor,
-        Func<Type, BoundEntity>? bindEntity = null)
+        Func<Type, BoundEntity>? bindEntity = null,
+        string deletedPath = RootPath)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(tail);
@@ -349,7 +361,7 @@ internal sealed class SqlBuilder
         var builder = new SqlBuilder(entity, dialect, filtersFor(entity), filtersFor, bindEntity, includes);
         builder.ApplyChain(tail);
 
-        return new SqlStatement(builder.FinishDelete(), builder._parameters);
+        return new SqlStatement(builder.FinishDelete(deletedPath), builder._parameters);
     }
 
     private static IReadOnlyList<ResolvedQueryFilter> NoFilters(BoundEntity entity) => [];
@@ -481,8 +493,6 @@ internal sealed class SqlBuilder
                 WrapIf(State.Limit is not null || State.Distinct);
                 State.Limit = AddParameter(take.Count, property: null);
                 break;
-            case ProjectionNode when State.Keys is not null && State.Keys.Any(static k => k.Column.IsComputed):
-                throw new NotSupportedException(ExceptionMessages.GroupRowsWithComputedKey);
             case ProjectionNode projection when State.Keys is not null:
                 // The groups themselves: EF Core reads each row's key and element ordered by the key, and groups them in
                 // memory. Groups filtered or ordered by an aggregate can only be selected from.
@@ -491,9 +501,11 @@ internal sealed class SqlBuilder
                     throw new NotSupportedException(ExceptionMessages.GroupRowsAfterGroupOperators);
                 }
 
+                // A computed key is read as it is grouped by: its expression, or its column of the derived table.
                 State.Ordering.AddRange(State.Keys.Select(static k => new Ordering(k.Column, Descending: false)));
+                var keyColumns = State.Keys.Select(static k => k.Column).ToList();
                 State.Keys = null;
-                State.Pending = new Projection(projection.Columns, projection.EntityPaths, [], []);
+                State.Pending = new Projection(projection.Columns, projection.EntityPaths, [], [], KeyColumns: keyColumns);
                 break;
             case ProjectionNode projection:
                 // Distinct entity rows are made distinct before they are projected. A projection not selected yet is
@@ -521,9 +533,18 @@ internal sealed class SqlBuilder
                 EnsureNotProjected();
                 WrapIf(State.HasPaging || State.Distinct);
                 State.Ordering.Clear();
-                State.Keys = [.. group.KeyPaths.Select((path, i) => group.KeyValues?[i] is { } computed
+                var groupKeys = group.KeyPaths.Select((path, i) => group.KeyValues?[i] is { } computed
                     ? ComputedKey(computed, group.KeySlots)
-                    : ResolveKey(path))];
+                    : ResolveKey(path)).ToList();
+
+                // SQL Server can't group by a constant or a subquery, such as a collection's count: EF Core computes the
+                // keys in a derived table first, and groups by its columns.
+                if (group.KeyValues?.Any(static v => v is not null && !ReadsTheRow(v)) == true || groupKeys.Exists(static k => IsSubquery(k.Column)))
+                {
+                    groupKeys = KeysOfDerivedTable(groupKeys);
+                }
+
+                State.Keys = groupKeys;
                 break;
             case HavingNode having:
                 EnsureGroupsNotPaged();
@@ -659,7 +680,7 @@ internal sealed class SqlBuilder
         }
 
         var filters = _filtersFor(inner)
-            .Select(filter => RenderPredicate(inner.BindPredicate(filter.Predicate), filter.Values, negated: false, alias))
+            .Select(filter => RenderPredicate(BindFilter(inner, filter), filter.Values, negated: false, alias))
             .ToList();
         if (join.Kind == JoinKind.Cross)
         {
@@ -788,7 +809,7 @@ internal sealed class SqlBuilder
 
         foreach (var filter in _filtersFor(inner))
         {
-            predicates.Add(RenderPredicate(inner.BindPredicate(filter.Predicate), filter.Values, negated: false, alias));
+            predicates.Add(RenderPredicate(BindFilter(inner, filter), filter.Values, negated: false, alias));
         }
 
         if (predicates.Count > 0)
@@ -923,7 +944,12 @@ internal sealed class SqlBuilder
     {
         var value = RenderEntityValue(template, values);
         var type = value.ClrType ?? typeof(object);
-        var storeType = type == typeof(int) ? "int"
+        return new GroupKey(Computed(value.Sql), new BoundProperty(GroupValueName, GroupValueName, StoreTypeOf(type), value.IsNullable || value.IsNull, type, IsShadow: false));
+    }
+
+    // The SQL Server type of a computed value, as a parameter compared with it is typed.
+    private static string StoreTypeOf(Type type)
+        => type == typeof(int) ? "int"
             : type == typeof(long) ? "bigint"
             : type == typeof(short) ? "smallint"
             : type == typeof(byte) ? "tinyint"
@@ -936,7 +962,40 @@ internal sealed class SqlBuilder
             : type == typeof(TimeSpan) || type == typeof(TimeOnly) ? "time"
             : type == typeof(Guid) ? "uniqueidentifier"
             : "nvarchar(max)";
-        return new GroupKey(Computed(value.Sql), new BoundProperty(GroupValueName, GroupValueName, storeType, value.IsNullable || value.IsNull, type, IsShadow: false));
+
+    // Whether a value reads a column of the row, as a key SQL Server can group by must.
+    private static bool ReadsTheRow(ValueTemplate template)
+    {
+        var reads = false;
+        _ = Renamed(template, (name, depth) =>
+        {
+            reads |= depth == 0;
+            return name;
+        }, depth: 0);
+        return reads;
+    }
+
+    private static bool IsSubquery(SqlColumn column) => column.IsComputed && column.Sql.Contains("SELECT ", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Selects the rows' columns and the keys in a derived table, which the query then reads from, and returns the
+    /// keys as its columns: the grouping of EF Core for keys SQL Server can't group by themselves.
+    /// </summary>
+    private List<GroupKey> KeysOfDerivedTable(List<GroupKey> keys)
+    {
+        var inner = State;
+        List<SqlColumn> selected = [.. _entity.Properties.Select(p => RootColumn(p, inner.Alias))];
+        var first = selected.Count;
+        selected.AddRange(keys.Select(static k => k.Column with { Name = "Key" }));
+        var names = UniqueNames(selected);
+        var selectList = string.Join(
+            ", ", selected.Select((c, i) => names[i] == c.Name && !c.IsComputed && i < first ? c.Sql : c.Sql + " AS " + _dialect.QuoteIdentifier(names[i])));
+        var source = "(" + RenderSelect(inner, selectList, includeOrdering: false) + ")";
+        _state = new SelectState(source, NextAlias(), isDerived: true);
+        return [.. keys.Select((k, i) => k with
+        {
+            Column = new SqlColumn(State.Alias + "." + _dialect.QuoteIdentifier(names[first + i]), names[first + i], Converted: k.Column.Converted),
+        })];
     }
 
     private GroupKey ResolveKey(string path)
@@ -979,6 +1038,24 @@ internal sealed class SqlBuilder
                 var distinctLong = value.ValueType == AggregateValueType.Int64;
                 var distinct = _dialect.DistinctCount(Column(_entity.GetProperty(value.PropertyName!), State.Alias), distinctLong);
                 return (Computed(distinct), CountValue(distinctLong));
+
+            case GroupValueKind.Aggregate when value.Selector is { } selector:
+                // A navigation an aggregate reads through is joined so the group keeps rows without its target, as the
+                // correlated subquery of EF Core does.
+                _leftJoinsOnly = true;
+                SqlValue rendered;
+                try
+                {
+                    rendered = RenderEntityValue(selector, values);
+                }
+                finally
+                {
+                    _leftJoinsOnly = false;
+                }
+
+                var selectedType = rendered.ClrType ?? typeof(object);
+                var selected = new BoundProperty(GroupValueName, GroupValueName, StoreTypeOf(selectedType), IsNullable: true, selectedType, IsShadow: false);
+                return (Computed(_dialect.Aggregate(value.Function, rendered.IsNull ? "NULL" : rendered.Sql, value.ValueType)), AggregateValue(value, selected));
 
             case GroupValueKind.Aggregate:
                 var property = _entity.GetProperty(value.PropertyName!);
@@ -1069,7 +1146,7 @@ internal sealed class SqlBuilder
         // Query filters restrict the entity set itself, so they apply before any operator, like in EF Core.
         foreach (var filter in _filters)
         {
-            var predicate = _entity.BindPredicate(filter.Predicate);
+            var predicate = BindFilter(_entity, filter);
             _state.Predicates.Add(RenderPredicate(predicate, filter.Values, negated: false, _state.Alias));
         }
     }
@@ -1168,11 +1245,17 @@ internal sealed class SqlBuilder
         return list.Exists(static p => p is not null) ? list : null;
     }
 
-    private string FinishDelete()
+    private string FinishDelete(string deletedPath)
     {
+        EnsureWritable(_entity);
         EnsureRootComposable();
+        DropProjection();
         EnsureNotProjected();
         JoinIncludedReferences(_includes, RootPath);
+        if (deletedPath.Length > 0)
+        {
+            return FinishDeleteThrough(deletedPath);
+        }
 
         // A table-per-concrete-type leaf's rows are in one table; EF Core deletes no other hierarchy's rows.
         if (_entity.Hierarchy is { Tables: { } tables } hierarchy)
@@ -1215,9 +1298,24 @@ internal sealed class SqlBuilder
     /// </summary>
     private string FinishUpdate(IReadOnlyList<UpdateSetter> setters)
     {
+        EnsureWritable(_entity);
         EnsureRootComposable();
+        DropProjection();
         EnsureNotProjected();
         JoinIncludedReferences(_includes, RootPath);
+
+        // The properties set are of one table, as EF Core requires: the queried entity's, or one the row reads through
+        // a navigation or a join, such as p => p.Blog.Name.
+        var written = setters.Select(setter => WrittenPath(setter.PropertyName)).ToList();
+        if (written.Select(static w => w.Path).Distinct(StringComparer.Ordinal).Count() > 1)
+        {
+            throw new InvalidOperationException(ExceptionMessages.UpdateOfSeveralTables);
+        }
+
+        if (written[0].Path.Length > 0)
+        {
+            return FinishUpdateThrough(written[0].Path, setters, [.. written.Select(static w => w.Name)]);
+        }
 
         // The properties set must be in one table, as EF Core requires: a table-per-type table of the entity or a base
         // type, or a table-per-concrete-type leaf's table.
@@ -1256,6 +1354,114 @@ internal sealed class SqlBuilder
         var matches = string.Join(" AND ", key.Select(k => Column(k, alias) + " = " + keys + "." + _dialect.QuoteIdentifier(k.ColumnName)));
         outer.State.Joins.Add("INNER JOIN (" + selected + ") AS " + keys + " ON " + matches);
         return _dialect.Update(alias, assignments, RenderFrom(outer.State));
+    }
+
+    /// <summary>
+    /// The entity path a setter's property is in, and its name there: <c>""</c> and <c>"Home.City"</c> for a property of
+    /// the queried entity, <c>"Blog"</c> and <c>"Name"</c> for <c>p =&gt; p.Blog.Name</c>, <c>"$0"</c> and <c>"Name"</c>
+    /// for a joined entity's.
+    /// </summary>
+    private (string Path, string Name) WrittenPath(string propertyName)
+    {
+        if (_entity.HasProperty(propertyName))
+        {
+            return (RootPath, propertyName);
+        }
+
+        var path = RootPath;
+        var entity = _entity;
+        var rest = propertyName;
+        while (rest.IndexOf('.', StringComparison.Ordinal) is var dot and > 0)
+        {
+            var name = rest[..dot];
+            if (path.Length == 0 && JoinNode.IsJoinPath(name) && State.Targets.TryGetValue(name, out var joined))
+            {
+                entity = joined.Entity;
+            }
+            else if (entity.FindNavigation(name) is { IsCollection: false } navigation)
+            {
+                entity = Bind(navigation.TargetClrType);
+            }
+            else
+            {
+                break;
+            }
+
+            path = Append(path, name);
+            rest = rest[(dot + 1)..];
+        }
+
+        return (path, rest);
+    }
+
+    /// <summary>
+    /// Sets properties of an entity the rows read through, as EF Core does: its table is joined to a derived table that
+    /// selects its key and the values from the rows the chain selects.
+    /// </summary>
+    private string FinishUpdateThrough(string path, IReadOnlyList<UpdateSetter> setters, IReadOnlyList<string> names)
+    {
+        var target = GetTarget(path, entity: null);
+        var entity = WrittenEntity(target.Entity);
+        var key = entity.PrimaryKey!;
+        var properties = names.Select(entity.GetProperty).ToList();
+        if (properties.Find(static p => p.JsonPath is not null) is { } json)
+        {
+            throw new NotSupportedException(string.Format(
+                CultureInfo.InvariantCulture, ExceptionMessages.UpdateThroughNavigationOfJson, json.Name, entity.ClrType.Name));
+        }
+
+        var selected = new List<string>();
+        selected.AddRange(key.Select((k, i) => Column(k, target.Alias) + " AS " + Numbered("k", i)));
+        for (var i = 0; i < setters.Count; i++)
+        {
+            var value = RenderEntityValue(setters[i].Value, setters[i].Values, properties[i]);
+            selected.Add((value.IsNull ? "NULL" : value.Sql) + " AS " + Numbered("v", i));
+        }
+
+        var rows = RenderSelect(State, string.Join(", ", selected), includeOrdering: State.HasPaging);
+        var (alias, keys, from) = JoinedToKeys(entity, rows);
+        var assignments = properties.Select((p, i) => Column(p, alias) + " = " + keys + "." + Numbered("v", i)).ToList();
+        return _dialect.Update(alias, assignments, from);
+    }
+
+    /// <summary>Deletes the rows of an entity the rows read through, such as the blogs of <c>Select(p =&gt; p.Blog)</c>, as EF Core does.</summary>
+    private string FinishDeleteThrough(string path)
+    {
+        var target = GetTarget(path, entity: null);
+        var entity = WrittenEntity(target.Entity);
+        var selected = entity.PrimaryKey!.Select((k, i) => Column(k, target.Alias) + " AS " + Numbered("k", i));
+        var rows = RenderSelect(State, string.Join(", ", selected), includeOrdering: State.HasPaging);
+        var (alias, _, from) = JoinedToKeys(entity, rows);
+        return _dialect.Delete(alias, from);
+    }
+
+    private string Numbered(string prefix, int index) => _dialect.QuoteIdentifier(prefix + index.ToString(CultureInfo.InvariantCulture));
+
+    // An entity written through a navigation or a join is one table with a key: EF Core writes no other either.
+    private static BoundEntity WrittenEntity(BoundEntity entity)
+        => EnsureWritable(entity).Hierarchy?.Tables is not null || entity.PrimaryKey is null
+            ? throw new NotSupportedException(string.Format(
+                CultureInfo.InvariantCulture, ExceptionMessages.WriteThroughNavigationNotSupported, entity.ClrType.Name))
+            : entity;
+
+    // The entity's table joined by key to the keys k0, k1, ... that the rows select.
+    private (string Alias, string Keys, string From) JoinedToKeys(BoundEntity entity, string rows)
+    {
+        var alias = NextAlias();
+        var keys = NextAlias();
+        var matches = entity.PrimaryKey!.Select((k, i) => Column(k, alias) + " = " + keys + "." + Numbered("k", i));
+        var from = _dialect.QualifyTable(entity.Table, entity.Schema) + " AS " + alias
+            + " INNER JOIN (" + rows + ") AS " + keys + " ON " + string.Join(" AND ", matches);
+        return (alias, keys, from);
+    }
+
+    // ExecuteUpdate and ExecuteDelete after Select write through the projected entities, whose paths the generator wrote.
+    private void DropProjection()
+    {
+        if (State.Columns is null && State.Keys is null)
+        {
+            State.Pending = null;
+        }
     }
 
     // column = value for each setter: a value is sent typed and converted like the column it sets, as EF Core sends it.
@@ -1339,8 +1545,8 @@ internal sealed class SqlBuilder
         // Navigations join the rows the operators selected, so paging moves into a derived table first.
         WrapIf(wrapForNavigations && State.HasPaging && Joins(projection));
 
-        var columns = new List<SqlColumn>();
-        foreach (var path in projection.Columns)
+        var columns = new List<SqlColumn>(projection.KeyColumns ?? []);
+        foreach (var path in projection.Columns.Skip(columns.Count))
         {
             columns.Add(ResolveColumn(path));
         }
@@ -1823,7 +2029,7 @@ internal sealed class SqlBuilder
         var alias = NextAlias();
 
         // A required reference always has its target, unless a reference before it was missing.
-        var inner = navigation.IsRequired && parent.AlwaysExists;
+        var inner = !_leftJoinsOnly && navigation.IsRequired && parent.AlwaysExists;
         var conditions = new List<string>();
         for (var i = 0; i < navigation.SourceKey.Count; i++)
         {
@@ -1834,7 +2040,7 @@ internal sealed class SqlBuilder
         // Filtering the joined rows in ON is the same as joining a filtered table, as EF Core does.
         foreach (var filter in _filtersFor(targetEntity))
         {
-            conditions.Add(RenderPredicate(targetEntity.BindPredicate(filter.Predicate), filter.Values, negated: false, alias));
+            conditions.Add(RenderPredicate(BindFilter(targetEntity, filter), filter.Values, negated: false, alias));
         }
 
         State.Joins.Add(
@@ -2233,6 +2439,11 @@ internal sealed class SqlBuilder
             return computed;
         }
 
+        if (RenderServerFunction(function, arguments, values) is { } server)
+        {
+            return server;
+        }
+
         var value = arguments[0];
         var isNullable = arguments.Exists(static a => a.IsNullable);
         var readsRow = arguments.Exists(static a => a.ReadsRow);
@@ -2281,6 +2492,75 @@ internal sealed class SqlBuilder
                 throw new UnreachableException(function.Function.ToString());
         }
     }
+
+    /// <summary>
+    /// <c>Math.Max</c> and <c>Math.Min</c>, and the SQL Server functions of <c>EF.Functions</c>, as EF Core writes them;
+    /// null for any other function. An argument SQL Server takes as a constant, such as a precision or a collation, is
+    /// written as one, as EF Core writes it.
+    /// </summary>
+    private static SqlValue? RenderServerFunction(BoundFunctionValue function, List<SqlValue> arguments, IReadOnlyList<object?> values)
+    {
+        var isNullable = arguments.Exists(static a => a.IsNullable);
+        var readsRow = arguments.Exists(static a => a.ReadsRow);
+        var sql = arguments.ConvertAll(static a => a.Sql);
+        SqlValue Call(string name, Type clrType, bool nullable)
+            => new(name + "(" + string.Join(", ", sql) + ")", nullable, clrType, readsRow);
+
+        // An argument as a whole number, which SQL Server takes only as a constant.
+        string Constant(int index)
+            => function.Arguments[index] is BoundSlotValue slot && values[slot.ValueIndex] is { } value
+                ? Convert.ToInt32(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)
+                : sql[index];
+
+        switch (function.Function)
+        {
+            case ValueFunction.Greatest:
+                return Call("GREATEST", arguments[0].ClrType ?? typeof(object), isNullable);
+            case ValueFunction.Least:
+                return Call("LEAST", arguments[0].ClrType ?? typeof(object), isNullable);
+            case ValueFunction.DateFromParts:
+                return Call("DATEFROMPARTS", typeof(DateTime), isNullable);
+            case ValueFunction.DateTimeFromParts:
+                return Call("DATETIMEFROMPARTS", typeof(DateTime), isNullable);
+            case ValueFunction.SmallDateTimeFromParts:
+                return Call("SMALLDATETIMEFROMPARTS", typeof(DateTime), isNullable);
+            case ValueFunction.DateTime2FromParts:
+                sql[^1] = Constant(sql.Count - 1);
+                return Call("DATETIME2FROMPARTS", typeof(DateTime), isNullable);
+            case ValueFunction.DateTimeOffsetFromParts:
+                sql[^1] = Constant(sql.Count - 1);
+                return Call("DATETIMEOFFSETFROMPARTS", typeof(DateTimeOffset), isNullable);
+            case ValueFunction.TimeFromParts:
+                sql[^1] = Constant(sql.Count - 1);
+                return Call("TIMEFROMPARTS", typeof(TimeSpan), isNullable);
+            case ValueFunction.DataLength:
+                return Call("DATALENGTH", typeof(int), nullable: true);
+            case ValueFunction.IsDate:
+                return new SqlValue("CAST(ISDATE(" + sql[0] + ") AS bit)", IsNullable: false, typeof(bool), readsRow);
+            case ValueFunction.IsNumeric:
+                return new SqlValue("CAST(ISNUMERIC(" + sql[0] + ") AS bit)", IsNullable: false, typeof(bool), readsRow);
+            case ValueFunction.Random:
+                return new SqlValue("RAND()", IsNullable: false, typeof(double), ReadsRow: false);
+            case ValueFunction.AtTimeZone:
+                return new SqlValue(sql[0] + " AT TIME ZONE " + sql[1], isNullable, typeof(DateTimeOffset), readsRow, IsCompound: true);
+            case ValueFunction.FullTextContains or ValueFunction.FreeText:
+                // A full-text predicate, read as a value so it can be one, and the language as a constant, as EF Core writes it.
+                var search = (function.Function == ValueFunction.FreeText ? "FREETEXT(" : "CONTAINS(") + sql[0] + ", " + sql[1]
+                    + (sql.Count > 2 ? ", LANGUAGE " + Constant(2) : "") + ")";
+                return new SqlValue("CASE WHEN " + search + " THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END", IsNullable: false, typeof(bool), readsRow);
+            case ValueFunction.Collate:
+                var collation = function.Arguments[1] is BoundSlotValue name && values[name.ValueIndex] is string text && IsCollationName(text)
+                    ? text
+                    : throw new InvalidOperationException(ExceptionMessages.CollationNotConstant);
+                return new SqlValue(sql[0] + " COLLATE " + collation, arguments[0].IsNullable, arguments[0].ClrType, readsRow, IsCompound: true);
+            default:
+                return null;
+        }
+    }
+
+    // A collation name is written into the SQL, so it can only be a name.
+    private static bool IsCollationName(string name)
+        => name.Length > 0 && name.All(static c => char.IsAsciiLetterOrDigit(c) || c == '_');
 
     /// <summary>
     /// A date or math function, as EF Core writes it, in the type C# gives it; null for any other function. A null
@@ -2542,7 +2822,7 @@ internal sealed class SqlBuilder
         var state = inner._state = new SelectState(TableSource(target), NextAlias());
         foreach (var filter in _filtersFor(target))
         {
-            state.Predicates.Add(inner.RenderPredicate(target.BindPredicate(filter.Predicate), filter.Values, negated: false, state.Alias));
+            state.Predicates.Add(inner.RenderPredicate(BindFilter(target, filter), filter.Values, negated: false, state.Alias));
         }
 
         if (skip is not null)
@@ -2559,7 +2839,7 @@ internal sealed class SqlBuilder
 
             foreach (var filter in _filtersFor(join))
             {
-                conditions.Add(RenderPredicate(join.BindPredicate(filter.Predicate), filter.Values, negated: false, joinAlias));
+                conditions.Add(RenderPredicate(BindFilter(join, filter), filter.Values, negated: false, joinAlias));
             }
 
             state.Joins.Add("INNER JOIN " + _dialect.QualifyTable(join.Table, join.Schema) + " AS " + joinAlias + " ON " + string.Join(" AND ", conditions));
@@ -3026,9 +3306,29 @@ internal sealed class SqlBuilder
     /// hierarchy, a derived table with the columns of every type and a discriminator, as one table would have them.
     /// </summary>
     private string TableSource(BoundEntity entity)
-        => entity.Hierarchy is { Tables: { } tables } hierarchy
-            ? "(" + HierarchySource(entity, hierarchy, tables) + ")"
-            : _dialect.QualifyTable(entity.Table, entity.Schema);
+        => entity.Source
+            ?? (entity.Hierarchy is { Tables: { } tables } hierarchy
+                ? "(" + HierarchySource(entity, hierarchy, tables) + ")"
+                : _dialect.QualifyTable(entity.Table, entity.Schema));
+
+    // SQL or a table-valued function has no table to write, as EF Core can't write one either; nor has a view from EF
+    // Core 10 on, which rejects it, while EF Core 9 writes through it.
+    private static BoundEntity EnsureWritable(BoundEntity entity)
+    {
+        if (entity.Source is not null)
+        {
+            throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.WriteOfQueryMappedEntity, entity.ClrType.Name));
+        }
+#if NET10_0_OR_GREATER
+
+        if (entity.IsView)
+        {
+            throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.WriteOfView, entity.ClrType.Name));
+        }
+#endif
+
+        return entity;
+    }
 
     // Table-per-type joins the entity's tables on the key, the deepest type with a row naming the row's type, as EF Core
     // reads it; table-per-concrete-type unions the concrete types' tables, each naming its own type.
@@ -3093,9 +3393,50 @@ internal sealed class SqlBuilder
     }
 
     private string Column(BoundProperty property, string alias)
-        => property.JsonPath is { } path
-            ? _dialect.JsonValue(alias + "." + _dialect.QuoteIdentifier(property.ColumnName), path, property.StoreType)
-            : alias + "." + _dialect.QuoteIdentifier(property.ColumnName);
+        => property.Through is { } through
+            ? ThroughColumn(through, alias)
+            : property.JsonPath is { } path
+                ? _dialect.JsonValue(alias + "." + _dialect.QuoteIdentifier(property.ColumnName), path, property.StoreType)
+                : alias + "." + _dialect.QuoteIdentifier(property.ColumnName);
+
+    // A query filter binds its names through reference navigations; the filters of an entity without navigations bind
+    // as any predicate does.
+    private BoundPredicate BindFilter(BoundEntity entity, ResolvedQueryFilter filter)
+        => _bindEntity is { } bind ? entity.BindFilter(filter.Predicate, bind) : entity.BindPredicate(filter.Predicate);
+
+    /// <summary>
+    /// A column a query filter reads through a reference navigation, as EF Core expands it: the target's row of the
+    /// filtered row's key, which the target's own query filters apply to, so a missing or filtered target reads null.
+    /// </summary>
+    private string ThroughColumn(BoundReference through, string alias)
+    {
+        if (++_throughDepth > MaxThroughDepth)
+        {
+            throw new InvalidOperationException(ExceptionMessages.QueryFilterCycle);
+        }
+
+        try
+        {
+            var (navigation, target, read) = through;
+            var source = NextAlias();
+            var conditions = new List<string>();
+            for (var i = 0; i < navigation.SourceKey.Count; i++)
+            {
+                conditions.Add(Column(target.GetProperty(navigation.TargetKey[i]), source) + " = " + Column(navigation.SourceKey[i], alias));
+            }
+
+            foreach (var filter in _filtersFor(target))
+            {
+                conditions.Add(RenderPredicate(BindFilter(target, filter), filter.Values, negated: false, source));
+            }
+
+            return "(SELECT " + Column(read, source) + " FROM " + TableSource(target) + " AS " + source + " WHERE " + string.Join(" AND ", conditions) + ")";
+        }
+        finally
+        {
+            _throughDepth--;
+        }
+    }
 
     private Func<BoundProperty, string> ColumnsAt(string alias) => property => Column(property, alias);
 
@@ -3152,7 +3493,8 @@ internal sealed class SqlBuilder
         IReadOnlyList<string> EntityPaths,
         IReadOnlyList<ValueTemplate> Values,
         IReadOnlyList<object?> ValueSlots,
-        bool HasCollections = false);
+        bool HasCollections = false,
+        IReadOnlyList<SqlColumn>? KeyColumns = null);
 
     /// <summary>A table a navigation path reaches, and whether it has a row for every row of the query.</summary>
     private sealed record JoinTarget(string Alias, BoundEntity Entity, bool AlwaysExists);

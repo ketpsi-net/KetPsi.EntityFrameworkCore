@@ -89,13 +89,26 @@ internal sealed class IncludeLoader
     /// Runs <paramref name="statement"/> and its collection loads, synchronously or not, and returns what
     /// <paramref name="read"/> builds from each row and its root entities, in row order.
     /// </summary>
-    public async ValueTask<List<T>> LoadAsync<T>(
+    public ValueTask<List<T>> LoadAsync<T>(
         IncludeStatement statement, Func<DbDataReader, object?[], T> read, bool isAsync, CancellationToken cancellationToken)
+        => LoadAsync(statement, read, accept: null, isAsync, cancellationToken);
+
+    /// <summary>
+    /// The form of <see cref="LoadAsync{T}(IncludeStatement, Func{DbDataReader, object[], T}, bool, CancellationToken)"/>
+    /// that skips the rows <paramref name="accept"/> rejects before reading their entities, which are then never tracked.
+    /// </summary>
+    public async ValueTask<List<T>> LoadAsync<T>(
+        IncludeStatement statement, Func<DbDataReader, object?[], T> read, Func<DbDataReader, bool>? accept, bool isAsync, CancellationToken cancellationToken)
     {
         var plan = new StatementPlan(statement);
         var results = new List<T>();
         await ReadAsync(statement.Statement, row =>
         {
+            if (accept is not null && !accept(row))
+            {
+                return;
+            }
+
             var entities = ReadRow(plan, row);
             var roots = new object?[statement.Roots.Count];
             for (var i = 0; i < roots.Length; i++)

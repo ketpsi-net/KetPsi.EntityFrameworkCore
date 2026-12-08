@@ -296,30 +296,66 @@ internal static class QueryRunner
         return new IncludedQuery(statement, new IncludeLoader(context, dialect, tracking, filtersFor, bind));
     }
 
+    /// <summary>
+    /// Deletes the rows of the entity at <paramref name="deletedPath"/> that a projected query selects, such as the blogs
+    /// of <c>Select(p =&gt; p.Blog)</c>, and returns how many were deleted.
+    /// </summary>
+    public static int ExecuteDelete<T>(ProjectedQueryable<T> query, string deletedPath)
+    {
+        var (dialect, statement) = PrepareDelete(query.Context, query.Tail, deletedPath);
+        return QueryExecutor.ExecuteNonQuery(query.Context, dialect, statement);
+    }
+
+    public static Task<int> ExecuteDeleteAsync<T>(ProjectedQueryable<T> query, string deletedPath, CancellationToken cancellationToken)
+    {
+        var (dialect, statement) = PrepareDelete(query.Context, query.Tail, deletedPath);
+        return QueryExecutor.ExecuteNonQueryAsync(query.Context, dialect, statement, cancellationToken);
+    }
+
+    /// <summary>
+    /// Sets properties of the entities a projected query reads, such as <c>x.p.Title</c> of <c>new { p, p.Blog }</c>,
+    /// whose names the generator wrote as paths of the queried entity, and returns how many rows were updated.
+    /// </summary>
+    public static int ExecuteUpdate<T>(ProjectedQueryable<T> query, IReadOnlyList<UpdateSetter> setters)
+    {
+        var (dialect, statement) = PrepareUpdate(query.Context, query.Tail, setters);
+        return QueryExecutor.ExecuteNonQuery(query.Context, dialect, statement);
+    }
+
+    public static Task<int> ExecuteUpdateAsync<T>(ProjectedQueryable<T> query, IReadOnlyList<UpdateSetter> setters, CancellationToken cancellationToken)
+    {
+        var (dialect, statement) = PrepareUpdate(query.Context, query.Tail, setters);
+        return QueryExecutor.ExecuteNonQueryAsync(query.Context, dialect, statement, cancellationToken);
+    }
+
     // Tracking doesn't matter to a delete, which never reads rows; the change tracker is left as it is, as in EF Core.
     private static (ISqlDialect Dialect, SqlStatement Statement) PrepareDelete<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(
         SqlQueryable<T> query)
         where T : class
+        => PrepareDelete(query.Context, query.Tail, deletedPath: "");
+
+    private static (ISqlDialect Dialect, SqlStatement Statement) PrepareDelete(DbContext context, QueryNode tail, string deletedPath)
     {
-        var context = query.Context;
         var bind = Binder(context);
-        var entity = RootEntity(bind, query.Root);
+        var entity = RootEntity(bind, RootOf(tail));
         var dialect = SqlDialects.Resolve(context.Database.ProviderName);
         var statement = SqlBuilder.BuildDelete(
-            entity, query.Tail, dialect, IncludeTree.FromChain(entity, query.Tail, bind), FiltersFor(context, query.Tail), bind);
+            entity, tail, dialect, IncludeTree.FromChain(entity, tail, bind), FiltersFor(context, tail), bind, deletedPath);
         return (dialect, statement);
     }
 
     private static (ISqlDialect Dialect, SqlStatement Statement) PrepareUpdate<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(
         SqlQueryable<T> query, IReadOnlyList<UpdateSetter> setters)
         where T : class
+        => PrepareUpdate(query.Context, query.Tail, setters);
+
+    private static (ISqlDialect Dialect, SqlStatement Statement) PrepareUpdate(DbContext context, QueryNode tail, IReadOnlyList<UpdateSetter> setters)
     {
-        var context = query.Context;
         var bind = Binder(context);
-        var entity = RootEntity(bind, query.Root);
+        var entity = RootEntity(bind, RootOf(tail));
         var dialect = SqlDialects.Resolve(context.Database.ProviderName);
         var statement = SqlBuilder.BuildUpdate(
-            entity, query.Tail, dialect, IncludeTree.FromChain(entity, query.Tail, bind), FiltersFor(context, query.Tail), setters, bind);
+            entity, tail, dialect, IncludeTree.FromChain(entity, tail, bind), FiltersFor(context, tail), setters, bind);
         return (dialect, statement);
     }
 

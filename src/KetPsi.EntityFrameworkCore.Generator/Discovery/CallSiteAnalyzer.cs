@@ -34,14 +34,16 @@ internal static partial class CallSiteAnalyzer
         "an aggregate's selector must read one property, such as x => x.Price, or one through reference navigations";
     private const string ReasonSelectorAfterSelect = "select the aggregated property instead, such as Select(x => x.Price).Sum()";
     private const string ReasonAfterGroupPaging = "filter and order the groups before Skip, Take and Distinct";
+    private const string ReasonWriteAfterSelect =
+        "it writes the entities a projection selects, such as Select(p => new { p, p.Blog }) or Select(p => p.Blog), not groups or computed values";
+    private const string ReasonWriteAfterPaging = "page the entity query before Select, as Skip, Take and Distinct after it are not supported here";
+    private const string ReasonDeleteAfterSelect = "it deletes the entity a projection selects, such as Select(p => p.Blog), as in EF Core";
     private const string ReasonOnGroups =
         "only Where, OrderBy, ThenBy, Select, Count, LongCount, Any, ToList and ToArray can follow GroupBy; select the key " +
         "and aggregates with Select, then page them or take the first";
     private const string ReasonGroupsAfterFilter =
         "groups filtered or ordered by the database are only read through a Select of their key and aggregates";
     private const string GroupingType = "System.Linq.IGrouping<TKey, TElement>";
-    private const string ReasonGroupsWithComputedKey =
-        "the groups of a computed key are only read through a Select of their key and aggregates";
 
     // Names of every method the classification below handles; anything else is not looked at.
     private static readonly HashSet<string> OperatorNames = new(StringComparer.Ordinal)
@@ -126,12 +128,23 @@ internal static partial class CallSiteAnalyzer
         }
 
         var location = LocationInfo.From(access.Name.Identifier.GetLocation());
-        var elementType = EntityDiscovery.TypeName(entity);
-        var builder = new ParameterSignature(method.ContainingType.ToDisplayString(SignatureFormat), "builder");
+
+        // The setters of an ExecuteUpdate after Select read through the projection's members; its element can be an
+        // anonymous type, so the interceptor is generic.
+        var (projected, aliases) = ProjectedUpdate(invocation, model, location, cancellationToken);
+        if (projected is not null && aliases is null)
+        {
+            return null;
+        }
+
+        var declared = method.OriginalDefinition;
+        var elementType = projected?.EntityType ?? EntityDiscovery.TypeName(entity);
+        var builder = new ParameterSignature(
+            (projected is null ? method.ContainingType : declared.ContainingType).ToDisplayString(SignatureFormat), "builder");
         var parameters = new[] { builder }
-            .Concat(method.Parameters.Select(static p => new ParameterSignature(p.Type.ToDisplayString(SignatureFormat), p.Name)))
+            .Concat((projected is null ? method : declared).Parameters.Select(static p => new ParameterSignature(p.Type.ToDisplayString(SignatureFormat), p.Name)))
             .ToEquatableArray();
-        var (setter, diagnostic) = UpdateTranslator.TranslateCall(operation, entity, parameters[2].Name, model, location, cancellationToken);
+        var (setter, diagnostic) = UpdateTranslator.TranslateCall(operation, entity, parameters[2].Name, model, location, cancellationToken, aliases);
         if (diagnostic is not null)
         {
             return new CallSite(elementType, location, Operator: null, IsAsync: false, HasPredicate: false, diagnostic);
@@ -145,9 +158,45 @@ internal static partial class CallSiteAnalyzer
             HasPredicate: false,
             Diagnostic: null,
             Interception: model.GetInterceptableLocation(invocation, cancellationToken)?.GetInterceptsLocationAttributeSyntax(),
-            Signature: new InterceptorSignature(
-                method.Name, EntityDiscovery.TypeName(method.ContainingType), method.ReturnType.ToDisplayString(SignatureFormat), parameters),
+            Signature: projected is null
+                ? new InterceptorSignature(
+                    method.Name, EntityDiscovery.TypeName(method.ContainingType), method.ReturnType.ToDisplayString(SignatureFormat), parameters)
+                : new InterceptorSignature(
+                    method.Name,
+                    EntityDiscovery.TypeName(declared.ContainingType),
+                    declared.ReturnType.ToDisplayString(SignatureFormat),
+                    parameters,
+                    declared.ContainingType.TypeParameters.Concat(declared.TypeParameters).Select(static t => t.Name).ToEquatableArray()),
             Setter: setter);
+    }
+
+    /// <summary>
+    /// For a <c>SetProperty</c> in the setters of an <c>ExecuteUpdate</c> after a <c>Select</c>: the projection, and what
+    /// its members stand for when the setters can read through them. Both <see langword="null"/> when the query isn't
+    /// projected.
+    /// </summary>
+    private static (ProjectionSource? Source, IReadOnlyList<Alias>? Aliases) ProjectedUpdate(
+        InvocationExpressionSyntax setProperty, SemanticModel model, LocationInfo location, CancellationToken cancellationToken)
+    {
+        foreach (var ancestor in setProperty.Ancestors().OfType<InvocationExpressionSyntax>())
+        {
+            if (model.GetOperation(ancestor, cancellationToken) is not IInvocationOperation { TargetMethod.Name: "ExecuteUpdate" or "ExecuteUpdateAsync" } update
+                || GetFamily(update.TargetMethod.ContainingType) != Family.EntityFramework)
+            {
+                continue;
+            }
+
+            if (model.Compilation.GetTypeByMetadataName(KnownTypes.QueryableInterface) is not { } queryable
+                || ProjectedFrom(GetSource(update), model, queryable, location, cancellationToken) is not { } source)
+            {
+                return (null, null);
+            }
+
+            var readable = !source.IsPaged && !source.IsGroupJoin && source.Projection is not { IsGrouped: true } && source.Aliases is { Count: > 0 };
+            return (source, readable ? source.Aliases : null);
+        }
+
+        return (null, null);
     }
 
     internal static CallSite InternalError(InvocationExpressionSyntax invocation, Exception exception)
@@ -363,6 +412,36 @@ internal static partial class CallSiteAnalyzer
             return isPaged
                 ? site.Reject(DiagnosticDescriptors.OperatorAfterSelectNotSupported, method.Name, ReasonAfterGroupPaging)
                 : site.AfterGroupSelect(method.Name == "Where" ? OperatorKind.Where : OrderKind(method.Name), grouped);
+        }
+
+        // GroupBy right after a Select of the entity query groups the entities, with the Select as their element selector.
+        if (family == Family.Queryable && method.Name == "GroupBy" && parameters.Skip(1).All(static p => IsLambdaParameter(p.Type))
+            && site.GroupByAfterSelect() is { } groupByAfterSelect)
+        {
+            return groupByAfterSelect;
+        }
+
+        // ExecuteUpdate and ExecuteDelete write the entities the projection selects, through its members.
+        if (family == Family.EntityFramework && method.Name is "ExecuteUpdate" or "ExecuteUpdateAsync" or "ExecuteDelete" or "ExecuteDeleteAsync")
+        {
+            if (projection is { IsGrouped: true } || source.IsGroupJoin || source.Aliases is not { Count: > 0 } writeAliases)
+            {
+                return site.Reject(DiagnosticDescriptors.OperatorAfterSelectNotSupported, method.Name, ReasonWriteAfterSelect);
+            }
+
+            if (isPaged)
+            {
+                return site.Reject(DiagnosticDescriptors.OperatorAfterSelectNotSupported, method.Name, ReasonWriteAfterPaging);
+            }
+
+            if (method.Name.StartsWith("ExecuteUpdate", StringComparison.Ordinal))
+            {
+                return site.ExecuteUpdate(isAsync: method.Name == "ExecuteUpdateAsync", writeAliases);
+            }
+
+            return writeAliases.FirstOrDefault(static a => a.MemberPath.Length == 0) is { IsEntity: true } deleted
+                ? site.ProjectedDelete(deleted.Path, isAsync: method.Name == "ExecuteDeleteAsync")
+                : site.Reject(DiagnosticDescriptors.OperatorAfterSelectNotSupported, method.Name, ReasonDeleteAfterSelect);
         }
 
         // A GroupJoin is a join only through the SelectMany over its groups.
@@ -687,6 +766,12 @@ internal static partial class CallSiteAnalyzer
             return null;
         }
 
+        if (SelectBefore(groupBy, semanticModel, queryableInterface, location, cancellationToken) is var (select, root))
+        {
+            var (selected, _) = ProjectionTranslator.TranslateGroupBy(groupBy, root, semanticModel, location, cancellationToken, select);
+            return new GroupSource(EntityDiscovery.TypeName(root), selected);
+        }
+
         if (ProjectedFrom(source, semanticModel, queryableInterface, location, cancellationToken) is { } projected)
         {
             return new GroupSource(projected.EntityType, Group: null);
@@ -694,6 +779,28 @@ internal static partial class CallSiteAnalyzer
 
         var (group, _) = ProjectionTranslator.TranslateGroupBy(groupBy, entity, semanticModel, location, cancellationToken);
         return new GroupSource(EntityDiscovery.TypeName(entity), group);
+    }
+
+    /// <summary>
+    /// For a <c>GroupBy</c> right after a <c>Select</c> of the entity query, that <c>Select</c>'s lambda and the entity;
+    /// otherwise <see langword="null"/>.
+    /// </summary>
+    private static (LambdaExpressionSyntax Select, INamedTypeSymbol Entity)? SelectBefore(
+        IInvocationOperation groupBy, SemanticModel semanticModel, INamedTypeSymbol queryableInterface, LocationInfo location, CancellationToken cancellationToken)
+    {
+        if (GetSource(groupBy) is not IInvocationOperation { TargetMethod.Name: "Select" } select
+            || GetFamily(select.TargetMethod.ContainingType) != Family.Queryable
+            || !IsSelector(select.TargetMethod.Parameters[1].Type)
+            || GetSource(select) is not { Type: { } sourceType } selectSource
+            || GetElementType(sourceType, queryableInterface) is not INamedTypeSymbol entity
+            || IsGrouping(entity)
+            || ProjectedFrom(selectSource, semanticModel, queryableInterface, location, cancellationToken) is not null)
+        {
+            return null;
+        }
+
+        var lambda = select.Arguments.FirstOrDefault(static a => a.Parameter?.Ordinal == 1)?.Value.Syntax as ExpressionSyntax;
+        return lambda is null ? null : PredicateTranslator.StripParentheses(lambda) is LambdaExpressionSyntax selector ? (selector, entity) : null;
     }
 
     // The operators that can follow GroupBy on its groups; anything else is reported.
@@ -732,9 +839,7 @@ internal static partial class CallSiteAnalyzer
             case Family.Enumerable when parameters.Length == 1 && name is "ToList" or "ToArray":
                 return grouped.IsFiltered
                     ? site.Reject(DiagnosticDescriptors.OperatorOnGroupsNotSupported, method.Name, ReasonGroupsAfterFilter)
-                    : group.KeyParts.Any(static p => p.IsComputed)
-                        ? site.Reject(DiagnosticDescriptors.OperatorOnGroupsNotSupported, method.Name, ReasonGroupsWithComputedKey)
-                        : site.OnGroups(name == "ToList" ? OperatorKind.ToList : OperatorKind.ToArray, group, lambdaOrdinal: null, isAsync);
+                    : site.OnGroups(name == "ToList" ? OperatorKind.ToList : OperatorKind.ToArray, group, lambdaOrdinal: null, isAsync);
             case Family.Enumerable or Family.DbSet:
                 // Enumerating the groups runs the query.
                 return null;
@@ -967,7 +1072,7 @@ internal static partial class CallSiteAnalyzer
         /// <c>ExecuteUpdate</c> or <c>ExecuteUpdateAsync</c>: EF Core 9's expression of setters is translated here; EF Core
         /// 10's delegate is run by the interceptor, whose <c>SetProperty</c> calls record their setters.
         /// </summary>
-        public CallSite ExecuteUpdate(bool isAsync)
+        public CallSite ExecuteUpdate(bool isAsync, IReadOnlyList<Alias>? aliases = null)
         {
             var setters = operation.TargetMethod.Parameters[1].Type;
             UpdateModel update;
@@ -979,7 +1084,7 @@ internal static partial class CallSiteAnalyzer
                     return new CallSite(_elementType, location, Operator: null, isAsync, HasPredicate: false, lambdaDiagnostic);
                 }
 
-                var (translated, diagnostic) = UpdateTranslator.TranslateExpression(lambda, elementSymbol, semanticModel, location, cancellationToken);
+                var (translated, diagnostic) = UpdateTranslator.TranslateExpression(lambda, elementSymbol, semanticModel, location, cancellationToken, aliases);
                 if (diagnostic is not null)
                 {
                     return new CallSite(_elementType, location, Operator: null, isAsync, HasPredicate: false, diagnostic);
@@ -1000,9 +1105,27 @@ internal static partial class CallSiteAnalyzer
                 HasPredicate: false,
                 Diagnostic: null,
                 Interception: semanticModel.GetInterceptableLocation(invocation, cancellationToken)?.GetInterceptsLocationAttributeSyntax(),
-                Signature: GetSignature(operation.TargetMethod),
-                Update: update);
+                Signature: aliases is null ? GetSignature(operation.TargetMethod) : GetGenericSignature(operation.TargetMethod),
+                Update: update,
+                ProjectedFrom: aliases is null ? null : projectedFrom);
         }
+
+        /// <summary>
+        /// <c>ExecuteDelete</c> or <c>ExecuteDeleteAsync</c> after a <c>Select</c> of an entity, such as
+        /// <c>Select(p =&gt; p.Blog)</c>: the rows of the entity at <paramref name="deletedPath"/> are deleted.
+        /// </summary>
+        public CallSite ProjectedDelete(string deletedPath, bool isAsync)
+            => new(
+                _elementType,
+                location,
+                OperatorKind.ExecuteDelete,
+                isAsync,
+                HasPredicate: false,
+                Diagnostic: null,
+                Interception: semanticModel.GetInterceptableLocation(invocation, cancellationToken)?.GetInterceptsLocationAttributeSyntax(),
+                Signature: GetGenericSignature(operation.TargetMethod),
+                ProjectedFrom: projectedFrom,
+                DeletedPath: deletedPath);
 
         /// <summary>
         /// <c>Find</c> or <c>FindAsync</c>, which are methods of the set itself: the interceptor takes the set as its
@@ -1177,8 +1300,18 @@ internal static partial class CallSiteAnalyzer
                 declared.TypeParameters.Select(static t => t.Name).ToEquatableArray());
         }
 
+        /// <summary>
+        /// A <c>GroupBy</c> right after a <c>Select</c> of the entity query, which groups the entities with the
+        /// <c>Select</c> as the element selector; <see langword="null"/> when the query is not that.
+        /// </summary>
+        public CallSite? GroupByAfterSelect()
+            => semanticModel.Compilation.GetTypeByMetadataName(KnownTypes.QueryableInterface) is { } queryable
+                && SelectBefore(operation, semanticModel, queryable, location, cancellationToken) is var (select, entity)
+                    ? GroupBy(entity, select)
+                    : null;
+
         /// <summary>A <c>GroupBy</c> of the entity query, with its key, element and result selector translated.</summary>
-        public CallSite GroupBy()
+        public CallSite GroupBy(INamedTypeSymbol? groupedEntity = null, LambdaExpressionSyntax? select = null)
         {
             foreach (var argument in operation.Arguments.Where(static a => a.Parameter?.Ordinal > 0))
             {
@@ -1188,7 +1321,8 @@ internal static partial class CallSiteAnalyzer
                 }
             }
 
-            var (group, diagnostic) = ProjectionTranslator.TranslateGroupBy(operation, elementSymbol, semanticModel, location, cancellationToken);
+            var (group, diagnostic) = ProjectionTranslator.TranslateGroupBy(
+                operation, groupedEntity ?? elementSymbol, semanticModel, location, cancellationToken, select);
             if (diagnostic is not null || group is null)
             {
                 return diagnostic is null ? Unsupported() : Failed(diagnostic);
@@ -1204,7 +1338,7 @@ internal static partial class CallSiteAnalyzer
                 Result = model.Result is { } result ? result with { CaptureParameter = signature.Parameters[signature.Parameters.Count - 1].Name } : null,
             };
 
-            return Group(OperatorKind.GroupBy, new GroupCallModel(GroupCallKind.GroupBy, GroupBy: model), isAsync: false, hasPredicate: false);
+            return Group(OperatorKind.GroupBy, new GroupCallModel(GroupCallKind.GroupBy, GroupBy: model), isAsync: false, hasPredicate: false, groupedEntity);
         }
 
         /// <summary>An operator on the groups of a <c>GroupBy</c>.</summary>
@@ -1270,9 +1404,9 @@ internal static partial class CallSiteAnalyzer
         }
 
         // An intercepted GroupBy or operator on its groups. Its interceptor is generic, since a key can be anonymous.
-        private CallSite Group(OperatorKind kind, GroupCallModel call, bool isAsync, bool hasPredicate)
+        private CallSite Group(OperatorKind kind, GroupCallModel call, bool isAsync, bool hasPredicate, INamedTypeSymbol? groupedEntity = null)
         {
-            var entity = kind == OperatorKind.GroupBy ? EntityShapeBuilder.Build(elementSymbol, semanticModel.Compilation, location) : null;
+            var entity = kind == OperatorKind.GroupBy ? EntityShapeBuilder.Build(groupedEntity ?? elementSymbol, semanticModel.Compilation, location) : null;
 
             // The caller builds the lambdas' decimal operators by reflection; the interceptor keeps them for it.
             var usesDecimalOperators = operation.Arguments

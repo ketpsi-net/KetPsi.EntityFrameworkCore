@@ -97,7 +97,8 @@ internal static class InterceptorEmitter
                 .Line($"private static {ProjectionReader}<T> {ReaderHelper}<T>({ProjectionReader}<T> reader) => reader;");
         }
 
-        if (sites.Any(static s => s.Projection is { Collections.Count: > 0 }))
+        if (sites.Any(static s => s.Projection is { Collections.Count: > 0 }
+            || s.Group is { } group && (group.Collections.Count > 0 || group.GroupBy?.Result is { Collections.Count: > 0 })))
         {
             // Create a projected collection and read its elements, inferring the element type, which can be anonymous,
             // and give a result's builder its delegate type.
@@ -207,6 +208,18 @@ internal static class InterceptorEmitter
             return;
         }
 
+        if (site.Operator == OperatorKind.ExecuteUpdate)
+        {
+            WriteExecuteUpdate(writer, site, source, fallback);
+            return;
+        }
+
+        if (site is { Operator: OperatorKind.ExecuteDelete, DeletedPath: { } deletedPath })
+        {
+            WriteProjectedDelete(writer, site, deletedPath, source, fallback);
+            return;
+        }
+
         if (site.ProjectedFrom is not null)
         {
             WriteProjected(writer, site, source, fallback, template);
@@ -223,12 +236,6 @@ internal static class InterceptorEmitter
         {
             // FromSql is an extension of the set, which is always a KetPsi query's root.
             writer.Line($"return {SqlQuery}.{site.Operator}({arguments});").Close();
-            return;
-        }
-
-        if (site.Operator == OperatorKind.ExecuteUpdate)
-        {
-            WriteExecuteUpdate(writer, site, source, fallback);
             return;
         }
 
@@ -347,13 +354,30 @@ internal static class InterceptorEmitter
             .Close();
     }
 
-    // ExecuteUpdate: the setters translated from EF Core 9's expression, or those EF Core 10's delegate records.
+    // ExecuteDelete after Select of an entity: the rows of that entity are deleted.
+    private static void WriteProjectedDelete(CodeWriter writer, CallSite site, string deletedPath, string source, string fallback)
+    {
+        var parameters = site.Signature!.Parameters;
+        writer
+            .Open($"if (!{SqlProjection}.IsInterceptable({source}))")
+            .Line($"return {fallback};")
+            .Close()
+            .Line()
+            .Line(site.IsAsync
+                ? $"return {SqlProjection}.ExecuteDeleteAsync({source}, \"{deletedPath}\", {parameters[parameters.Count - 1].Name});"
+                : $"return {SqlProjection}.ExecuteDelete({source}, \"{deletedPath}\");")
+            .Close();
+    }
+
+    // ExecuteUpdate: the setters translated from EF Core 9's expression, or those EF Core 10's delegate records. After a
+    // Select, the projected query sets the entities it selects.
     private static void WriteExecuteUpdate(CodeWriter writer, CallSite site, string source, string fallback)
     {
         var parameters = site.Signature!.Parameters;
         var update = site.Update!;
+        var type = site.ProjectedFrom is null ? SqlQuery : SqlProjection;
         writer
-            .Open($"if (!{SqlQuery}.IsInterceptable({source}))")
+            .Open($"if (!{type}.IsInterceptable({source}))")
             .Line($"return {fallback};")
             .Close()
             .Line();
@@ -378,8 +402,8 @@ internal static class InterceptorEmitter
 
         writer
             .Line(site.IsAsync
-                ? $"return {SqlQuery}.ExecuteUpdateAsync({source}, {setters}, {parameters[parameters.Count - 1].Name});"
-                : $"return {SqlQuery}.ExecuteUpdate({source}, {setters});")
+                ? $"return {type}.ExecuteUpdateAsync({source}, {setters}, {parameters[parameters.Count - 1].Name});"
+                : $"return {type}.ExecuteUpdate({source}, {setters});")
             .Close();
     }
 
@@ -768,7 +792,7 @@ internal static class InterceptorEmitter
         switch (group.Kind)
         {
             case GroupCallKind.GroupBy:
-                WriteGroupBy(writer, group.GroupBy!, source, fallback, values, typeParameters);
+                WriteGroupBy(writer, group.GroupBy!, source, fallback, values, typeParameters, afterSelect: site.ProjectedFrom is not null);
                 return;
 
             case GroupCallKind.ProjectedWhere or GroupCallKind.ProjectedOrder:
@@ -802,13 +826,14 @@ internal static class InterceptorEmitter
             .Close()
             .Line();
         WriteCaptures(writer, group.CaptureCount, group.CaptureParameter);
+        var rows = WriteGroupRows(writer, group.Collections);
 
         var call = group.Kind switch
         {
             GroupCallKind.Where when site.Operator == OperatorKind.Where => $"{SqlGrouping}.Where({source}, {template}, {values}, {slots})",
             GroupCallKind.Order => $"{SqlGrouping}.{site.Operator}({source}, {values}[0], {slots})",
             GroupCallKind.Select =>
-                $"({Queryable}<{typeParameters[typeParameters.Count - 1]}>)(object){SqlGrouping}.Select({source}, {values}, {slots}, {ReaderHelper}({group.ReaderCode}))",
+                $"({Queryable}<{typeParameters[typeParameters.Count - 1]}>)(object){SqlGrouping}.Select({source}, {values}, {slots}, {rows}{ReaderHelper}({group.ReaderCode}))",
             _ => Terminal(site, group.Kind == GroupCallKind.Where ? $"{SqlGrouping}.Where({source}, {template}, {values}, {slots})" : source),
         };
         writer.Line($"return {call};").Close();
@@ -823,14 +848,16 @@ internal static class InterceptorEmitter
     }
 
     private static void WriteGroupBy(
-        CodeWriter writer, GroupByModel groupBy, string source, string fallback, string values, EquatableArray<string> typeParameters)
+        CodeWriter writer, GroupByModel groupBy, string source, string fallback, string values, EquatableArray<string> typeParameters, bool afterSelect)
     {
         var entity = groupBy.EntityType;
         var key = typeParameters[1];
         var element = typeParameters.Contains("TElement") ? "TElement" : typeParameters[0];
+
+        // After a Select, the query is the projection, which the entities are grouped through.
         writer
-            .Line($"var query = ({Queryable}<{entity}>)(object){source};")
-            .Open($"if (!{SqlQuery}.IsInterceptable(query))")
+            .Line(afterSelect ? $"var query = {source};" : $"var query = ({Queryable}<{entity}>)(object){source};")
+            .Open($"if (!{(afterSelect ? SqlProjection : SqlQuery)}.IsInterceptable(query))")
             .Line($"return {fallback};")
             .Close()
             .Line();
@@ -856,10 +883,16 @@ internal static class InterceptorEmitter
         }
 
         writer
-            .Line($"var groups = {SqlGrouping}.GroupBy<{entity}, {key}, {element}>(")
+            .Line(afterSelect
+                ? $"var groups = {SqlGrouping}.GroupByProjection<{typeParameters[0]}, {key}, {element}>("
+                : $"var groups = {SqlGrouping}.GroupBy<{entity}, {key}, {element}>(")
             .Line("    query,")
             .Line($"    {Strings(groupBy.KeyPaths)},");
-        if (groupBy.KeyValues.Count > 0)
+        if (afterSelect && groupBy.KeyValues.Count == 0)
+        {
+            writer.Line("    null,").Line("    null,");
+        }
+        else if (groupBy.KeyValues.Count > 0)
         {
             // The computed parts of the key, and the values their templates read.
             writer
@@ -880,9 +913,23 @@ internal static class InterceptorEmitter
         }
 
         WriteCaptures(writer, result.CaptureCount, result.CaptureParameter);
+        var rows = WriteGroupRows(writer, result.Collections);
         writer
-            .Line($"return ({Queryable}<{typeParameters[typeParameters.Count - 1]}>)(object){SqlGrouping}.Select(groups, {values}, {Slots(result.PredicateValues)}, {ReaderHelper}({result.ReaderCode}));")
+            .Line($"return ({Queryable}<{typeParameters[typeParameters.Count - 1]}>)(object){SqlGrouping}.Select(groups, {values}, {Slots(result.PredicateValues)}, {rows}{ReaderHelper}({result.ReaderCode}));")
             .Close();
+    }
+
+    // The rows of the groups a Select reads, as locals, and the argument that passes them; empty without any.
+    private static string WriteGroupRows(CodeWriter writer, EquatableArray<string> collections)
+    {
+        for (var i = 0; i < collections.Count; i++)
+        {
+            writer.Line($"var {ProjectionTranslator.CollectionLocal}{i.ToString(CultureInfo.InvariantCulture)} = {collections[i]};");
+        }
+
+        return collections.Count == 0
+            ? ""
+            : $"new {CollectionProjection}[] {{ {string.Join(", ", System.Linq.Enumerable.Range(0, collections.Count).Select(static i => ProjectionTranslator.CollectionLocal + i.ToString(CultureInfo.InvariantCulture)))} }}, ";
     }
 
     // Captured values are read once per call, in source order, from the lambda the caller built.

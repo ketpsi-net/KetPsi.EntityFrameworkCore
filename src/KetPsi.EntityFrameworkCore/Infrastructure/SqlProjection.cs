@@ -27,6 +27,30 @@ public static class SqlProjection
         return source is ProjectedQueryable<T>;
     }
 
+    /// <summary>
+    /// Deletes the rows of the projected entity at <paramref name="deletedPath"/>, such as <c>"Blog"</c> after
+    /// <c>Select(p =&gt; p.Blog)</c>, and returns how many were deleted: <c>ExecuteDelete</c>.
+    /// </summary>
+    public static int ExecuteDelete<T>(IQueryable<T> source, string deletedPath)
+        => QueryRunner.ExecuteDelete(ToProjected(source), deletedPath ?? throw new ArgumentNullException(nameof(deletedPath)));
+
+    /// <summary>The async form of <see cref="ExecuteDelete{T}(IQueryable{T}, string)"/>: <c>ExecuteDeleteAsync</c>.</summary>
+    public static Task<int> ExecuteDeleteAsync<T>(IQueryable<T> source, string deletedPath, CancellationToken cancellationToken = default)
+        => QueryRunner.ExecuteDeleteAsync(ToProjected(source), deletedPath ?? throw new ArgumentNullException(nameof(deletedPath)), cancellationToken);
+
+    /// <summary>
+    /// Sets properties of the entities the projection reads and returns how many rows were updated: <c>ExecuteUpdate</c>.
+    /// The setters' names are paths of the queried entity, such as <c>"Blog.Name"</c> or <c>"$0.Name"</c>, which the
+    /// generator wrote through the projected members; they are all in one table, as in EF Core.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">There is no setter, or the setters are in more than one table.</exception>
+    public static int ExecuteUpdate<T>(IQueryable<T> source, IReadOnlyList<UpdateSetter> setters)
+        => QueryRunner.ExecuteUpdate(ToProjected(source), setters ?? throw new ArgumentNullException(nameof(setters)));
+
+    /// <summary>The async form of <see cref="ExecuteUpdate{T}(IQueryable{T}, IReadOnlyList{UpdateSetter})"/>: <c>ExecuteUpdateAsync</c>.</summary>
+    public static Task<int> ExecuteUpdateAsync<T>(IQueryable<T> source, IReadOnlyList<UpdateSetter> setters, CancellationToken cancellationToken = default)
+        => QueryRunner.ExecuteUpdateAsync(ToProjected(source), setters ?? throw new ArgumentNullException(nameof(setters)), cancellationToken);
+
     /// <summary>Appends <c>Skip</c>.</summary>
     public static IQueryable<T> Skip<T>(IQueryable<T> source, int count)
     {

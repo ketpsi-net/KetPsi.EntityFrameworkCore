@@ -160,7 +160,7 @@ public sealed class PredicateTranslatorTests
     [InlineData("b => b.Name.ToUpperInvariant() == name", "KP2003", "b.Name.ToUpperInvariant()")]
     [InlineData("b => b.Name.Trim('a') == name", "KP2003", "b.Name.Trim('a')")]
     [InlineData("b => b.Status.ToString() == name", "KP2003", "b.Status.ToString()")]
-    [InlineData("b => EF.Functions.Collate(b.Name, \"x\") == name", "KP2004", "EF.Functions.Collate(b.Name, \"x\")")]
+    [InlineData("b => EF.Functions.DateDiffMicrosecond(DateTime.Now, DateTime.Now) > b.Rating", "KP2004", "EF.Functions.DateDiffMicrosecond(DateTime.Now, DateTime.Now)")]
     [InlineData("b => b.Posts.Any()", "KP2005", "b.Posts.Any()")]
     [InlineData("b => b.Rating > anon.Limit + 1", "KP2007", "anon")]
     [InlineData("b => b.Rating > ids.Count(x => x > 1)", "KP2007", "x => x > 1")]

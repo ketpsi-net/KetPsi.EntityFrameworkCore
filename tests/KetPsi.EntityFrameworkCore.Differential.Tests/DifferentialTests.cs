@@ -677,6 +677,68 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             { "UpdateGadgetsAsync", [] },
             { "UpdateTrackedGadget", [] },
             { "UpdateTicketsConverted", [] },
+            { "UpdateGadgetsThroughProjection", [] },
+            { "UpdateCategoriesThroughProjection", ["!"] },
+            { "UpdateCategoriesFromGadgets", [] },
+            { "UpdateGadgetsThroughJoin", [] },
+            { "UpdateCategoriesThroughJoin", [] },
+            { "UpdateGadgetsThroughJoinAsync", [] },
+            { "DeleteCategoriesThroughProjection", [] },
+            { "DeleteCategoriesThroughProjectionAsync", [] },
+            { "GadgetNamesOfView", [2] },
+            { "GadgetNamesOfViewProjected", [] },
+            { "ExpensiveGadgetsOfSql", [] },
+            { "ExpensiveGadgetCount", [15m] },
+            { "ActiveGadgetsOfFunction", [] },
+            { "GadgetStatsOfKeylessView", [] },
+            { "GadgetsJoinedToSql", [] },
+            { "AccessoriesFiltered", [] },
+            { "AccessoriesFilteredCount", [] },
+            { "AccessoriesWithGadgets", [] },
+            { "GadgetsJoinedToAccessories", [] },
+            { "AccessoryNamesWhere", ["s"] },
+            { "AccessoriesDeleted", [] },
+            { "GadgetsByDateParts", [] },
+            { "GadgetDateTimesFromParts", [3] },
+            { "GadgetTimesFromParts", [] },
+            { "GadgetOffsetsFromParts", [] },
+            { "GadgetDataLengths", [] },
+            { "GadgetDateAndNumberTests", [] },
+            { "GadgetsNotNumeric", [] },
+            { "GadgetsCollated", ["doom"] },
+            { "GadgetsCollated", ["DOOM"] },
+            { "GadgetsCollatedOrder", [] },
+            { "GadgetsRandom", [] },
+            { "GadgetsAtTimeZone", [] },
+            { "GroupFirstGadgets", [] },
+            { "GroupFirstGadgetsNoTracking", [] },
+            { "GroupFirstNames", [] },
+            { "GroupGadgetLists", [] },
+            { "GroupNameArrays", [] },
+            { "GroupFilteredIds", [2] },
+            { "GroupNullableKeyIds", [] },
+            { "GroupFirstEmptyAfterWhere", [] },
+            { "GadgetComputedAggregates", [3] },
+            { "GadgetComputedAggregateHaving", [] },
+            { "PostBlogRatings", [] },
+            { "PostBlogNames", [] },
+            { "CommentPostBlogRatings", [] },
+            { "GroupsOfComputedKey", [] },
+            { "GroupsOfComputedCompositeKey", [] },
+            { "GroupsOfCollectionKey", [] },
+            { "GroupsOfConstantKey", [] },
+            { "GroupByAfterSelect", [] },
+            { "GroupByAfterSelectThroughNavigation", [] },
+            { "GroupByAfterSelectOfOneColumn", [] },
+            { "GroupsAfterSelect", [] },
+            { "GroupByAfterSelectWithResult", [] },
+            { "GadgetsByConstant", [] },
+            { "GadgetsByConstantNoRows", [] },
+            { "GadgetsByConstantAndCategory", ["all"] },
+            { "CustomersByLabelCount", [] },
+            { "BlogsByPostCount", [] },
+            { "BlogsByPostCountHaving", [] },
+            { "BlogsByAuthorAndPostCount", [] },
             { "GadgetsByCreatedYear", [] },
             { "GadgetsByYearAndMonth", [] },
             { "GadgetsByExpensive", [] },
@@ -790,6 +852,13 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         // EF Core 10 and later take the setters as a delegate, which can set properties conditionally.
         cases.Add("UpdateGadgetsConditionally", [true]);
         cases.Add("UpdateGadgetsConditionally", [false]);
+
+        // EF Core 9 can't set a property through a navigation; EF Core 10 and later can.
+        cases.Add("UpdateCategoriesThroughNavigation", []);
+        cases.Add("UpdateAuthorsThroughNavigation", []);
+#else
+        // EF Core 9 writes through a view; EF Core 10 and later reject it, which KetPsi follows on each.
+        cases.Add("GadgetNamesOfViewDeleted", []);
 #endif
 
         cases.Add("IncludePostTags", []);
@@ -1032,6 +1101,8 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("RightJoinFilteredInner", [3]);
         cases.Add("RightJoinNonNullable", []);
         cases.Add("GadgetSigns", []);
+        cases.Add("GadgetsGreatest", [3]);
+        cases.Add("GadgetsLeastOrdered", []);
 #endif
         return cases;
     }
@@ -1066,7 +1137,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "LoadModifyShadowSaveAsync(7)", "IncludePosts()", "IncludeAuthor()", "IncludeRequiredBlog()", "IncludePostsThenComments()",
         "IncludeBlogThenPosts()", "IncludeFirst()", "IncludeSingleAsync(1)", "IncludeSingleAsync(2)", "IncludeAfterTrackingBlog()",
         "LoadGraphModifySave()", "SelectEntityAndColumn()", "SelectAuthors()", "SelectBlogAndAuthor()", "SelectPostAndBlog()",
-        "SelectNavigationWithInclude()", "SelectEntityFirst()", "Groups()",
+        "SelectNavigationWithInclude()", "SelectEntityFirst()", "Groups()", "GroupsOfComputedKey()", "GroupFirstGadgets()", "GadgetNamesOfView(2)", "ActiveGadgetsOfFunction()", "AccessoriesFiltered()",
         "FindBlog(1)", "FindPostAsync(101)", "FindTrackedTwice(3)", "DeleteTrackedComment()", "JoinEntities()",
         "FromSqlTracked()", "FromSqlAsWrittenTracked()",
         "TicketsTracked()", "FindTicket(2)", "FindTicketTwice(3)", "TicketsWithNotesTracked()", "LoadModifySaveTicket(3)",
@@ -1338,6 +1409,11 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         Prefs p => PrefsValues(p),
         Alert a => AlertValues(a),
         Visit v => VisitValues(v),
+        GadgetName n => string.Create(CultureInfo.InvariantCulture, $"{n.Id}|{n.Name}|{n.Quantity}"),
+        ExpensiveGadget e => string.Create(CultureInfo.InvariantCulture, $"{e.Id}|{e.Name}|{e.Price:0.00}"),
+        ActiveGadget a => string.Create(CultureInfo.InvariantCulture, $"{a.Id}|{a.Name}"),
+        GadgetStat s => string.Create(CultureInfo.InvariantCulture, $"{s.Name}|{s.Quantity}"),
+        Accessory a => string.Create(CultureInfo.InvariantCulture, $"{a.Id}|{a.Name}|{a.GadgetId}|{a.CategoryId?.ToString(CultureInfo.InvariantCulture) ?? "null"}"),
         _ => throw new ArgumentException(entity.GetType().Name, nameof(entity)),
     };
 

@@ -33,6 +33,7 @@ namespace KetPsi.EntityFrameworkCore.Generator.Model;
 /// <param name="Update">For <c>ExecuteUpdate</c>, its setters.</param>
 /// <param name="Setter">For a <c>SetProperty</c> call of EF Core 10's setters builder, its setter.</param>
 /// <param name="Chain">The query the call is part of, which the EF Core fallback leaves to EF Core as a whole.</param>
+/// <param name="DeletedPath">For <c>ExecuteDelete</c> after <c>Select</c>, the path of the projected entity it deletes.</param>
 internal sealed record CallSite(
     string ElementType,
     LocationInfo Location,
@@ -56,7 +57,8 @@ internal sealed record CallSite(
     PredicateModel? OrderKey = null,
     UpdateModel? Update = null,
     SetterModel? Setter = null,
-    QueryChain? Chain = null);
+    QueryChain? Chain = null,
+    string? DeletedPath = null);
 
 /// <summary>The query a call is part of: one fluent expression, from its source to its last call.</summary>
 /// <param name="Top">The whole expression, which tells the queries apart.</param>

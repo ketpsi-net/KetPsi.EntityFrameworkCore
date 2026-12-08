@@ -114,6 +114,16 @@ internal static class SeedData
 
     // Nulls in every nullable column, a price below its cost, a zero discount that divides by zero, wildcards in notes,
     // names with spaces and in another case, a shipping date before the creation date, and a long beyond int.
+    // A gadget out of stock, one in the Toys category, one in the hidden category, and one without a category.
+    public static IEnumerable<Accessory> Accessories() =>
+    [
+        new() { Id = 1, Name = "case", GadgetId = 1, CategoryId = 1 },
+        new() { Id = 2, Name = "cable", GadgetId = 4, CategoryId = 1 },
+        new() { Id = 3, Name = "stand", GadgetId = 3, CategoryId = 4 },
+        new() { Id = 4, Name = "sleeve", GadgetId = 2, CategoryId = 3 },
+        new() { Id = 5, Name = "strap", GadgetId = 5, CategoryId = null },
+    ];
+
     public static IEnumerable<Gadget> Gadgets() =>
     [
         new() { Id = 1, Name = "Dune", Code = "DU", Note = "50%_off", Price = 10m, Cost = 6m, Quantity = 12, Discount = 2, Stock = 5, Views = 100, Rating = 4.5, CreatedAt = GadgetDay(1), ShippedAt = GadgetDay(3), IsActive = true, IsFeatured = true, Shade = Shade.Active, CategoryId = 1 },

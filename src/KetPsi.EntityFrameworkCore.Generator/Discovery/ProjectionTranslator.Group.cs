@@ -23,9 +23,9 @@ internal sealed partial class ProjectionTranslator
         "a key must be a property, one through reference navigations, a value the database can compute from them, or an " +
         "anonymous type of those";
     private const string ReasonKeyType = "a computed key must be a number, a string, a boolean, a date or a time, not an enum or a converted type";
-    private const string ReasonKeyCollection =
-        "a key can't read a collection, such as x.Tags.Count or x.Posts.Count(), which SQL Server can't group by";
     private const string KeyCaptures = "keyCaptures";
+    private const string ReasonProjectedElement =
+        "after Select, GroupBy can't take an element selector; select the elements in the Select, or group the entities";
     private const string ReasonTupleKey = "EF Core cannot translate a ValueTuple.Create key; use an anonymous type, such as x => new { x.A, x.B }";
     private const string ReasonGroupItself =
         "the group itself cannot be read; select its key and aggregates, such as g.Key and g.Count()";
@@ -69,8 +69,17 @@ internal sealed partial class ProjectionTranslator
     /// <param name="model">The semantic model of the call's tree.</param>
     /// <param name="location">Where diagnostics about the entities point when they have no source.</param>
     /// <param name="cancellationToken">Cancels the translation.</param>
+    /// <param name="projectedSelect">
+    /// For a <c>GroupBy</c> right after a <c>Select</c> of the entity query, that <c>Select</c>'s lambda: it selects the
+    /// elements of the groups, as an element selector does, and the key reads its members.
+    /// </param>
     public static (GroupShape? Group, DiagnosticInfo? Diagnostic) TranslateGroupBy(
-        IInvocationOperation invocation, INamedTypeSymbol entity, SemanticModel model, LocationInfo location, CancellationToken cancellationToken)
+        IInvocationOperation invocation,
+        INamedTypeSymbol entity,
+        SemanticModel model,
+        LocationInfo location,
+        CancellationToken cancellationToken,
+        LambdaExpressionSyntax? projectedSelect = null)
     {
         var lambdas = invocation.Arguments
             .Where(static a => a.Parameter?.Ordinal > 0)
@@ -86,7 +95,20 @@ internal sealed partial class ProjectionTranslator
         var elementLambda = lambdas.Count > 1 && lambdas[1].Arity == 2 ? lambdas[1].Lambda : null;
         var resultLambda = lambdas[lambdas.Count - 1].Arity == 3 ? lambdas[lambdas.Count - 1].Lambda : null;
 
-        var (key, keyDiagnostic) = TranslateKey(keyLambda, entity, model, location, cancellationToken);
+        // After a Select, the Select is the element selector, and the key reads the members it selects.
+        GroupElement? projected = null;
+        if (projectedSelect is not null)
+        {
+            if (elementLambda is not null)
+            {
+                return (null, KeyNotSupported(elementLambda, ReasonProjectedElement));
+            }
+
+            elementLambda = projectedSelect;
+            projected = ElementOf(projectedSelect, entity, model, cancellationToken);
+        }
+
+        var (key, keyDiagnostic) = TranslateKey(keyLambda, entity, model, location, cancellationToken, projected);
         if (keyDiagnostic is not null)
         {
             return (null, keyDiagnostic);
@@ -159,6 +181,20 @@ internal sealed partial class ProjectionTranslator
         try
         {
             var code = translator.Translate(operation);
+
+            // A Select that reads the rows of its groups is built once they load: it is translated again, reading the
+            // values first, and reads every part of the key, which the rows are matched by.
+            if (translator._collections.Count > 0)
+            {
+                translator = ForGroup(lambda, group, model, location, cancellationToken)!;
+                translator._deferred = true;
+                code = translator.Translate(operation);
+                for (var i = 0; i < group.KeyParts.Count; i++)
+                {
+                    translator.Register($"{GroupValueType}.Key({i.ToString(CultureInfo.InvariantCulture)})", hasPredicate: false);
+                }
+            }
+
             translator.RecordGroupMember("", operation);
             if (translator._groupValues.Count == 0)
             {
@@ -181,7 +217,8 @@ internal sealed partial class ProjectionTranslator
                     translator.CaptureCount,
                     translator.Resolved(translator._groupValues),
                     translator.Resolved(translator._predicateValues),
-                    translator._groupMembers.ToEquatableArray()),
+                    translator._groupMembers.ToEquatableArray(),
+                    Collections: translator._collections.Select(translator.ResolveCaptures).ToEquatableArray()),
                 null);
         }
         catch (TranslationException exception)
@@ -271,7 +308,13 @@ internal sealed partial class ProjectionTranslator
 
     // A Select or result selector on groups, as an interceptor passes it.
     private static GroupCallModel SelectCall(ProjectionModel projection, GroupCallKind kind)
-        => new(kind, Values: projection.GroupValues, PredicateValues: projection.PredicateValues, ReaderCode: projection.ReaderCode, CaptureCount: projection.CaptureCount);
+        => new(
+            kind,
+            Values: projection.GroupValues,
+            PredicateValues: projection.PredicateValues,
+            ReaderCode: projection.ReaderCode,
+            CaptureCount: projection.CaptureCount,
+            Collections: projection.Collections);
 
     /// <summary>The model of a <c>Select</c> on groups, as an interceptor passes it.</summary>
     public static GroupCallModel SelectCall(ProjectionModel projection) => SelectCall(projection, GroupCallKind.Select);
@@ -344,7 +387,12 @@ internal sealed partial class ProjectionTranslator
     }
 
     private static ((IReadOnlyList<KeyPart> Parts, GroupKeyKind Kind, ProjectionModel Projection, List<string> Slots)? Key, DiagnosticInfo? Diagnostic) TranslateKey(
-        LambdaExpressionSyntax lambda, INamedTypeSymbol entity, SemanticModel model, LocationInfo location, CancellationToken cancellationToken)
+        LambdaExpressionSyntax lambda,
+        INamedTypeSymbol entity,
+        SemanticModel model,
+        LocationInfo location,
+        CancellationToken cancellationToken,
+        GroupElement? projected = null)
     {
         var node = lambda.Body as SyntaxNode ?? lambda;
         if (Parameters(lambda, model, cancellationToken) is not { Count: 1 } parameters
@@ -359,13 +407,22 @@ internal sealed partial class ProjectionTranslator
         var slots = new List<string>();
         var writer = new CapturedValueWriter(model, parameter, cancellationToken);
 
-        // A part that is not a property is computed by the database, as EF Core groups by it.
+        (IReadOnlyList<IPropertySymbol> Path, INamedTypeSymbol Owner)? KeyPath(IOperation value)
+            => projected is null ? PathOf(value, parameter, entity) : ProjectedPath(value, parameter, entity, projected);
+
+        // After a Select, a computed key reads the members of the projection as the properties they select.
+        Func<ExpressionSyntax, PredicateOperand?>? Operands()
+            => projected is null
+                ? null
+                : node => model.GetOperation(node, cancellationToken) is { } read && ProjectedPath(read, parameter, entity, projected) is { } member
+                    ? new PredicateOperand(string.Join(".", member.Path.Select(static p => p.Name)), member.Path[member.Path.Count - 1].Type)
+                    : null;
+
+        // A part that is not a property is computed by the database, as EF Core groups by it. A constant, or a value that
+        // reads a collection, is computed in a derived table first, which the rows are grouped from, as EF Core does.
         KeyPart? Computed(string? memberName, IOperation value)
         {
-            // A constant key groups every row together, which SQL Server can't group by; EF Core selects it first.
-            if (value.Type is not { } type || value.Syntax is not ExpressionSyntax syntax
-                || !syntax.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
-                    .Any(name => SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(name, cancellationToken).Symbol, parameter)))
+            if (value.Type is not { } type || value.Syntax is not ExpressionSyntax syntax)
             {
                 return null;
             }
@@ -380,17 +437,11 @@ internal sealed partial class ProjectionTranslator
             string template;
             try
             {
-                template = PredicateTranslator.TranslateProjectedValue(syntax, parameter, model, slots, cancellationToken);
+                template = PredicateTranslator.TranslateProjectedValue(syntax, parameter, model, slots, cancellationToken, Operands());
             }
             catch (TranslationException)
             {
                 return null;
-            }
-
-            // SQL Server can't group by a subquery, as a collection's count or aggregate is.
-            if (template.Contains("Templates.CollectionTemplate(", StringComparison.Ordinal))
-            {
-                throw new TranslationException(KeyNotSupported(syntax, ReasonKeyCollection));
             }
 
             for (var i = first; i < slots.Count; i++)
@@ -415,7 +466,7 @@ internal sealed partial class ProjectionTranslator
                         return (null, KeyNotSupported(initializer.Syntax));
                     }
 
-                    if (PathOf(value, parameter, entity) is { } path)
+                    if (KeyPath(value) is { } path)
                     {
                         parts.Add(new KeyPart(target.Property.Name, path.Path, path.Owner));
                     }
@@ -438,7 +489,7 @@ internal sealed partial class ProjectionTranslator
 
             default:
                 kind = GroupKeyKind.Single;
-                if (PathOf(operation, parameter, entity) is { } single)
+                if (KeyPath(operation) is { } single)
                 {
                     parts.Add(new KeyPart(null, single.Path, single.Owner));
                 }
@@ -464,7 +515,10 @@ internal sealed partial class ProjectionTranslator
             return (null, KeyNotSupported(node));
         }
 
-        var (projection, diagnostic) = Translate(lambda, entity, model, location, cancellationToken);
+        // After a Select, the key reads the projection's members, which only the reader below reads.
+        var (projection, diagnostic) = projected is null
+            ? Translate(lambda, entity, model, location, cancellationToken)
+            : (new ProjectionModel(default, default, "", default), null);
         if (diagnostic is not null)
         {
             return (null, diagnostic);
@@ -493,6 +547,35 @@ internal sealed partial class ProjectionTranslator
         return shape.TypeName.EndsWith("?", StringComparison.Ordinal)
             ? $"({Reader}.IsDBNull({ordinal}) ? throw new global::System.InvalidOperationException(global::KetPsi.EntityFrameworkCore.Infrastructure.NullValue.Message) : {read})"
             : read;
+    }
+
+    // A member the Select before GroupBy selects as a property, such as x.CategoryId of new { g.CategoryId, g.Price }.
+    private static (IReadOnlyList<IPropertySymbol> Path, INamedTypeSymbol Owner)? ProjectedPath(
+        IOperation operation, IParameterSymbol parameter, INamedTypeSymbol entity, GroupElement projected)
+    {
+        IReadOnlyList<IPropertySymbol>? path = null;
+        if (operation is IPropertyReferenceOperation { Instance: IParameterReferenceOperation { Parameter: var member }, Property.Name: var name }
+            && SymbolEqualityComparer.Default.Equals(member, parameter) && projected.Members is { } members && members.TryGetValue(name, out var found))
+        {
+            path = found;
+        }
+        else if (operation is IParameterReferenceOperation { Parameter: var self } && SymbolEqualityComparer.Default.Equals(self, parameter))
+        {
+            path = projected.Path;
+        }
+
+        if (path is not { Count: > 0 })
+        {
+            return null;
+        }
+
+        var owner = entity;
+        for (var i = 0; i < path.Count - 1; i++)
+        {
+            owner = EntityShapeBuilder.NavigationTarget(path[i].Type) ?? owner;
+        }
+
+        return (path, owner);
     }
 
     private static DiagnosticInfo KeyNotSupported(SyntaxNode syntax, string reason = ReasonKey)
@@ -589,6 +672,14 @@ internal sealed partial class ProjectionTranslator
         {
             code = ReadKeyPart(part, operation.Syntax, out valueCode);
         }
+        else if (operation is IInvocationOperation rows && GroupRows(rows) is { } collection)
+        {
+            // The rows of the group: no group value another call can read.
+            code = collection;
+            _lastLeaf = operation;
+            _lastLeafValue = null;
+            return true;
+        }
         else if (operation is IInvocationOperation invocation && IsGroupRooted(SourceOf(invocation)))
         {
             code = ReadAggregate(invocation, out valueCode);
@@ -599,6 +690,8 @@ internal sealed partial class ProjectionTranslator
             return false;
         }
 
+        // With the group's rows, the result is built after they load, so the row is read into locals first.
+        code = Hoist(code);
         _lastLeaf = operation;
         _lastLeafValue = valueCode;
         return true;
@@ -783,7 +876,6 @@ internal sealed partial class ProjectionTranslator
                     throw FailGroup(syntax, ReasonGroupOperator);
                 }
 
-                var (property, owner) = ElementProperty(selector, syntax);
                 var kind = method.Name switch
                 {
                     "Sum" => OperatorKind.Sum,
@@ -791,8 +883,21 @@ internal sealed partial class ProjectionTranslator
                     "Min" => OperatorKind.Min,
                     _ => OperatorKind.Max,
                 };
+                var valueType = $"{AggregateValueTypeType}.{CallSiteAnalyzer.AggregateValueType(kind, selected)}";
+
+                // A selector that computes, or reads through a navigation, is a value the database aggregates, as EF Core does.
+                if (ComputedSelector(selector) is { } computedSelector)
+                {
+                    var computedCode = $"{GroupValueType}.Aggregate({AggregateFunctionType}.{method.Name}, {computedSelector}, {valueType})";
+                    var computedOrdinal = Ordinal(Register(computedCode, hasPredicate: true));
+                    return kind is OperatorKind.Min or OperatorKind.Max
+                        ? ReadColumn(EntityShapeBuilder.ScalarShape(selected, "") ?? throw FailGroup(syntax, ReasonGroupSelector), computedOrdinal, throughNavigation: true, asNullable: false)
+                        : ReadNumber(method.ReturnType, computedOrdinal, syntax);
+                }
+
+                var (property, owner) = ElementProperty(selector, syntax);
                 var aggregateCode =
-                    $"{GroupValueType}.Aggregate({AggregateFunctionType}.{method.Name}, \"{property.Name}\", {AggregateValueTypeType}.{CallSiteAnalyzer.AggregateValueType(kind, selected)})";
+                    $"{GroupValueType}.Aggregate({AggregateFunctionType}.{method.Name}, \"{property.Name}\", {valueType})";
                 valueCode = aggregateCode;
                 var ordinal = Ordinal(Register(aggregateCode, hasPredicate: false));
                 return kind is OperatorKind.Min or OperatorKind.Max
@@ -841,6 +946,22 @@ internal sealed partial class ProjectionTranslator
         var lambda = Lambda(argument.Value) ?? throw FailGroup(syntax, ReasonGroupOperator);
         var (predicate, diagnostic) = PredicateTranslator.Translate(lambda, _model, _cancellationToken, ValueCode, operands: null, _predicateValues);
         return diagnostic is null ? predicate!.TemplateCode : throw new TranslationException(diagnostic);
+    }
+
+    // The template of an aggregate's selector over the grouped entity when it is not one of its own columns: a computed
+    // value, or one through a navigation; null for a column, which the aggregate reads by name.
+    private string? ComputedSelector(LambdaExpressionSyntax? selector)
+    {
+        if (selector is null || !_group!.Element.IsEntity
+            || Parameters(selector, _model, _cancellationToken) is not { Count: 1 } parameters
+            || selector.Body is not ExpressionSyntax body
+            || _model.GetOperation(body, _cancellationToken) is not { } operation
+            || PathOf(operation, parameters[0], _group.Entity) is { Path.Count: 1 })
+        {
+            return null;
+        }
+
+        return PredicateTranslator.TranslateGroupedValue(body, parameters[0], _model, ValueCode, _predicateValues, _cancellationToken);
     }
 
     // The property an aggregate of the group reads from its element, which must be a column of the entity itself.

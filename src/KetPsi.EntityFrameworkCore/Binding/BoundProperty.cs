@@ -21,8 +21,20 @@ namespace KetPsi.EntityFrameworkCore.Binding;
 /// For a property of an object stored as JSON, where it is in the document of <paramref name="ColumnName"/>, such as
 /// <c>$.Theme</c>, read with <c>JSON_VALUE</c>; <see langword="null"/> for a column.
 /// </param>
+/// <param name="Through">
+/// For a property a query filter reads through a reference navigation, such as <c>Blog.IsDeleted</c>, the navigation
+/// and what it reads; <see langword="null"/> for a property of the entity itself.
+/// </param>
 internal sealed record BoundProperty(
-    string Name, string ColumnName, string StoreType, bool IsNullable, Type ClrType, bool IsShadow, ValueConverter? Converter = null, string? JsonPath = null)
+    string Name,
+    string ColumnName,
+    string StoreType,
+    bool IsNullable,
+    Type ClrType,
+    bool IsShadow,
+    ValueConverter? Converter = null,
+    string? JsonPath = null,
+    BoundReference? Through = null)
 {
     /// <summary>The value the column holds for <paramref name="value"/>, as EF Core sends it.</summary>
     public object? ToProvider(object? value)
@@ -37,8 +49,18 @@ internal sealed record BoundProperty(
     }
 
     /// <summary>The CLR value for a value read from the column, as EF Core materializes it.</summary>
+    /// <remarks>A property <see cref="Through"/> a reference reads its target's column.</remarks>
     public object? FromProvider(object? value)
         => Converter is null || value is null or DBNull && !Converter.ConvertsNulls
             ? value
             : Converter.ConvertFromProvider(value is DBNull ? null : value);
 }
+
+/// <summary>
+/// A property a query filter reads through a reference navigation, such as <c>Blog.IsDeleted</c> of a post's filter: the
+/// navigation, its target entity, and the property of the target it reads, which can go through one more.
+/// </summary>
+/// <param name="Navigation">The reference navigation of the filtered entity.</param>
+/// <param name="Target">The navigation's target entity.</param>
+/// <param name="Read">The property of the target that is read.</param>
+internal sealed record BoundReference(BoundNavigation Navigation, BoundEntity Target, BoundProperty Read);

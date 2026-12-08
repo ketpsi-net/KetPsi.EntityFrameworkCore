@@ -131,7 +131,7 @@ internal sealed class CapturedValueWriter
     private static bool IsName(ExpressionSyntax expression)
         => expression.Parent is MemberAccessExpressionSyntax access && access.Name == expression
             || expression.Parent is MemberBindingExpressionSyntax
-            || expression.Parent is NameColonSyntax;
+            || expression.Parent is NameColonSyntax or NameEqualsSyntax;
 
     private string NameOf(ITypeSymbol type, SyntaxNode syntax)
         => type.IsAnonymousType || !IsAccessible(type)
@@ -235,10 +235,19 @@ internal sealed class CapturedValueWriter
             return base.VisitInvocationExpression(node);
         }
 
+        // The type is written with its full name, which is an expression rather than a type in the syntax tree, so the
+        // creation is written again around it, as an implicit one is.
         public override SyntaxNode? VisitObjectCreationExpression(ObjectCreationExpressionSyntax node)
-            => Model.GetSymbolInfo(node, CancellationToken).Symbol is IMethodSymbol constructor && writer.IsAccessible(constructor)
-                ? base.VisitObjectCreationExpression(node)
-                : throw Fail(node);
+        {
+            if (Model.GetOperation(node, CancellationToken) is not IObjectCreationOperation { Constructor: { } constructor, Type: { } type }
+                || !writer.IsAccessible(constructor) || node.Initializer is not null)
+            {
+                throw Fail(node);
+            }
+
+            var arguments = node.ArgumentList is { } list ? Visit(list)!.ToFullString() : "()";
+            return SyntaxFactory.ParseExpression($"new {writer.NameOf(type, node)}{arguments}");
+        }
 
         public override SyntaxNode? VisitImplicitObjectCreationExpression(ImplicitObjectCreationExpressionSyntax node)
         {
