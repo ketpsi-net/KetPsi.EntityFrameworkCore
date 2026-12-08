@@ -2775,6 +2775,14 @@ internal sealed class SqlBuilder
                     ? text
                     : throw new InvalidOperationException(ExceptionMessages.CollationNotConstant);
                 return new SqlValue(sql[0] + " COLLATE " + collation, arguments[0].IsNullable, arguments[0].ClrType, readsRow, IsCompound: true);
+            case ValueFunction.VectorDistance:
+                // The metric is written as a constant, as EF Core writes it; SQL Server takes only a name it knows.
+                var metric = function.Arguments[0] is BoundSlotValue metricSlot && values[metricSlot.ValueIndex] is string metricName
+                    && metricName.ToLowerInvariant() is "cosine" or "euclidean" or "dot"
+                    ? metricName
+                    : throw new InvalidOperationException(ExceptionMessages.VectorMetricNotConstant);
+                return new SqlValue(
+                    "VECTOR_DISTANCE(N'" + metric + "', " + sql[1] + ", " + sql[2] + ")", arguments[1].IsNullable || arguments[2].IsNullable, typeof(double), readsRow);
             default:
                 return null;
         }

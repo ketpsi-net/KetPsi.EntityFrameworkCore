@@ -34,6 +34,7 @@ public sealed class FunctionValueTemplate : ValueTemplate
             ValueFunction.Pow or ValueFunction.Atan2 => (2, 2),
             ValueFunction.Greatest or ValueFunction.Least => (1, 254),
             ValueFunction.Collate or ValueFunction.AtTimeZone => (2, 2),
+            ValueFunction.VectorDistance => (3, 3),
             ValueFunction.DateFromParts => (3, 3),
             ValueFunction.DateTimeFromParts => (7, 7),
             ValueFunction.DateTime2FromParts => (8, 8),

@@ -196,6 +196,10 @@ on a `DbSet`, but after any KetPsi operator they run the query and finish in mem
     Server takes it), `DataLength`, `IsDate`, `IsNumeric`, `Collate(value, "Latin1_General_CS_AS")` (a constant
     collation name), `Random()`, `AtTimeZone`, `PatIndex(pattern, value)`, and the full-text `Contains` and
     `FreeText`, with a language term or not (they need a full-text index, as in EF Core).
+  - `EF.Functions.VectorDistance("cosine", x.Embedding, probe)` (EF Core 10 and later, SQL Server 2025) of a
+    `SqlVector<float>` property mapped to a `vector(n)` column, in filters, orderings and projections:
+    `VECTOR_DISTANCE(N'cosine', ...)`, the metric (`cosine`, `euclidean` or `dot`) written as a constant, as EF
+    Core writes it. The vector property is read like any column.
   - `EF.Functions.Greatest(a, b, ...)` and `Least(...)` are `GREATEST` and `LEAST` with EF Core 11, which translates
     them; EF Core 9 and 10 throw for them, and KetPsi reports KP2004 there.
   - Not translated, as in EF Core (KP2003): `DayOfWeek`, `Ticks`, `AddTicks`, `new DateTime(...)` of the row's values,

@@ -236,4 +236,10 @@ public enum ValueFunction
 
     /// <summary><c>EF.Functions.PatIndex(pattern, expression)</c>: the position of the pattern, from 1, or 0.</summary>
     PatIndex,
+
+    /// <summary>
+    /// <c>EF.Functions.VectorDistance(metric, vector1, vector2)</c> of SQL Server 2025: the distance of two vectors by
+    /// the metric, <c>cosine</c>, <c>euclidean</c> or <c>dot</c>, a constant.
+    /// </summary>
+    VectorDistance,
 }

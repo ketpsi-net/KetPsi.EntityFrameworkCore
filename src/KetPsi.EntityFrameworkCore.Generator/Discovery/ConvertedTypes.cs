@@ -29,12 +29,18 @@ internal static class ConvertedTypes
     [ThreadStatic]
     private static HashSet<string>? t_current;
 
-    /// <summary>Whether a property of <paramref name="type"/>, a class, is a column a converter stores.</summary>
+    /// <summary>
+    /// Whether a property of <paramref name="type"/>, a class, is a column a converter stores, or a vector of SQL Server
+    /// 2025, which the provider reads as it is.
+    /// </summary>
     public static bool Contains(ITypeSymbol type)
     {
         var name = Key(type);
-        return BuiltIn.Contains(name) || t_current?.Contains(name) == true;
+        return BuiltIn.Contains(name) || t_current?.Contains(name) == true
+            || type.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) == SqlVector;
     }
+
+    private const string SqlVector = "global::Microsoft.Data.SqlTypes.SqlVector<T>";
 
     /// <summary>Makes the converted classes of <paramref name="compilation"/> the ones the analysis on this thread sees.</summary>
     public static Scope Enter(Compilation compilation)

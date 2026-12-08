@@ -213,6 +213,44 @@ public sealed class ValueConverterGenerationTests
     }
 
     [Fact]
+    public void VectorDistance_OfAVectorColumn_IsTranslated()
+    {
+        var run = GeneratorHost.Run(TestSources.Usings + """
+            using Microsoft.Data.SqlTypes;
+
+            namespace App;
+
+            public sealed class Doc
+            {
+                public int Id { get; set; }
+                public SqlVector<float> Embedding { get; set; }
+            }
+
+            public sealed class DocDb : DbContext
+            {
+                public DbSet<Doc> Docs => Set<Doc>();
+
+                protected override void OnModelCreating(ModelBuilder modelBuilder)
+                    => modelBuilder.Entity<Doc>().Property(d => d.Embedding).HasColumnType("vector(3)");
+            }
+
+            public static class Queries
+            {
+                public static List<Doc> Nearest(DocDb db, SqlVector<float> probe)
+                    => db.Docs.OrderBy(d => EF.Functions.VectorDistance("cosine", d.Embedding, probe)).Take(3).ToList();
+
+                public static object Distances(DocDb db, SqlVector<float> probe)
+                    => db.Docs.Select(d => new { d.Id, Distance = EF.Functions.VectorDistance("euclidean", d.Embedding, probe) }).ToList();
+            }
+            """);
+
+        Assert.Empty(run.Diagnostics);
+        Assert.DoesNotContain(run.OutputProblems(), static d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+        Assert.Contains("GetFieldValue<global::Microsoft.Data.SqlTypes.SqlVector<float>>", run.Generated("KetPsi.EntityReaders.g.cs"), StringComparison.Ordinal);
+        Assert.Contains("ValueFunction.VectorDistance", run.Generated("KetPsi.Interceptors.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void DefaultTypeMappingConverter_ReportsKP3002()
     {
         var run = GeneratorHost.Run(TestSources.Usings + Model.Replace(

@@ -1460,6 +1460,11 @@ internal sealed class PredicateTranslator
                     _ => null,
                 };
 
+            // EF.Functions.VectorDistance of SQL Server 2025, which EF Core translates from 10 on.
+            case IInvocationOperation { TargetMethod: { Name: "VectorDistance" } vector, Arguments: { Length: 4 } vectorArguments }
+                when IsDbFunction(vector):
+                return Function("VectorDistance", vectorArguments[1].Value, vectorArguments[2].Value, vectorArguments[3].Value);
+
             case IInvocationOperation { TargetMethod: { Name: var name } method, Arguments: { Length: 3 } diff }
                 when name.StartsWith("DateDiff", System.StringComparison.Ordinal)
                     && (method.ReducedFrom ?? method).Parameters.FirstOrDefault()?.Type.ToDisplayString() == DbFunctions
