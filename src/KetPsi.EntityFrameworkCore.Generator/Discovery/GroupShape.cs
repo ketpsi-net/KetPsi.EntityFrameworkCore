@@ -63,6 +63,12 @@ internal sealed record KeyPart(
     string? MemberName, IReadOnlyList<IPropertySymbol> Path, INamedTypeSymbol Owner, string? TemplateCode = null, ITypeSymbol? Type = null)
 {
     public bool IsComputed => TemplateCode is not null;
+
+    /// <summary>
+    /// For a computed part that captures no variable, translates it again with a predicate's values, appending them to
+    /// the list it is given, as a count predicate compares the rows with it.
+    /// </summary>
+    public Func<List<string>, string>? InPredicate { get; init; }
 }
 
 /// <summary>

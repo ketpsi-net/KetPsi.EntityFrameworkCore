@@ -468,7 +468,19 @@ internal sealed partial class ProjectionTranslator
                 slots[i] = writer.ResolveCaptures(slots[i], body).Replace(Captures + "[", KeyCaptures + "[");
             }
 
-            return new KeyPart(memberName, [], entity, template, type);
+            // A count predicate compares its rows with the part as the same value computed from them, translated again
+            // with the predicate's values; a captured variable is read from the key's lambda, which the predicate's
+            // interceptor doesn't have.
+            var captures = false;
+            for (var i = first; i < slots.Count; i++)
+            {
+                captures |= slots[i].Contains(KeyCaptures + "[");
+            }
+
+            return new KeyPart(memberName, [], entity, template, type)
+            {
+                InPredicate = captures ? null : predicateSlots => PredicateTranslator.TranslateProjectedValue(syntax, parameter, model, predicateSlots, cancellationToken, Operands()),
+            };
         }
 
         GroupKeyKind kind;
@@ -1156,9 +1168,15 @@ internal sealed partial class ProjectionTranslator
             return null;
         }
 
+        // A computed part is the same value computed from the row, which every row of its group has.
         var index = IsWholeKey(operation) ? _group!.KeyKind == GroupKeyKind.Single ? 0 : (int?)null : KeyPartIndex(operation);
-        return index is { } part && _group!.KeyParts[part] is { IsComputed: false } key
-            ? $"new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.PropertyValueTemplate(\"{string.Join(".", key.Path.Select(static p => p.Name))}\")"
+        return index is { } part ? _group!.KeyParts[part] switch
+            {
+                { IsComputed: false } key =>
+                    $"new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.PropertyValueTemplate(\"{string.Join(".", key.Path.Select(static p => p.Name))}\")",
+                { InPredicate: { } translate } => translate(_predicateValues),
+                _ => null,
+            }
             : null;
     }
 

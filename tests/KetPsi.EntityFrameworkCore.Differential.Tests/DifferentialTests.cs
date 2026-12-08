@@ -1091,6 +1091,10 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("GroupElementsSelected", []);
         cases.Add("GroupElementsFirstSelected", []);
         cases.Add("GroupElementsOfNavigation", ["alpha"]);
+
+        // Count predicates that compare with a computed key.
+        cases.Add("GroupCountsOfComputedKey", []);
+        cases.Add("GroupCountsOfComputedKeyPart", []);
         cases.Add("GroupsByCountry", []);
         cases.Add("GroupsByBalance", []);
         cases.Add("GroupsByComputedEnum", []);

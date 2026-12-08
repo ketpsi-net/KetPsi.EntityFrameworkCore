@@ -534,7 +534,9 @@ var stats = await db.Posts
   that computes from them is KP2010.
 - Group values: `g.Key` and its members, `g.Count()`, `g.LongCount()`, `g.Count(predicate)` and
   `g.Where(predicate).Count()` (`COUNT(CASE WHEN ...)`, whose predicate can read through references and compare with
-  the key: `g.Count(p => p.Blog.IsActive)`, `g.Count(p => p.Id > g.Key * 100)`), `g.Sum/Average/Min/Max(x => x.Property)` and of a value
+  the key, computed keys too (`GroupBy(b => b.Rating % 3)` then `g.Count(b => b.Rating - 1 == g.Key)`, the key's
+  expression computed for the row), unless the key captures a variable: `g.Count(p => p.Blog.IsActive)`,
+  `g.Count(p => p.Id > g.Key * 100)`), `g.Sum/Average/Min/Max(x => x.Property)` and of a value
   computed from the element (`g.Sum(x => x.Price * x.Quantity)`, `g.Max(x => x.Name.Length)`) or read through its
   references (`g.Max(p => p.Blog.Rating)`, joined with `LEFT JOIN` so the group keeps rows without one, as EF Core's
   correlated subquery does) or a collection of it (`g.Sum(p => p.Comments.Count)`, computed in a derived table first,
@@ -569,7 +571,8 @@ var stats = await db.Posts
   (`GroupBy(p => p.BlogId, p => p.Title)...g.Where(t => t != "x").OrderBy(t => t).ToList()`,
   `GroupBy(p => p.BlogId, p => new { p.Id, p.Title })...g.OrderBy(x => x.Id).Select(x => x.Title).ToList()`). An
   element selector that computes a value is ordered and paged, not filtered or selected (KP2009).
-- Not supported yet (KP2011): a count predicate that compares with a computed key, and reading a member of a row after `First` or `Last` (`g.First().Title` loads
+- Not supported yet (KP2011): a count predicate that compares with a computed key that captures a variable
+  (`GroupBy(b => b.Rating + offset)`), and reading a member of a row after `First` or `Last` (`g.First().Title` loads
   and tracks the entity, which EF Core does not; select the member first). Operators other than the ones above on the
   groups are KP1008.
 

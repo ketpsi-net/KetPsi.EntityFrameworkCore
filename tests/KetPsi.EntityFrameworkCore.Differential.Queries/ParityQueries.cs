@@ -33,6 +33,15 @@ public static partial class Queries
             .Select(g => new { g.Key, First = g.OrderBy(x => x.Id).Select(x => new { x.Title, x.Name }).FirstOrDefault() })
             .OrderBy(x => x.Key).ToList();
 
+    public static object GroupCountsOfComputedKey(DiffDb db)
+        => db.Blogs.GroupBy(b => b.Rating % 3).Select(g => new { g.Key, Matching = g.Count(b => b.Rating - 1 == g.Key), Above = g.Count(b => b.Id > g.Key) })
+            .OrderBy(x => x.Key).ToList();
+
+    public static object GroupCountsOfComputedKeyPart(DiffDb db)
+        => db.Posts.GroupBy(p => new { p.BlogId, Length = p.Title.Length })
+            .Select(g => new { g.Key.BlogId, g.Key.Length, Long = g.LongCount(p => p.Title.Length == g.Key.Length && p.Id > 101) })
+            .OrderBy(x => x.BlogId).ThenBy(x => x.Length).ToList();
+
     public static object GroupElementsOfNavigation(DiffDb db, string name)
         => db.Posts.GroupBy(p => p.BlogId, p => p.Blog.Name).Select(g => new { g.Key, Names = g.Where(n => n != name).ToList() }).OrderBy(x => x.Key).ToList();
 }

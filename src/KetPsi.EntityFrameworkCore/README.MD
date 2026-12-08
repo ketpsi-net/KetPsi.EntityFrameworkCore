@@ -269,7 +269,7 @@ of its columns, whose members a `Select` reads (`g.Key.Name`). `GroupBy` after a
 `Select` as the element selector, as EF Core does: `Select(o => new { o.CategoryId, o.Price }).GroupBy(x => x.CategoryId)`,
 with `Where` and orderings on its members between them, and an element selector of those members. Aggregates can
 compute (`g.Sum(o => o.Price * o.Quantity)`), read through navigations (`g.Max(p => p.Blog.Rating)`) and read
-collections (`g.Sum(p => p.Comments.Count)`); count predicates can read through navigations and compare with the key.
+collections (`g.Sum(p => p.Comments.Count)`); count predicates can read through navigations and compare with the key, computed keys too.
 A `Select` can read the group's rows (`g.OrderBy(o => o.Id).First()`, `g.OrderBy(o => o.Id).Last()`,
 `g.Select(o => o.Name).ToList()`, `g.OrderBy(o => o.Id).Skip(1).Take(2).ToList()`, `g.ElementAtOrDefault(1)`), the
 elements of an element selector too, filtered and selected by their members (`g.Where(x => x.Price > 1).Select(x => x.Name)`),
@@ -379,7 +379,7 @@ KetPsi itself produces no trim or AOT warnings. EF Core still needs a few things
 | KP2001–KP2008 | Expression, navigation, method, `EF.Functions`, collection, property comparison, value or order key not translatable; a value is KP2007 only when the generated code can't compute it, such as a call to a private method |
 | KP2009 | Projection not supported: a projected collection with other operators or reading the projected row, a `Min` or `Max` of an enum or converted type, an instance method or `this`, a computed aggregate selector, or a type the generated code cannot reach |
 | KP2010 | `GroupBy` key not supported, such as a `ValueTuple.Create` key |
-| KP2011 | Group expression not supported: an entity or complex key read as a whole, or a count predicate that compares with a computed key |
+| KP2011 | Group expression not supported: an entity or complex key read as a whole, or a count predicate that compares with a computed key that captures a variable |
 | KP2012 | Join not supported: an inner sequence that is not a filtered `DbSet`, an inner key through a navigation, a computed key, a `RightJoin` whose outer query is not a filtered `DbSet`, or a `SelectMany` collection with other operators than `Where`, `OrderBy`, `ThenBy`, `Skip` and `Take` in that order |
 | KP2013 | `ExecuteUpdate` setter not supported: a property not mapped, through a collection, or a computed member of a projection |
 | KP3001–KP3005 | Property type, value converter, JSON mapping, entity construction or query filter not supported |
