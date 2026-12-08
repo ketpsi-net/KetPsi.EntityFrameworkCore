@@ -15,6 +15,7 @@ internal enum OperatorKind
     AsNoTrackingWithIdentityResolution,
     AsTracking,
     IgnoreQueryFilters,
+    IgnoreAutoIncludes,
     Include,
     ThenInclude,
     AsSplitQuery,

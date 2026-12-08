@@ -1046,6 +1046,8 @@ internal static class InterceptorEmitter
                 return parameters.Count > 1
                     ? $"{SqlQuery}.AsTracking({source}, {parameters[1].Name})"
                     : $"{SqlQuery}.AsTracking({source})";
+            case OperatorKind.IgnoreAutoIncludes:
+                return $"{SqlQuery}.IgnoreAutoIncludes({source})";
             case OperatorKind.IgnoreQueryFilters:
                 return parameters.Count > 1
                     ? $"{SqlQuery}.IgnoreQueryFilters({source}, {parameters[1].Name})"

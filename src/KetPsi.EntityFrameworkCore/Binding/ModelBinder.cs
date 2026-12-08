@@ -654,7 +654,8 @@ internal static class ModelBinder
             [.. sourceKey.Select(key => bound[key])],
             [.. targetKey.Select(static key => key.Name)],
             DeclaringClrType: derived ? navigation.DeclaringEntityType.ClrType : null,
-            IsOwned: navigation.TargetEntityType.IsOwned());
+            IsOwned: navigation.TargetEntityType.IsOwned(),
+            IsAutoIncluded: navigation.IsEagerLoaded && !foreignKey.IsOwnership);
     }
 
     private static BoundSkipNavigation BindSkipNavigation(ISkipNavigation navigation, BoundProperty[] properties, bool derived)
@@ -673,7 +674,8 @@ internal static class ModelBinder
             Bind(navigation.JoinEntityType),
             navigation.JoinEntityType.Name,
             navigation.Inverse?.Name,
-            derived ? navigation.DeclaringEntityType.ClrType : null);
+            derived ? navigation.DeclaringEntityType.ClrType : null,
+            navigation.IsEagerLoaded);
     }
 
     // In key order, which is the order EF Core's identity map expects key values in. Keyless types have none.

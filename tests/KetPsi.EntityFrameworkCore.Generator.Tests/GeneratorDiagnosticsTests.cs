@@ -40,6 +40,8 @@ public sealed class GeneratorDiagnosticsTests
     [InlineData("var r = db.Blogs.GroupBy(b => b.Status).Select(g => new { g.Key, C = g.Count() }).OrderBy(x => x.C).Last();")]
     [InlineData("IQueryable<Blog> q = db.Blogs.AsNoTracking(); if (ct.CanBeCanceled) { q = q.Where(b => b.IsActive); } var r = q.ToList();")]
     [InlineData("var r = db.Blogs.AsNoTracking().AsEnumerable().Where(b => b.IsActive).ToList();")]
+    [InlineData("var r = db.Blogs.IgnoreAutoIncludes().Where(b => b.IsActive).ToList();")]
+    [InlineData("var r = await db.Posts.AsNoTracking().IgnoreAutoIncludes().Include(p => p.Blog).FirstAsync(ct);")]
     public void SupportedQuery_ReportsNothing(string body)
     {
         var run = GeneratorHost.Run(TestSources.WithBody(body));
@@ -53,7 +55,7 @@ public sealed class GeneratorDiagnosticsTests
     [InlineData("var r = db.Blogs.DistinctBy(b => b.Rating).ToList();", "DistinctBy")]
     [InlineData("var r = db.Blogs.Max();", "Max")]
     [InlineData("var r = db.Blogs.SkipLast(1).ToList();", "SkipLast")]
-    [InlineData("var r = db.Blogs.IgnoreAutoIncludes().ToList();", "IgnoreAutoIncludes")]
+    [InlineData("var r = db.Blogs.Union(db.Blogs).ToList();", "Union")]
     [InlineData("var r = db.Blogs.TemporalAll().ToList();", "TemporalAll")]
     [InlineData("var r = db.Blogs.AsEnumerable().ToList();", "AsEnumerable")]
     [InlineData("var r = await db.Blogs.MaxAsync(ct);", "MaxAsync")]

@@ -275,7 +275,7 @@ internal static class QueryRunner
         var context = query.Context;
         var bind = Binder(context);
         var entity = RootEntity(bind, query.Root);
-        if (IncludeTree.FromChain(entity, query.Tail, bind, InvalidPathReporter(query.Context)) is not { } includes)
+        if (IncludeTree.FromChain(entity, query.Tail, bind, InvalidPathReporter(query.Context), autoIncludes: true) is not { } includes)
         {
             return null;
         }

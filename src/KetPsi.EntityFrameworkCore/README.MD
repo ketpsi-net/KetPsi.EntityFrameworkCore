@@ -48,7 +48,7 @@ targets `net9.0`, `net10.0` and `net11.0` with EF Core 9, 10 and 11; EF Core 8 i
 | Paging | `Skip`, `Take`, in any order and combination, as EF Core translates them |
 | Tracking | `AsTracking()`, `AsTracking(behavior)`, `AsNoTracking()`, `AsNoTrackingWithIdentityResolution()`, and the context's `QueryTrackingBehavior` |
 | Query filters | Model query filters always apply, reading through reference navigations (`p => !p.Blog.IsDeleted`) and collections (`c => c.Members.Any(m => m.IsActive)`) too; `IgnoreQueryFilters()` (and, on EF Core 10 and later, `IgnoreQueryFilters(["name"])`) |
-| Related data | `Include(x => x.Navigation)`, chains (`Include(x => x.A.B)`), string paths (`Include("A.B")`), `ThenInclude(x => x.Navigation)`; `AsSplitQuery()` and `AsSingleQuery()` are accepted |
+| Related data | `Include(x => x.Navigation)`, chains (`Include(x => x.A.B)`), string paths (`Include("A.B")`), `ThenInclude(x => x.Navigation)`, navigations configured with `AutoInclude()` and `IgnoreAutoIncludes()`; `AsSplitQuery()` and `AsSingleQuery()` are accepted |
 | Tags and streams | `TagWith` and `TagWithCallSite` as SQL comments before the statement; `AsAsyncEnumerable()` for `await foreach` |
 | Projection | `Select` to anonymous types, records and constructors, object initializers, `ValueTuple.Create` or one member, reading properties, reference navigations and entities, with computed members; then `Skip`, `Take`, `Distinct`, aggregates and terminals |
 | Distinct | `Distinct()` on entities and on projections without computed members |
@@ -167,7 +167,8 @@ and identity-resolution queries connect the entities the way EF Core does, and i
 Filtered includes (`Include(b => b.Posts.Where(...).OrderBy(...).Take(3))`) filter, order and page each parent's
 children, as EF Core does. A chain in one lambda (`Include(c => c.Post.Blog.Author)`) includes each navigation on the
 way; string paths (`Include("Posts.Comments")`) are resolved when the query runs, and a wrong name is EF Core's
-`InvalidIncludePathError` warning.
+`InvalidIncludePathError` warning. Navigations the model configures with `AutoInclude()` are included wherever their
+entity is read, a projected one too, unless the query calls `IgnoreAutoIncludes()`, as in EF Core.
 
 ### Projection
 

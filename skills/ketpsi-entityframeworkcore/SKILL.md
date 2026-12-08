@@ -42,7 +42,8 @@ var page = await db.Blogs
 - `Where`, `WhereIf`, `OrderBy`, `OrderByDescending`, `ThenBy`, `ThenByDescending`, `Skip`, `Take`.
 - `AsTracking()`, `AsTracking(behavior)`, `AsNoTracking()`, `AsNoTrackingWithIdentityResolution()`,
   `IgnoreQueryFilters()` (EF Core 10 and later also `IgnoreQueryFilters(["name"])`).
-- `Include(x => x.Navigation)`, `ThenInclude(x => x.Navigation)`, `AsSplitQuery()`, `AsSingleQuery()` (see Include below).
+- `Include(x => x.Navigation)`, `ThenInclude(x => x.Navigation)`, `AsSplitQuery()`, `AsSingleQuery()`,
+  `IgnoreAutoIncludes()` (see Include below).
 - `Select(x => ...)`, then `Skip`, `Take`, `Distinct`, aggregates and the terminals below, with a predicate when it
   reads the projection's entity and column members (see Projections below).
 - `FromSql($"...")`, `FromSqlInterpolated($"...")` and `FromSqlRaw("...", args)` on a `DbSet`, with any operator after
@@ -281,6 +282,11 @@ var blogs = await db.Blogs
 - Not supported (KP1002): other operators in a filtered include (`Distinct`, `Where` after `Take`), and member access
   after a collection (`Include(b => b.Posts.Select(p => p.Comments))`, which EF Core rejects too).
 - `Where` and `OrderBy` through a navigation share the join with an included reference on the same path.
+- Navigations configured with `AutoInclude()` in the model are included by every query of the entity, wherever it is
+  read: the queried entity, `Find`, an included entity and an entity a projection reads (`Select(m => m.Club)`).
+  `IgnoreAutoIncludes()` on the query turns them off; `ExecuteDelete` and `ExecuteUpdate` include none. Navigations
+  that auto-include each other in a cycle throw EF Core's "Cycle detected while auto-including navigations", unless
+  the query calls `IgnoreAutoIncludes()`.
 
 ## Projections
 

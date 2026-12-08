@@ -213,6 +213,11 @@ internal static class ExceptionMessages
 
     public const string IncludeFilterOnReference = "The navigation '{0}.{1}' is a reference; only a collection navigation can be filtered in an include.";
 
+    /// <summary>EF Core's message for navigations that auto-include each other in a cycle.</summary>
+    public const string AutoIncludeNavigationCycle =
+        "Cycle detected while auto-including navigations: {0}. To fix this issue, either don't configure at least one " +
+        "navigation in the cycle as auto included in `OnModelCreating` or call 'IgnoreAutoIncludes' method on the query.";
+
     public const string IncludeWithCycle =
         "The Include path '{0}->{1}' results in a cycle. Cycles are not allowed in no-tracking queries; either use a " +
         "tracking query or remove the cycle.";

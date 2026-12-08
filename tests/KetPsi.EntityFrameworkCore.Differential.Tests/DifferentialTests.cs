@@ -1082,6 +1082,23 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("ElementAtTracked", []);
         cases.Add("ElementAtProjectedAsync", [1]);
         cases.Add("ElementAtProjectedAsync", [40]);
+
+        // Navigations the model auto-includes, and IgnoreAutoIncludes.
+        cases.Add("AutoIncludedShipments", []);
+        cases.Add("AutoIncludedShipmentsTracked", []);
+        cases.Add("AutoIncludedShipmentsAsync", []);
+        cases.Add("AutoIncludedFirstShipment", []);
+        cases.Add("AutoIncludedFindShipment", [1]);
+        cases.Add("AutoIncludedFindClubAsync", [1]);
+        cases.Add("ShipmentsIgnoringAutoIncludes", []);
+        cases.Add("AutoIncludedShipmentPairs", []);
+        cases.Add("AutoIncludedClubs", []);
+        cases.Add("AutoIncludedClubsTracked", []);
+        cases.Add("ClubsIgnoringAutoIncludes", []);
+        cases.Add("AutoIncludedMemberClubs", []);
+        cases.Add("AutoIncludedMembersAndClubs", []);
+        cases.Add("MemberClubsIgnoringAutoIncludes", []);
+        cases.Add("AutoIncludedMembersWithClubsTracked", []);
         cases.Add("ElementAtOrDefaultProjectedAsync", [3]);
         cases.Add("ElementAtOrDefaultProjectedAsync", [400]);
         cases.Add("ElementAtOfPage", []);
@@ -1175,7 +1192,6 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("FallbackAll", [0]);
         cases.Add("FallbackConcatSingle", []);
         cases.Add("FallbackQuerySyntax", [2]);
-        cases.Add("FallbackIgnoringAutoIncludes", []);
         cases.Add("FallbackAcrossStatements", [3]);
         cases.Add("FallbackInBatch", [3]);
         cases.Add("FallbackPage", [2]);
@@ -1338,6 +1354,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "PaymentsTracked()", "ElementAtTracked()", "GroupsOfBlogEntitiesTracked()", "VisibleClubsTracked()", "AssetsTracked()", "PassesTracked()", "GadgetsOfFunctionTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()", "StoresTracked()", "GroupJoinPostsTracked()", "GroupLastOrDefault()", "CarsWithDriversTracked()",
         "TaggedEntities()", "IncludeChain()", "IncludeString()", "SetAsAsyncEnumerable()",
         "VehiclesTracked()", "CarsTracked()",
+        "AutoIncludedShipmentsTracked()", "AutoIncludedFindShipment(1)", "AutoIncludedFindClubAsync(1)", "AutoIncludedClubsTracked()", "AutoIncludedMembersWithClubsTracked()",
     };
 
     // Queries whose results have a defined order; other results are compared sorted by Id.
@@ -1358,7 +1375,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "GadgetsPagedByTotal", "AuthorsOrderedByBlogCount", "BlogsOrderedByPostCount", "BlogsPagedByPostCount",
         "CategoriesOrderedByAverageRating", "BlogCountsPaged", "BlogPostsPaged", "GadgetMonthsPaged", "GadgetsOrderedByMonthAndDay", "GadgetsOrderedByDistanceFromTen",
         "CatsOrderedByLives", "PetsOrderedByLives", "LeftJoinPaged", "SelectManyThenOrder", "IncludePostTagsPaged",
-        "FallbackUnincludedAsync", "FallbackQuerySyntax", "FallbackIgnoringAutoIncludes",
+        "FallbackQuerySyntax", "AutoIncludedShipmentPairs", "AutoIncludedMemberClubs", "AutoIncludedMembersAndClubs", "MemberClubsIgnoringAutoIncludes",
         "BooksOrderedByPages", "MediaPaged", "PaymentsOrderedByAmount",
         "TaggedProjection", "GadgetsAsAsyncEnumerable", "ProjectionAsAsyncEnumerable",
     };

@@ -379,6 +379,8 @@ internal static partial class CallSiteAnalyzer
                 return site.Supported(OperatorKind.AsTracking);
             case "IgnoreQueryFilters":
                 return site.Supported(OperatorKind.IgnoreQueryFilters);
+            case "IgnoreAutoIncludes":
+                return site.Supported(OperatorKind.IgnoreAutoIncludes);
             case "Include" or "ThenInclude":
                 var include = method.Name == "Include" ? OperatorKind.Include : OperatorKind.ThenInclude;
                 return parameters[1].Type.SpecialType == SpecialType.System_String

@@ -244,6 +244,17 @@ public static class SqlQuery
     internal static string CallSiteTag(string? filePath, int lineNumber)
         => "File: " + filePath + ":" + lineNumber.ToString(CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// Appends <c>IgnoreAutoIncludes()</c>, which includes none of the navigations the model configures with
+    /// <c>AutoInclude()</c>.
+    /// </summary>
+    public static IQueryable<T> IgnoreAutoIncludes<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source)
+        where T : class
+    {
+        var query = ToSqlQueryable(source);
+        return query.WithTail(new IgnoreAutoIncludesNode(query.Tail));
+    }
+
     /// <summary>Appends <c>IgnoreQueryFilters()</c>, which disables every model query filter.</summary>
     public static IQueryable<T> IgnoreQueryFilters<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source)
         where T : class
@@ -906,6 +917,7 @@ public static class SqlQuery
                 WhereNode => root,
                 TrackingNode tracking => new TrackingNode(root, tracking.Behavior),
                 IgnoreQueryFiltersNode ignore => new IgnoreQueryFiltersNode(root, ignore.FilterKeys),
+                IgnoreAutoIncludesNode => new IgnoreAutoIncludesNode(root),
                 TagNode tag => new TagNode(root, tag.Tag),
                 _ => throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.RightJoinOuter, node.GetType().Name)),
             };

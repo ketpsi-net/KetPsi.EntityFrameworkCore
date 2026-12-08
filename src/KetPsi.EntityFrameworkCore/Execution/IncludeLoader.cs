@@ -195,9 +195,18 @@ internal sealed class IncludeLoader
                     // SQL Server can match string keys that differ in case; EF Core's fixup compares them exactly.
                     if (keys.TryGetValue(foreignKey.Read(row), out var parents))
                     {
-                        foreach (var parent in parents)
+                        for (var i = 0; i < parents.Count; i++)
                         {
-                            AddChild(parent, navigation, child);
+                            if (i > 0 && _tracking == QueryTrackingBehavior.NoTracking)
+                            {
+                                // Without identity resolution, each instance of the parent, such as a club two rows
+                                // project, gets children of its own, as EF Core reads them for each.
+                                var copies = ReadRow(childPlan, row);
+                                child = copies[0]!;
+                                childPlan.CollectParents(row, copies);
+                            }
+
+                            AddChild(parents[i], navigation, child);
                         }
                     }
                 }, isAsync, cancellationToken).ConfigureAwait(false);

@@ -31,6 +31,10 @@ namespace KetPsi.EntityFrameworkCore.Binding;
 /// For a navigation of a type derived from the entity, such as <c>Cat.Toy</c> of a query of <c>Pet</c>, that type: only
 /// its entities have the navigation. <see langword="null"/> for the entity's own and inherited navigations.
 /// </param>
+/// <param name="IsAutoIncluded">
+/// Whether the model configures it with <c>AutoInclude()</c>, so every query includes it unless it calls
+/// <c>IgnoreAutoIncludes()</c>, as EF Core does.
+/// </param>
 internal sealed record BoundNavigation(
     string Name,
     Type ClrType,
@@ -43,7 +47,8 @@ internal sealed record BoundNavigation(
     IReadOnlyList<string> TargetKey,
     BoundSkipNavigation? Skip = null,
     Type? DeclaringClrType = null,
-    bool IsOwned = false)
+    bool IsOwned = false,
+    bool IsAutoIncluded = false)
 {
     /// <summary>
     /// The name the entity finds the navigation by, which paths through it use: its name, or for a derived type's

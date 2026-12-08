@@ -510,7 +510,7 @@ internal sealed class SqlBuilder
 
     private void Apply(QueryNode node)
     {
-        _composed |= node is not (RootNode or TrackingNode or IgnoreQueryFiltersNode or TagNode or ProjectionNode { ReadsTheSqlColumns: true });
+        _composed |= node is not (RootNode or TrackingNode or IgnoreQueryFiltersNode or IgnoreAutoIncludesNode or TagNode or ProjectionNode { ReadsTheSqlColumns: true });
         switch (node)
         {
             case RootNode root:
@@ -637,7 +637,7 @@ internal sealed class SqlBuilder
                 }
 
                 break;
-            case TrackingNode or IgnoreQueryFiltersNode or IncludeNode:
+            case TrackingNode or IgnoreQueryFiltersNode or IgnoreAutoIncludesNode or IncludeNode:
                 // Tracking doesn't change the SQL, ignored filters were already left out of the resolved filters, and
                 // includes are applied when the rows are read; scalar terminals ignore them, as in EF Core.
                 break;
@@ -773,7 +773,7 @@ internal sealed class SqlBuilder
                 case WhereNode where:
                     innerPredicates.Add(RenderEntityPredicate(Outward(Prefixed(where.Predicate, path)), where.Values));
                     break;
-                case TrackingNode or IgnoreQueryFiltersNode:
+                case TrackingNode or IgnoreQueryFiltersNode or IgnoreAutoIncludesNode:
                     break;
                 case TagNode tag:
                     AddTag(tag.Tag);
@@ -841,7 +841,7 @@ internal sealed class SqlBuilder
                 case TakeNode take:
                     limit = AddParameter(take.Count, property: null);
                     break;
-                case TrackingNode or IgnoreQueryFiltersNode:
+                case TrackingNode or IgnoreQueryFiltersNode or IgnoreAutoIncludesNode:
                     break;
                 case TagNode tag:
                     AddTag(tag.Tag);

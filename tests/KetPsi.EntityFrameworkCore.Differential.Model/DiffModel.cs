@@ -842,6 +842,9 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
         {
             s.ToTable("Shipments", "diff");
             s.Property(x => x.Id).ValueGeneratedNever();
+
+            // Every query of shipments loads their customer, unless it calls IgnoreAutoIncludes.
+            s.Navigation(x => x.Customer).AutoInclude();
             s.ComplexProperty(x => x.ShipTo, h =>
             {
                 h.Property(a => a.City).HasMaxLength(20);
@@ -926,6 +929,7 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             c.Property(x => x.Id).ValueGeneratedNever();
             c.Property(x => x.Name).HasMaxLength(20);
             c.HasQueryFilter(x => x.Members.Any(m => m.IsActive));
+            c.Navigation(x => x.Members).AutoInclude();
         });
         modelBuilder.Entity<Member>(m =>
         {

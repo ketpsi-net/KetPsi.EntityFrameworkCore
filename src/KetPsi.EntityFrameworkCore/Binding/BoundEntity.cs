@@ -107,7 +107,22 @@ internal sealed class BoundEntity
             _propertiesByName.TryAdd(member.Name, member);
         }
         _skipNavigationsByName = (skipNavigations ?? []).ToDictionary(static n => n.PathName, StringComparer.Ordinal);
+
+        // In EF Core's order: the entity's own navigations, its many-to-many ones, then those of its derived types.
+        AutoIncludedNames =
+        [
+            .. Navigations.Where(static n => n.IsAutoIncluded && n.DeclaringClrType is null).Select(static n => n.PathName),
+            .. (skipNavigations ?? []).Where(static n => n.IsAutoIncluded && n.DeclaringClrType is null).Select(static n => n.PathName),
+            .. Navigations.Where(static n => n.IsAutoIncluded && n.DeclaringClrType is not null).Select(static n => n.PathName),
+            .. (skipNavigations ?? []).Where(static n => n.IsAutoIncluded && n.DeclaringClrType is not null).Select(static n => n.PathName),
+        ];
     }
+
+    /// <summary>
+    /// The path names of the navigations the model configures with <c>AutoInclude()</c>, which every query includes
+    /// unless it calls <c>IgnoreAutoIncludes()</c>; owned navigations are not among them.
+    /// </summary>
+    public IReadOnlyList<string> AutoIncludedNames { get; }
 
     public Type ClrType { get; }
 

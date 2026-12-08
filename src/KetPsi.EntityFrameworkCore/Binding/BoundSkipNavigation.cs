@@ -21,6 +21,7 @@ namespace KetPsi.EntityFrameworkCore.Binding;
 /// For a navigation of a type derived from the entity, such as <c>Car.Drivers</c> of a query of <c>Vehicle</c>, that
 /// type. <see langword="null"/> for the entity's own and inherited navigations.
 /// </param>
+/// <param name="IsAutoIncluded">Whether the model configures it with <c>AutoInclude()</c>.</param>
 internal sealed record BoundSkipNavigation(
     string Name,
     Type TargetClrType,
@@ -32,7 +33,8 @@ internal sealed record BoundSkipNavigation(
     BoundEntity Join,
     string JoinEntityName,
     string? InverseName,
-    Type? DeclaringClrType = null)
+    Type? DeclaringClrType = null,
+    bool IsAutoIncluded = false)
 {
     /// <summary>The name the entity finds the navigation by: its name, or for a derived type's, the name with that type, such as <c>Car:Drivers</c>.</summary>
     public string PathName { get; } = DeclaringClrType is { } declaring ? BoundEntity.QualifiedName(declaring, Name) : Name;
