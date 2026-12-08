@@ -39,7 +39,8 @@ internal sealed partial class ProjectionTranslator
     private const string ReasonGroupRowsLast =
         "Last reads the group's last row in an order, before any paging, such as g.OrderBy(x => x.Id).Last()";
     private const string ReasonGroupRowsElement =
-        "with an element selector, the rows of a group are ordered by the element or its members and paged, not filtered or selected";
+        "with an element selector, the rows of a group are filtered, ordered and selected by the element or its members " +
+        "when it selects columns, such as GroupBy(x => x.Key, x => x.Name) or GroupBy(x => x.Key, x => new { x.Name, x.Price })";
     private const string ReasonCollectionSet =
         "a projected collection of an entity set first matches its keys with the queried entity's, such as db.Posts.Where(p => p.BlogId == b.Id), or is the group of a GroupJoin over a whole set";
     private const string ReasonCollectionType = "end the projected collection with ToList() or ToArray() to give it this type";
@@ -247,9 +248,11 @@ internal sealed partial class ProjectionTranslator
             }
         }
 
-        // With an element selector, the rows are the entities it selects from, ordered by what it selects.
+        // With an element selector, the rows are the entities it selects from, filtered, ordered and selected by what it
+        // selects, as Where and Select after a Select read the projection's members.
         var element = group.Entity;
         var elementSelector = group.Element.IsEntity ? null : group.Element.Selector;
+        var elementAliases = elementSelector is null ? null : ElementAliases(group.Element, element);
         var slots = new List<string>();
         string? predicate = null;
         var orderings = new List<string>();
@@ -264,8 +267,12 @@ internal sealed partial class ProjectionTranslator
             var counted = call.Arguments.Length == 2 && call.TargetMethod.Parameters[call.TargetMethod.Parameters.Length - 1].Type.SpecialType == SpecialType.System_Int32;
             switch (call.TargetMethod.Name)
             {
-                case "Where" or "Select" when elementSelector is not null:
+                case "Where" or "Select" when elementSelector is not null && (elementAliases is null || lambda is null || !IsElementLambda(call)):
                     throw Fail(call.Syntax, ReasonGroupRowsElement);
+                case "Where" when elementAliases is not null && stage == 0 && !paged:
+                    var aliased = PredicateTranslator.TranslateElementPredicate(lambda!, _model, slots, _cancellationToken, AliasOperands(lambda!, elementAliases));
+                    predicate = predicate is null ? aliased : $"new {Templates}.AndTemplate({predicate}, {aliased})";
+                    break;
                 case "Where" when stage == 0 && !paged && lambda is not null && IsElementLambda(call):
                     var condition = PredicateTranslator.TranslateElementPredicate(lambda, _model, slots, _cancellationToken);
                     predicate = predicate is null ? condition : $"new {Templates}.AndTemplate({predicate}, {condition})";
@@ -304,7 +311,8 @@ internal sealed partial class ProjectionTranslator
 
         ClaimSlotCaptures(slots, firstSlot: 0);
         var groupElement = elementSelector is null ? null : ((INamedTypeSymbol)_groupParameter!.Type).TypeArguments[1];
-        var (propertyNames, entityPaths, reader) = selector is not null ? ProjectedElement(selector, element, selected!)
+        var (propertyNames, entityPaths, reader) = selector is not null
+            ? elementAliases is not null ? ProjectedElement(selector, elementAliases, selected!) : ProjectedElement(selector, element, selected!)
             : elementSelector is not null ? ProjectedElement(elementSelector, element, groupElement!)
             : EntityElement(element, expression);
 
@@ -318,6 +326,51 @@ internal sealed partial class ProjectionTranslator
 
         var items = Hoist($"{ItemsHelper}({Entities}[{CollectionIndexPlaceholder(index)}], {CollectionLocal}{index.ToString(CultureInfo.InvariantCulture)})");
         return first ? $"({items}.Count > 0 ? {items}[0] : default!)" : Converted(items, type, null, expression);
+    }
+
+    // What an element selector's element stands for, as Where and Select on the group's rows read it: the column it
+    // selects, or the column of each member of an anonymous type; null when it computes anything.
+    private static IReadOnlyList<Alias>? ElementAliases(GroupElement element, INamedTypeSymbol entity)
+    {
+        if (element.Path is { Count: > 0 } path)
+        {
+            return [ColumnAlias("", path, entity)];
+        }
+
+        if (element.Members is not { Count: > 0 } members
+            || element.Selector?.Body is not AnonymousObjectCreationExpressionSyntax { Initializers.Count: var count } || count != members.Count)
+        {
+            return null;
+        }
+
+        return [.. members.Select(m => ColumnAlias(m.Key, m.Value, entity))];
+
+        static Alias ColumnAlias(string member, IReadOnlyList<IPropertySymbol> path, INamedTypeSymbol entity)
+        {
+            var owner = entity;
+            for (var i = 0; i < path.Count - 1; i++)
+            {
+                owner = EntityShapeBuilder.NavigationTarget(path[i].Type) ?? owner;
+            }
+
+            return new Alias(member, string.Join(".", path.Select(static p => p.Name)), owner, path[path.Count - 1]);
+        }
+    }
+
+    // The columns a condition on the rows of a group with an element selector compares, read through its aliases.
+    private Func<ExpressionSyntax, PredicateOperand?> AliasOperands(LambdaExpressionSyntax lambda, IReadOnlyList<Alias> aliases)
+    {
+        var parameter = ParameterOf(lambda);
+        var parameters = new Dictionary<IParameterSymbol, IReadOnlyList<Alias>>(SymbolEqualityComparer.Default);
+        if (parameter is not null)
+        {
+            parameters[parameter] = aliases;
+        }
+
+        return node => _model.GetOperation(node, _cancellationToken) is { } read && Alias.Resolve(read, parameters) is { } path
+            && CallSiteAnalyzer.ColumnOf(path) is var (column, type)
+                ? new PredicateOperand(column, type)
+                : null;
     }
 
     // An ordering of a group's rows: by a property of the entity, or with an element selector, by the element or a

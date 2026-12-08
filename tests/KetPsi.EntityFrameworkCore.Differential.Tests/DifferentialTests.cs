@@ -1085,6 +1085,12 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("ElementAtOrDefaultProjectedAsync", [3]);
         cases.Add("ElementAtOrDefaultProjectedAsync", [400]);
         cases.Add("ElementAtOfPage", []);
+
+        // Where and Select on the rows of a group with an element selector.
+        cases.Add("GroupElementsFiltered", [102]);
+        cases.Add("GroupElementsSelected", []);
+        cases.Add("GroupElementsFirstSelected", []);
+        cases.Add("GroupElementsOfNavigation", ["alpha"]);
         cases.Add("GroupsByCountry", []);
         cases.Add("GroupsByBalance", []);
         cases.Add("GroupsByComputedEnum", []);

@@ -72,7 +72,7 @@ public sealed class GroupDiagnosticsTests
     [InlineData("var r = db.Blogs.GroupBy(b => b.Author).Select(g => new { g.Key, C = g.Count() }).ToList();", "KP2011", "g.Key")]
     [InlineData("var r = db.Blogs.GroupBy(b => ValueTuple.Create(b.Status, b.Rating)).Select(g => g.Count()).ToList();", "KP2010", "ValueTuple.Create(b.Status, b.Rating)")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Status).Select(g => g.Last()).ToList();", "KP2009", "g.Last()")]
-    [InlineData("var r = db.Blogs.GroupBy(b => b.Status, b => b.Name).Select(g => new { g.Key, Items = g.Where(n => n != \"\").ToList() }).ToList();", "KP2009", "g.Where(n => n != \"\")")]
+    [InlineData("var r = db.Blogs.GroupBy(b => b.Status, b => b.Name + \"!\").Select(g => new { g.Key, Items = g.Where(n => n != \"\").ToList() }).ToList();", "KP2009", "g.Where(n => n != \"\")")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Status).Select(g => new { g.Key, Items = g.Take(2).Skip(1).ToList() }).ToList();", "KP2009", "g.Take(2).Skip(1)")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Status).Select(g => g).ToList();", "KP2011", "g")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Status, b => b.Rating).Select(g => g.Count(r => r > 1)).ToList();", "KP2011", "g.Count(r => r > 1)")]

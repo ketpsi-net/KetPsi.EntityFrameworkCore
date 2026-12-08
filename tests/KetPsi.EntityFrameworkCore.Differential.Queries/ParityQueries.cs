@@ -19,4 +19,20 @@ public static partial class Queries
         => db.Posts.OrderBy(p => p.Id).Select(p => p.Id).ElementAtOrDefaultAsync(index);
 
     public static object ElementAtOfPage(DiffDb db) => db.Posts.OrderBy(p => p.Id).Skip(1).Select(p => new { p.Id, p.Title }).ElementAt(2);
+
+    public static object GroupElementsFiltered(DiffDb db, int minId)
+        => db.Posts.GroupBy(p => p.BlogId, p => p.Id).Select(g => new { g.Key, Ids = g.Where(id => id > minId).OrderBy(id => id).ToList() }).OrderBy(x => x.Key).ToList();
+
+    public static object GroupElementsSelected(DiffDb db)
+        => db.Posts.GroupBy(p => p.BlogId, p => new { p.Id, p.Title })
+            .Select(g => new { g.Key, Titles = g.Where(x => x.Title != "p102").OrderByDescending(x => x.Id).Select(x => x.Title).ToList() })
+            .OrderBy(x => x.Key).ToList();
+
+    public static object GroupElementsFirstSelected(DiffDb db)
+        => db.Posts.GroupBy(p => p.BlogId, p => new { p.Id, p.Title, p.Blog.Name })
+            .Select(g => new { g.Key, First = g.OrderBy(x => x.Id).Select(x => new { x.Title, x.Name }).FirstOrDefault() })
+            .OrderBy(x => x.Key).ToList();
+
+    public static object GroupElementsOfNavigation(DiffDb db, string name)
+        => db.Posts.GroupBy(p => p.BlogId, p => p.Blog.Name).Select(g => new { g.Key, Names = g.Where(n => n != name).ToList() }).OrderBy(x => x.Key).ToList();
 }

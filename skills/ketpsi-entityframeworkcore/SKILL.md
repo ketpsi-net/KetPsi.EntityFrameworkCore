@@ -564,10 +564,12 @@ var stats = await db.Posts
   `g.OrderBy(x => x.Id).Skip(1).Take(2).ToList()`). They load with one more statement over the grouped rows, matched
   to the groups by key, as EF Core joins them: the rows come in the given order, then the entity's key; only the rows
   the paging keeps are read and tracked; `Last` needs an ordering, which it reverses; and the group of a null key gets
-  no rows, as EF Core's join gives it none. With an element selector, the rows are its elements, ordered by the
-  element or its members (`GroupBy(p => p.BlogId, p => p.Title)...g.OrderBy(t => t).ToList()`).
-- Not supported yet (KP2011): `Where` and `Select` on the rows of a group with an element selector, a count predicate
-  that compares with a computed key, and reading a member of a row after `First` or `Last` (`g.First().Title` loads
+  no rows, as EF Core's join gives it none. With an element selector, the rows are its elements, filtered, ordered
+  and selected by the element or its members, as `Where` and `Select` after a `Select` read a projection's members
+  (`GroupBy(p => p.BlogId, p => p.Title)...g.Where(t => t != "x").OrderBy(t => t).ToList()`,
+  `GroupBy(p => p.BlogId, p => new { p.Id, p.Title })...g.OrderBy(x => x.Id).Select(x => x.Title).ToList()`). An
+  element selector that computes a value is ordered and paged, not filtered or selected (KP2009).
+- Not supported yet (KP2011): a count predicate that compares with a computed key, and reading a member of a row after `First` or `Last` (`g.First().Title` loads
   and tracks the entity, which EF Core does not; select the member first). Operators other than the ones above on the
   groups are KP1008.
 

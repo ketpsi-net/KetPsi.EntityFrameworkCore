@@ -304,7 +304,11 @@ internal sealed class PredicateTranslator
     /// </summary>
     /// <exception cref="TranslationException">The condition cannot be translated.</exception>
     public static string TranslateElementPredicate(
-        LambdaExpressionSyntax lambda, SemanticModel model, List<string> valueSlots, CancellationToken cancellationToken)
+        LambdaExpressionSyntax lambda,
+        SemanticModel model,
+        List<string> valueSlots,
+        CancellationToken cancellationToken,
+        Func<ExpressionSyntax, PredicateOperand?>? operands = null)
     {
         var parameterSyntax = lambda switch
         {
@@ -321,7 +325,7 @@ internal sealed class PredicateTranslator
         }
 
         var translator = new PredicateTranslator(
-            model, parameter, readValue: null, operands: null, valueSlots, allowNavigations: true, cancellationToken)
+            model, parameter, readValue: null, operands, valueSlots, allowNavigations: true, cancellationToken)
         {
             _valuesFromCaptures = true,
             _isPrimitiveElement = EntityShapeBuilder.IsReadableScalar(parameter.Type),
