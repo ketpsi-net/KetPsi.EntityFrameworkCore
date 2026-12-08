@@ -53,6 +53,12 @@ internal enum OperatorKind
     TagWithCallSite,
     AsAsyncEnumerable,
 
+    /// <summary><c>ElementAt(n)</c>: the first row after <c>Skip(n)</c>.</summary>
+    ElementAt,
+
+    /// <summary><c>ElementAtOrDefault(n)</c>: the first row after <c>Skip(n)</c>, or the default.</summary>
+    ElementAtOrDefault,
+
     /// <summary>A table-valued function's method of the context, which starts a query at the function.</summary>
     FromFunction,
 }

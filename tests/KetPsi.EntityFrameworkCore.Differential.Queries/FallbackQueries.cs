@@ -11,7 +11,7 @@ public static partial class Queries
     public static Task<List<string>> FallbackUnincludedAsync(DiffDb db)
         => db.Posts.AsNoTracking().IgnoreAutoIncludes().OrderBy(p => p.Id).Select(p => p.Title).ToListAsync();
 
-    public static Blog FallbackElementAt(DiffDb db, int index) => db.Blogs.AsNoTracking().OrderBy(b => b.Id).ElementAt(index);
+    public static bool FallbackAll(DiffDb db, int rating) => db.Blogs.All(b => b.Rating >= rating);
 
     public static List<string> FallbackQuerySyntax(DiffDb db, int rating)
         => (from b in db.Blogs where b.Rating >= rating orderby b.Name select b.Name).ToList();
@@ -41,5 +41,5 @@ public static partial class Queries
         return new { page.Items, page.TotalCount, page.TotalPages };
     }
 
-    public static Blog FallbackElementAtPastTheEnd(DiffDb db) => db.Blogs.AsNoTracking().OrderBy(b => b.Id).ElementAt(1000);
+    public static Blog FallbackConcatSingle(DiffDb db) => db.Blogs.AsNoTracking().Concat(db.Blogs.AsNoTracking()).Single();
 }

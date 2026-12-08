@@ -93,6 +93,9 @@ var page = await db.Blogs
   read the query in reverse order and take the first row (`TOP(1) ... ORDER BY ... DESC`). Without an ordering they
   throw EF Core's `InvalidOperationException` ("must have a deterministic sort order") when they run; an ordering before
   `Distinct` doesn't count, because distinct rows have no order.
+- `ElementAt(n)`, `ElementAtOrDefault(n)` and their `Async` versions, on the entities or after a `Select`, read the row
+  at an index as EF Core does: the first row after `Skip(n)`, with `OFFSET` and `FETCH NEXT`. `ElementAt` past the end
+  throws `InvalidOperationException`, and `ElementAtOrDefault` returns the default.
 - Aggregates: `Sum`, `Average`, `Min`, `Max` and their `Async` versions, with a selector that reads one property
   (`Sum(o => o.Total)`, `Max(p => p.Blog.Name)`) or after a `Select` of one property (`Select(o => o.Total).Sum()`).
   The SQL and the empty-set behavior are EF Core's: `Sum` of no rows is 0, a nullable or reference result is null, and

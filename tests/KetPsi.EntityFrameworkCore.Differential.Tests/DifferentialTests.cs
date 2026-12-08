@@ -1073,6 +1073,18 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("GroupElementAt", []);
         cases.Add("GroupSelectedRows", []);
         cases.Add("GroupsByBlog", []);
+
+        // ElementAt on a query.
+        cases.Add("ElementAtByName", [2]);
+        cases.Add("ElementAtByName", [40]);
+        cases.Add("ElementAtOrDefaultById", [1]);
+        cases.Add("ElementAtOrDefaultById", [40]);
+        cases.Add("ElementAtTracked", []);
+        cases.Add("ElementAtProjectedAsync", [1]);
+        cases.Add("ElementAtProjectedAsync", [40]);
+        cases.Add("ElementAtOrDefaultProjectedAsync", [3]);
+        cases.Add("ElementAtOrDefaultProjectedAsync", [400]);
+        cases.Add("ElementAtOfPage", []);
         cases.Add("GroupsByCountry", []);
         cases.Add("GroupsByBalance", []);
         cases.Add("GroupsByComputedEnum", []);
@@ -1133,8 +1145,9 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("BatchOfNullableAggregates", [100]);
         cases.Add("FallbackUnincluded", [3]);
         cases.Add("FallbackUnincludedAsync", []);
-        cases.Add("FallbackElementAt", [1]);
-        cases.Add("FallbackElementAtPastTheEnd", []);
+        cases.Add("FallbackAll", [1]);
+        cases.Add("FallbackAll", [0]);
+        cases.Add("FallbackConcatSingle", []);
         cases.Add("FallbackQuerySyntax", [2]);
         cases.Add("FallbackIgnoringAutoIncludes", []);
         cases.Add("FallbackAcrossStatements", [3]);
@@ -1296,7 +1309,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "CatsOfTypeIncludeToy()", "PetToys()", "CorrelatedEntities()", "NavigationFirstPosts()", "RightJoinEntities()", "CustomersTracked()", "ShipmentsWithCustomer()", "CustomerFirstTracked()", "CustomersPaged(1, 2)", "CustomerSingleTracked(3)",
         "ShipmentCustomerPhones()", "CustomersWithPrefsTracked()", "PageTracked()", "BatchTracked(2)", "FallbackUnincluded(3)",
         "MediaTracked()", "BooksTracked()", "ShelvesWithItemsTracked()", "ShelvesWithItemsThenPublisher()", "MediaFirstFilm()", "FindMedia(4)",
-        "PaymentsTracked()", "VisibleClubsTracked()", "AssetsTracked()", "PassesTracked()", "GadgetsOfFunctionTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()", "StoresTracked()", "GroupJoinPostsTracked()", "GroupLastOrDefault()", "CarsWithDriversTracked()",
+        "PaymentsTracked()", "ElementAtTracked()", "VisibleClubsTracked()", "AssetsTracked()", "PassesTracked()", "GadgetsOfFunctionTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()", "StoresTracked()", "GroupJoinPostsTracked()", "GroupLastOrDefault()", "CarsWithDriversTracked()",
         "TaggedEntities()", "IncludeChain()", "IncludeString()", "SetAsAsyncEnumerable()",
         "VehiclesTracked()", "CarsTracked()",
     };

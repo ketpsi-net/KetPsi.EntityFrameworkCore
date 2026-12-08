@@ -356,6 +356,11 @@ internal static partial class CallSiteAnalyzer
                 return parameters.Length == 2 && IsPredicate(parameters[1].Type)
                     ? site.Supported(TerminalKind(method.Name), lambdaOrdinal: 1, hasPredicate: true)
                     : site.Overload(ReasonDefaultValue);
+            case "ElementAt" or "ElementAtOrDefault":
+                // The row at an index, as EF Core reads it: the first after Skip(n).
+                return parameters[1].Type.SpecialType == SpecialType.System_Int32
+                    ? site.Supported(ElementAtKind(method.Name))
+                    : site.Overload(ReasonRangeCount);
             default:
                 return site.Unsupported();
         }
@@ -401,6 +406,8 @@ internal static partial class CallSiteAnalyzer
                 return parameters.Length == 3 && IsPredicate(parameters[1].Type)
                     ? site.Supported(kind, lambdaOrdinal: 1, hasPredicate: true, isAsync: true)
                     : site.Supported(kind, isAsync: true);
+            case "ElementAtAsync" or "ElementAtOrDefaultAsync":
+                return site.Supported(ElementAtKind(method.Name.Substring(0, method.Name.Length - "Async".Length)), isAsync: true);
             default:
                 return site.Unsupported();
         }
@@ -516,6 +523,10 @@ internal static partial class CallSiteAnalyzer
                 && method.Name is "First" or "FirstOrDefault" or "Last" or "LastOrDefault" or "Single" or "SingleOrDefault" or "Any"
                     or "Count" or "LongCount":
                 return site.SupportedAfterSelect(TerminalKind(method.Name));
+            case Family.Queryable when method.Name is "ElementAt" or "ElementAtOrDefault" && parameters[1].Type.SpecialType == SpecialType.System_Int32:
+                return site.SupportedAfterSelect(ElementAtKind(method.Name));
+            case Family.EntityFramework when method.Name is "ElementAtAsync" or "ElementAtOrDefaultAsync":
+                return site.SupportedAfterSelect(ElementAtKind(method.Name.Substring(0, method.Name.Length - "Async".Length)), isAsync: true);
             case Family.EntityFramework when method.Name is "ToListAsync" or "ToArrayAsync":
                 return site.SupportedAfterSelect(method.Name == "ToListAsync" ? OperatorKind.ToList : OperatorKind.ToArray, isAsync: true);
             case Family.EntityFramework when method.Name == "TagWith" && parameters.Length == 2:
@@ -1043,6 +1054,9 @@ internal static partial class CallSiteAnalyzer
                 ? (TerminalKind(name), family == Family.EntityFramework)
                 : null;
     }
+
+    private static OperatorKind ElementAtKind(string name)
+        => name == "ElementAt" ? OperatorKind.ElementAt : OperatorKind.ElementAtOrDefault;
 
     private static OperatorKind TerminalKind(string name) => name switch
     {

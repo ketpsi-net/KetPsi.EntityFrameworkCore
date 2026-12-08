@@ -779,6 +779,7 @@ internal static class InterceptorEmitter
                 "query",
                 propertyPath: null,
                 aggregate),
+            OperatorKind.ElementAt or OperatorKind.ElementAtOrDefault => ElementAt(SqlProjection, site, "query"),
             _ when site.IsAsync => $"{SqlProjection}.{site.Operator}{AsyncSuffix}(query, {parameters[parameters.Count - 1].Name})",
             _ => $"{SqlProjection}.{site.Operator}(query)",
         };
@@ -1042,6 +1043,8 @@ internal static class InterceptorEmitter
                 return parameters.Count > 1
                     ? $"{SqlQuery}.IgnoreQueryFilters({source}, {parameters[1].Name})"
                     : $"{SqlQuery}.IgnoreQueryFilters({source})";
+            case OperatorKind.ElementAt or OperatorKind.ElementAtOrDefault:
+                return ElementAt(SqlQuery, site, source);
             default:
                 // Terminals; a predicate becomes a Where before the terminal.
                 var query = site.HasPredicate ? $"{SqlQuery}.Where({source}, {template}, {values})" : source;
@@ -1049,6 +1052,17 @@ internal static class InterceptorEmitter
                     ? $"{SqlQuery}.{site.Operator}{AsyncSuffix}({query}, {parameters[parameters.Count - 1].Name})"
                     : $"{SqlQuery}.{site.Operator}({query})";
         }
+    }
+
+    // ElementAt(n) is the first row after Skip(n), as EF Core translates it.
+    private static string ElementAt(string type, CallSite site, string source)
+    {
+        var parameters = site.Signature!.Parameters;
+        var first = site.Operator == OperatorKind.ElementAt ? "First" : "FirstOrDefault";
+        var skipped = $"{type}.Skip({source}, {parameters[1].Name})";
+        return site.IsAsync
+            ? $"{type}.{first}{AsyncSuffix}({skipped}, {parameters[parameters.Count - 1].Name})"
+            : $"{type}.{first}({skipped})";
     }
 
     private static string Values(PredicateModel predicate)

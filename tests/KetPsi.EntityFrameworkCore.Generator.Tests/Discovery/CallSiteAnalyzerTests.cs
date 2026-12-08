@@ -104,6 +104,20 @@ public sealed class CallSiteAnalyzerTests
     public void Analyze_EnumerableOnInMemorySequence_ReturnsNull()
         => Assert.Null(AnalyzeSingle("new List<Blog>().Where(b => b.IsActive)", "Where"));
 
+    [Theory]
+    [InlineData("db.Blogs.OrderBy(b => b.Id).ElementAt(2)", "ElementAt", "ElementAt", false)]
+    [InlineData("db.Blogs.OrderBy(b => b.Id).ElementAtOrDefault(2)", "ElementAtOrDefault", "ElementAtOrDefault", false)]
+    [InlineData("db.Blogs.OrderBy(b => b.Id).ElementAtAsync(2)", "ElementAtAsync", "ElementAt", true)]
+    [InlineData("db.Blogs.OrderBy(b => b.Id).Select(b => b.Name).ElementAtOrDefaultAsync(2)", "ElementAtOrDefaultAsync", "ElementAtOrDefault", true)]
+    public void Analyze_ElementAt_IsSupported(string expression, string operatorName, string kind, bool isAsync)
+    {
+        var site = AnalyzeSingle(expression, operatorName);
+
+        Assert.Null(site?.Diagnostic);
+        Assert.Equal(kind, site?.Operator?.ToString());
+        Assert.Equal(isAsync, site?.IsAsync);
+    }
+
     [Fact]
     public void Analyze_UnsupportedOperator_HasDiagnosticAndNoOperator()
     {
