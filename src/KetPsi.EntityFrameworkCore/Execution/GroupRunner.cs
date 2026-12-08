@@ -8,7 +8,8 @@ namespace KetPsi.EntityFrameworkCore.Execution;
 /// Returns the groups of a <c>GroupBy</c> themselves, as EF Core does: the statement reads each row's key and element
 /// ordered by the key, and consecutive rows with the same key form a group. Elements that are entities are tracked,
 /// identity-resolved and given their includes like projected entities. The order of the elements within a group is
-/// the database's, which EF Core doesn't define either.
+/// the database's, which EF Core doesn't define either. A key that is an entity or a complex value is read like a
+/// projected one, and a group starts where its columns change, as EF Core compares them.
 /// </summary>
 internal static class GroupRunner
 {
@@ -37,35 +38,66 @@ internal static class GroupRunner
     /// The query that reads each row as its key and element: a projection of the key paths, then the element's
     /// columns and entities, which the statement orders by the key.
     /// </summary>
-    private static ProjectedQueryable<KeyValuePair<TKey, TElement>> Rows<TKey, TElement>(GroupedQueryable<TKey, TElement> query)
+    private static ProjectedQueryable<Row<TKey, TElement>> Rows<TKey, TElement>(GroupedQueryable<TKey, TElement> query)
     {
         var group = query.Group;
-        var projection = new ProjectionNode(query.Tail, [.. group.KeyPaths, .. group.ElementPropertyNames], group.ElementEntityPaths);
+        var projection = new ProjectionNode(
+            query.Tail, [.. KeyColumnNames(group), .. group.ElementPropertyNames], [.. group.KeyEntityPaths, .. group.ElementEntityPaths]);
         var keyCount = group.KeyPaths.Count;
+        var keyEntityCount = group.KeyEntityPaths.Count;
         var keyReader = query.KeyReader;
         var elementReader = query.ElementReader;
-        return new ProjectedQueryable<KeyValuePair<TKey, TElement>>(
+        return new ProjectedQueryable<Row<TKey, TElement>>(
             query.Context,
             projection,
-            (reader, ordinals, entities) => new(keyReader(reader, ordinals[..keyCount], []), elementReader(reader, ordinals[keyCount..], entities)));
+            (reader, ordinals, entities) => new(
+                keyReader(reader, ordinals[..keyCount], entities[..keyEntityCount]),
+                elementReader(reader, ordinals[keyCount..], entities[keyEntityCount..]),
+                keyEntityCount == 0 ? null : Columns(reader, ordinals[..keyCount])));
     }
 
-    private static IEnumerable<IGrouping<TKey, TElement>> Group<TKey, TElement>(IEnumerable<KeyValuePair<TKey, TElement>> rows)
+    // The statement selects the key's columns first, as it groups by them, whatever their names; a computed part, which
+    // has no path, or a path read twice gets a name of its own, so the projection's distinct columns keep one per part.
+    private static List<string> KeyColumnNames(GroupByNode group)
+    {
+        var names = new List<string>(group.KeyPaths.Count);
+        for (var i = 0; i < group.KeyPaths.Count; i++)
+        {
+            var path = group.KeyPaths[i];
+            names.Add(path.Length == 0 || names.Contains(path) ? "<key:" + i.ToString(System.Globalization.CultureInfo.InvariantCulture) + ">" : path);
+        }
+
+        return names;
+    }
+
+    // The values of an entity or complex key's columns, which tell its groups apart.
+    private static object?[] Columns(System.Data.Common.DbDataReader reader, ReadOnlySpan<int> ordinals)
+    {
+        var values = new object?[ordinals.Length];
+        for (var i = 0; i < values.Length; i++)
+        {
+            values[i] = reader.IsDBNull(ordinals[i]) ? null : reader.GetValue(ordinals[i]);
+        }
+
+        return values;
+    }
+
+    private static IEnumerable<IGrouping<TKey, TElement>> Group<TKey, TElement>(IEnumerable<Row<TKey, TElement>> rows)
     {
         QueryGrouping<TKey, TElement>? current = null;
         foreach (var row in rows)
         {
-            if (Starts(current, row.Key))
+            if (Starts(current, row))
             {
                 if (current is not null)
                 {
                     yield return current;
                 }
 
-                current = new QueryGrouping<TKey, TElement>(row.Key);
+                current = new QueryGrouping<TKey, TElement>(row.Key, row.Columns);
             }
 
-            current!.Add(row.Value);
+            current!.Add(row.Element);
         }
 
         if (current is not null)
@@ -75,22 +107,22 @@ internal static class GroupRunner
     }
 
     private static async IAsyncEnumerable<IGrouping<TKey, TElement>> GroupAsync<TKey, TElement>(
-        IAsyncEnumerable<KeyValuePair<TKey, TElement>> rows, [EnumeratorCancellation] CancellationToken cancellationToken)
+        IAsyncEnumerable<Row<TKey, TElement>> rows, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         QueryGrouping<TKey, TElement>? current = null;
         await foreach (var row in rows.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            if (Starts(current, row.Key))
+            if (Starts(current, row))
             {
                 if (current is not null)
                 {
                     yield return current;
                 }
 
-                current = new QueryGrouping<TKey, TElement>(row.Key);
+                current = new QueryGrouping<TKey, TElement>(row.Key, row.Columns);
             }
 
-            current!.Add(row.Value);
+            current!.Add(row.Element);
         }
 
         if (current is not null)
@@ -99,16 +131,24 @@ internal static class GroupRunner
         }
     }
 
-    // A new group starts where the key changes, compared as C# compares it, as in EF Core.
-    private static bool Starts<TKey, TElement>(QueryGrouping<TKey, TElement>? current, TKey key)
-        => current is null || !EqualityComparer<TKey>.Default.Equals(current.Key, key);
+    // A new group starts where the key changes, compared as C# compares it, as in EF Core; an entity or complex key by
+    // its columns, as an entity read without tracking is a new instance on each row.
+    private static bool Starts<TKey, TElement>(QueryGrouping<TKey, TElement>? current, Row<TKey, TElement> row)
+        => current is null || (row.Columns is { } columns
+            ? !StructuralComparisons.StructuralEqualityComparer.Equals(current.Columns, columns)
+            : !EqualityComparer<TKey>.Default.Equals(current.Key, row.Key));
+
+    /// <summary>A row of the statement: its key, its element, and the columns of an entity or complex key.</summary>
+    private readonly record struct Row<TKey, TElement>(TKey Key, TElement Element, object?[]? Columns);
 
     /// <summary>A group a query returned: its key and its elements, in the order they were read.</summary>
-    private sealed class QueryGrouping<TKey, TElement>(TKey key) : IGrouping<TKey, TElement>
+    private sealed class QueryGrouping<TKey, TElement>(TKey key, object?[]? columns) : IGrouping<TKey, TElement>
     {
         private readonly List<TElement> _elements = [];
 
         public TKey Key { get; } = key;
+
+        public object?[]? Columns { get; } = columns;
 
         public void Add(TElement element) => _elements.Add(element);
 

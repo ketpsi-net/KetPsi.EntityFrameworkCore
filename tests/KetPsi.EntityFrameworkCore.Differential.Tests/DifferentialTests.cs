@@ -1104,6 +1104,13 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("GroupFirstOrDefaultIds", [1000]);
         cases.Add("GroupSecondIds", [2]);
         cases.Add("GroupSecondIds", [1]);
+
+        // Groups of an entity or complex key, returned.
+        cases.Add("GroupsOfBlogEntities", []);
+        cases.Add("GroupsOfBlogEntitiesTracked", []);
+        cases.Add("GroupsOfCountries", []);
+        cases.Add("GroupsOfBalancesAsync", []);
+        cases.Add("GroupsOfComputedParts", []);
         cases.Add("GroupsByCountry", []);
         cases.Add("GroupsByBalance", []);
         cases.Add("GroupsByComputedEnum", []);
@@ -1328,7 +1335,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "CatsOfTypeIncludeToy()", "PetToys()", "CorrelatedEntities()", "NavigationFirstPosts()", "RightJoinEntities()", "CustomersTracked()", "ShipmentsWithCustomer()", "CustomerFirstTracked()", "CustomersPaged(1, 2)", "CustomerSingleTracked(3)",
         "ShipmentCustomerPhones()", "CustomersWithPrefsTracked()", "PageTracked()", "BatchTracked(2)", "FallbackUnincluded(3)",
         "MediaTracked()", "BooksTracked()", "ShelvesWithItemsTracked()", "ShelvesWithItemsThenPublisher()", "MediaFirstFilm()", "FindMedia(4)",
-        "PaymentsTracked()", "ElementAtTracked()", "VisibleClubsTracked()", "AssetsTracked()", "PassesTracked()", "GadgetsOfFunctionTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()", "StoresTracked()", "GroupJoinPostsTracked()", "GroupLastOrDefault()", "CarsWithDriversTracked()",
+        "PaymentsTracked()", "ElementAtTracked()", "GroupsOfBlogEntitiesTracked()", "VisibleClubsTracked()", "AssetsTracked()", "PassesTracked()", "GadgetsOfFunctionTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()", "StoresTracked()", "GroupJoinPostsTracked()", "GroupLastOrDefault()", "CarsWithDriversTracked()",
         "TaggedEntities()", "IncludeChain()", "IncludeString()", "SetAsAsyncEnumerable()",
         "VehiclesTracked()", "CarsTracked()",
     };

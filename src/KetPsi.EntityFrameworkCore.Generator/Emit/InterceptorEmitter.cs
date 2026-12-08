@@ -924,7 +924,14 @@ internal static class InterceptorEmitter
             .Line($"    ({ProjectionReader}<{key}>)(object){ReaderHelper}({groupBy.KeyReaderCode}),")
             .Line($"    {elementPaths},")
             .Line($"    {elementEntityPaths},")
-            .Line($"    {elementReader});");
+            .Line(groupBy.KeyEntityPaths.Count > 0
+                ? $"    {elementReader},"
+                : $"    {elementReader});");
+        if (groupBy.KeyEntityPaths.Count > 0)
+        {
+            // A key that is an entity or a complex value, read whole at its path.
+            writer.Line($"    keyEntityPaths: {Strings(groupBy.KeyEntityPaths)});");
+        }
 
         if (result is null)
         {

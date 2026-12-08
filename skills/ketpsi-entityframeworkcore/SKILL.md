@@ -524,7 +524,9 @@ var stats = await db.Posts
   either. The groups of a computed key can be returned too: each row reads its key as it is grouped by.
 - An entity through reference navigations (`p => p.Blog`) or a complex type (`c => c.Balance`, `c => c.Home.Country`)
   is a key too, grouped by each of its columns as EF Core groups it: read its members (`g.Key.Name`,
-  `g.Key.Currency`), not the key as a whole (KP2011); returning such groups directly throws `NotSupportedException`.
+  `g.Key.Currency`), not the key as a whole (KP2011). The groups themselves can be returned
+  (`db.Posts.GroupBy(p => p.Blog).ToList()`): each row reads the key as a projection reads the entity or the complex
+  value, tracked and identity-resolved as EF Core tracks it, and a group starts where its columns change.
 - `GroupBy` right after a `Select` of the entity query groups the entities with the `Select` as their element selector,
   as EF Core does: `Select(o => new { o.CategoryId, o.Price }).GroupBy(x => x.CategoryId).Select(g => new { g.Key,
   Max = g.Max(x => x.Price) })`. The key reads the members the `Select` selects as properties (or computes from them);

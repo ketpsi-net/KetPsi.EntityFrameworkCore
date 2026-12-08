@@ -62,6 +62,23 @@ public static partial class Queries
         => db.Posts.GroupBy(p => p.BlogId).Select(g => new { g.Key, Id = g.Where(p => p.Id > minId).OrderBy(p => p.Id).FirstOrDefault()!.Id })
             .OrderBy(x => x.Key).ToList();
 
+    public static object GroupsOfBlogEntities(DiffDb db)
+        => db.Posts.AsNoTracking().GroupBy(p => p.Blog).ToList().OrderBy(g => g.Key.Id).Select(g => new { g.Key, Posts = g.OrderBy(p => p.Id).ToList() }).ToList();
+
+    public static object GroupsOfBlogEntitiesTracked(DiffDb db)
+        => db.Posts.GroupBy(p => p.Blog, p => p.Title).ToList().OrderBy(g => g.Key.Id).Select(g => new { g.Key.Name, Titles = g.Order().ToList() }).ToList();
+
+    public static object GroupsOfCountries(DiffDb db)
+        => db.Customers.GroupBy(c => c.Home.Country, c => c.Id).ToList().OrderBy(g => g.Key.Code).Select(g => new { g.Key, Ids = g.Order().ToList() }).ToList();
+
+    public static async Task<object> GroupsOfBalancesAsync(DiffDb db)
+        => (await db.Customers.GroupBy(c => c.Balance, c => c.Id).ToListAsync()).OrderBy(g => g.Key.Currency).ThenBy(g => g.Key.Amount)
+            .Select(g => new { g.Key, Ids = g.Order().ToList() }).ToList();
+
+    public static object GroupsOfComputedParts(DiffDb db)
+        => db.Blogs.GroupBy(b => new { Big = b.Rating > 3, Half = b.Rating / 2 }, b => b.Id).ToList()
+            .OrderBy(g => g.Key.Big).ThenBy(g => g.Key.Half).Select(g => new { g.Key, Ids = g.Order().ToList() }).ToList();
+
     public static object GroupElementsOfNavigation(DiffDb db, string name)
         => db.Posts.GroupBy(p => p.BlogId, p => p.Blog.Name).Select(g => new { g.Key, Names = g.Where(n => n != name).ToList() }).OrderBy(x => x.Key).ToList();
 }

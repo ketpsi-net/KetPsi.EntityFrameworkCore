@@ -265,7 +265,8 @@ Big = o.Price > 100 }`, a type test `a => a is Cat`), constant (`o => 1`) or rea
 `x => x.Tags.Count`), which are computed in a derived table first and grouped by its column, as EF Core does; their
 groups can be returned too. A computed key can be an enum, and one that selects a converted column stores its
 constants as the column does. An entity (`p => p.Blog`) or a complex type (`c => c.Balance`) is a key grouped by each
-of its columns, whose members a `Select` reads (`g.Key.Name`). `GroupBy` after a `Select` groups the entities with the
+of its columns, whose members a `Select` reads (`g.Key.Name`); its groups can be returned too, with the key read
+as a projection reads it. `GroupBy` after a `Select` groups the entities with the
 `Select` as the element selector, as EF Core does: `Select(o => new { o.CategoryId, o.Price }).GroupBy(x => x.CategoryId)`,
 with `Where` and orderings on its members between them, and an element selector of those members. Aggregates can
 compute (`g.Sum(o => o.Price * o.Quantity)`), read through navigations (`g.Max(p => p.Blog.Rating)`) and read

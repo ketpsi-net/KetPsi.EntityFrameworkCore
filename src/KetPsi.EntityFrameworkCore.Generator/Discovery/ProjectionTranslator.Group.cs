@@ -46,8 +46,6 @@ internal sealed partial class ProjectionTranslator
     private const string ReasonCompositeKey = "a composite key is compared one part at a time, such as g.Key.Status";
     private const string ReasonMembersKey =
         "a key that is an entity or a complex type is read by its members, such as g.Key.Name, not as a whole";
-    private const string MembersKeyMessage =
-        "Groups whose key is an entity or a complex type cannot be returned: select the key's members and aggregates instead, such as g.Key.Name and g.Count().";
     private const string ReasonProjectedMember =
         "only members that are a key part or an aggregate as they are, without a predicate, can be read after Select; " +
         "filter and order the groups before the Select instead";
@@ -165,9 +163,12 @@ internal sealed partial class ProjectionTranslator
             elementProjection.EntityPaths,
             elementProjection.ReaderCode,
             elementProjection.CaptureCount,
-            elementProjection.Entities,
+            keyKind == GroupKeyKind.Members
+                ? elementProjection.Entities.Concat(keyProjection.Entities.Where(s => !elementProjection.Entities.Contains(s))).ToEquatableArray()
+                : elementProjection.Entities,
             KeyValues: keyParts.Any(static p => p.IsComputed) ? keyParts.Select(static p => p.TemplateCode ?? "null").ToEquatableArray() : default,
-            KeySlots: keySlots.ToEquatableArray());
+            KeySlots: keySlots.ToEquatableArray(),
+            KeyEntityPaths: keyKind == GroupKeyKind.Members ? keyProjection.EntityPaths : default);
         var group = new GroupShape(entity, keyParts, keyKind, element, groupBy);
         if (resultLambda is null)
         {
@@ -565,14 +566,48 @@ internal sealed partial class ProjectionTranslator
         // The key of groups returned directly: EF Core cannot read a null into a nullable value-type key there, and
         // throws, so the reader does too. A Select on the groups reads the key itself, null included.
         var translator = new ProjectionTranslator(model, parameter, entity, location, cancellationToken);
-        var reads = parts.Select((part, index) => translator.ReadGroupedKey(part, index, node)).ToList();
-        var code = kind switch
+        string code;
+        if (kind == GroupKeyKind.Members)
         {
-            GroupKeyKind.Single => reads[0],
-            GroupKeyKind.Members => $"false ? default({EntityDiscovery.TypeName(operation.Type!)})! : throw new global::System.NotSupportedException(\"{MembersKeyMessage}\")",
-            _ => "new { " + string.Join(", ", parts.Select((part, index) => $"{part.MemberName} = {reads[index]}")) + " }",
+            // An entity or complex key is read whole, as a projection reads it, at its own path; its columns, the key
+            // parts, tell the groups apart.
+            try
+            {
+                code = translator.Member(new AliasedPath("", entity, MemberChain(operation), Column: null), node, asNullable: false);
+            }
+            catch (TranslationException exception)
+            {
+                return (null, exception.Diagnostic);
+            }
+        }
+        else
+        {
+            var reads = parts.Select((part, index) => translator.ReadGroupedKey(part, index, node)).ToList();
+            code = kind == GroupKeyKind.Single
+                ? reads[0]
+                : "new { " + string.Join(", ", parts.Select((part, index) => $"{part.MemberName} = {reads[index]}")) + " }";
+        }
+
+        var keyProjection = projection! with
+        {
+            ReaderCode = translator.ReaderLambda(code),
+            EntityPaths = translator._entityPaths.ToEquatableArray(),
+            Entities = translator._entities.ToEquatableArray(),
         };
-        return ((parts, kind, projection! with { ReaderCode = translator.ReaderLambda(code) }, slots), null);
+        return ((parts, kind, keyProjection, slots), null);
+    }
+
+    // The properties a key that is an entity or a complex value reads from the row, such as Blog of p => p.Blog.
+    private static List<IPropertySymbol> MemberChain(IOperation operation)
+    {
+        var chain = new List<IPropertySymbol>();
+        while (operation is IPropertyReferenceOperation { Instance: { } instance, Property: var property })
+        {
+            chain.Insert(0, property);
+            operation = instance;
+        }
+
+        return chain;
     }
 
     private string ReadGroupedKey(KeyPart part, int index, SyntaxNode syntax)
