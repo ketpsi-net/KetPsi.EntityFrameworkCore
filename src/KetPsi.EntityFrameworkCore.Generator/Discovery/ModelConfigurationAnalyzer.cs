@@ -30,6 +30,7 @@ internal static class ModelConfigurationAnalyzer
 
     public static ModelConfiguration? Analyze(SyntaxNode node, SemanticModel model, CancellationToken cancellationToken)
     {
+        using var converted = ConvertedTypes.Enter(model.Compilation);
         try
         {
             return node switch
@@ -58,7 +59,9 @@ internal static class ModelConfigurationAnalyzer
         {
             return ConverterProblem(method) is { } reason
                 ? new ModelConfiguration(null, DiagnosticInfo.Create(DiagnosticDescriptors.ValueConverterNotSupported, name, method.Name, reason))
-                : null;
+                : ConvertedTypes.ConvertedClass(method) is { } converted
+                    ? new ModelConfiguration(null, null, ConvertedTypes.Key(converted))
+                    : null;
         }
 
         return method.Name == HasQueryFilter ? AnalyzeQueryFilter(invocation, method, model, cancellationToken) : null;
@@ -67,7 +70,8 @@ internal static class ModelConfigurationAnalyzer
     /// <summary>
     /// Why KetPsi cannot read a property this converter is configured on, or null when it can. The runtime applies the
     /// converter of every property; the generated reader must only know the property is a column, which it does for
-    /// value types, strings and byte arrays. Another class would be read as a navigation.
+    /// value types, strings, byte arrays and the classes converters are configured for, which
+    /// <see cref="ConvertedTypes"/> finds. A collection would be read as a primitive collection.
     /// </summary>
     private static string? ConverterProblem(IMethodSymbol method)
     {
@@ -87,8 +91,9 @@ internal static class ModelConfigurationAnalyzer
         return type.IsValueType || type.SpecialType == SpecialType.System_String
             || type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte }
             || type is ITypeParameterSymbol
+            || ConvertedTypes.ConvertedClass(method) is not null
             ? null
-            : $"the property type '{type.ToDisplayString()}' is a class, which KetPsi.EntityFrameworkCore reads as a navigation; only value types, strings and byte arrays can be converted yet";
+            : $"the property type '{type.ToDisplayString()}' is a collection, which KetPsi.EntityFrameworkCore reads as a primitive collection or a navigation; only value types, strings, byte arrays and classes that are no collection can be converted yet";
     }
 
     private static ModelConfiguration AnalyzeQueryFilter(

@@ -26,6 +26,22 @@ public static partial class Queries
         return db.Tickets.AsNoTracking().Where(t => t.Id != ticketId && t.Id != first).ToList();
     }
 
+    // Classes stored through converters: EF Core's own for Uri, the model's for a value object.
+    public static List<Ticket> TicketsByContact(DiffDb db, string address)
+    {
+        var contact = new Email(address);
+        return db.Tickets.AsNoTracking().Where(t => t.Contact == contact).ToList();
+    }
+
+    public static List<Ticket> TicketsWithLink(DiffDb db) => db.Tickets.AsNoTracking().Where(t => t.Link != null).OrderBy(t => t.Link).ToList();
+
+    public static List<Ticket> TicketsWithContactTracked(DiffDb db) => db.Tickets.Where(t => t.Contact != null).ToList();
+
+    public static object TicketContacts(DiffDb db)
+        => db.Tickets.AsNoTracking().OrderBy(t => t.Code).Select(t => new { t.Code, t.Contact, t.Link }).ToList();
+
+    public static List<Email?> TicketContactsOnly(DiffDb db) => db.Tickets.AsNoTracking().OrderBy(t => t.Code).Select(t => t.Contact).ToList();
+
     public static List<Ticket> TicketsByPriority(DiffDb db, Priority priority) => db.Tickets.AsNoTracking().Where(t => t.Priority == priority).ToList();
 
     public static List<Ticket> TicketsNotHigh(DiffDb db) => db.Tickets.AsNoTracking().Where(t => t.Priority != Priority.High).ToList();

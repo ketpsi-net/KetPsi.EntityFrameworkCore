@@ -101,6 +101,7 @@ internal static partial class CallSiteAnalyzer
     /// <summary>Classifies one call; <see langword="null"/> when it is not an operator on a query.</summary>
     public static CallSite? Analyze(InvocationExpressionSyntax invocation, SemanticModel semanticModel, CancellationToken cancellationToken)
     {
+        using var converted = ConvertedTypes.Enter(semanticModel.Compilation);
         try
         {
             return Classify(invocation, semanticModel, cancellationToken) is { } site

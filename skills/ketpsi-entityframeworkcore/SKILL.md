@@ -638,13 +638,21 @@ use(count.Value, posts.Value, blog.Value);
 ## Entities and model
 
 - Supported property types: `bool`, `byte`, `short`, `int`, `long`, `float`, `double`, `decimal`, `string`,
-  `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`, `Guid`, `byte[]`, enums, and their nullable forms.
+  `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`, `Guid`, `byte[]`, enums, and their nullable forms;
+  `Uri`, `IPAddress` and `PhysicalAddress`, which EF Core converts by itself; and any struct or class with a
+  converter.
 - Value converters work as in EF Core, under Native AOT too: `HasConversion` on a property, `HaveConversion` in
   `ConfigureConventions`, built-in converters such as `HasConversion<string>()` on an enum, and custom ones. Values
   sent to SQL are converted (a converted enum compares as `[State] = @p0` with `'Closed'`, a bool stored as `'Y'`/`'N'`
   as `= 'Y'`), and columns are converted back when read. Structs of your own, such as strongly typed keys
   (`readonly record struct BlogId(int Value)`), need a converter, as EF Core requires; they work as keys, foreign
   keys, in `Include`, `Find`, `Join`, `GroupBy`, `Contains` and projections.
+- A class with a converter (`Property(x => x.Contact).HasConversion(e => e.Address, v => new Email(v))` or
+  `Properties<Email>().HaveConversion<EmailConverter>()`) is a column, not a navigation: it is read, compared
+  (`t.Contact == email`), ordered and projected like a converted struct. The generator finds the converter in the
+  project's model configuration; a model in a referenced project names its converted classes for the projects that
+  query it (the generator writes `[assembly: KetPsiConvertedType(typeof(Email))]` there, so that project needs the
+  KetPsi package too).
 - Comparisons and ordering on a converted column use the stored values, as in EF Core: an enum stored as a string
   orders by name, and `Score > 9` on an `int` stored as text compares text. Members of a converted value
   (`b.Id.Value == 1`) can't be translated, as in EF Core (KP2003); compare the whole value (`b.Id == id`).
@@ -755,7 +763,7 @@ use(count.Value, posts.Value, blog.Value);
   can't be read any other way: a set of it throws `NotSupportedException`, as EF Core can't query it either.
   `ExecuteUpdate` and `ExecuteDelete` can't write SQL or a function, as EF Core can't, nor a view from EF Core 10 on,
   as EF Core 10 rejects it (EF Core 9 writes through it, and so does KetPsi there).
-- Not supported yet: converters on class types other than `string` and `byte[]`, on a non-generic
+- Not supported yet: converters on collection types (a `List<string>` stored as one string), on a non-generic
   `Property("Name")`, and in `DefaultTypeMapping` for `SqlQuery` (KP3002). `SqlQuery<T>` applies no
   converters, so a result or property only a converter can store is KP1004.
 - Query filters (`HasQueryFilter`) are translated at build time with the same predicate rules (KP3005 otherwise) and

@@ -1083,6 +1083,14 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("ElementAtProjectedAsync", [1]);
         cases.Add("ElementAtProjectedAsync", [40]);
 
+        // Classes stored through value converters.
+        cases.Add("TicketsByContact", ["abc@t1.example"]);
+        cases.Add("TicketsByContact", ["nobody@t.example"]);
+        cases.Add("TicketsWithLink", []);
+        cases.Add("TicketsWithContactTracked", []);
+        cases.Add("TicketContacts", []);
+        cases.Add("TicketContactsOnly", []);
+
         // Navigations the model auto-includes, and IgnoreAutoIncludes.
         cases.Add("AutoIncludedShipments", []);
         cases.Add("AutoIncludedShipmentsTracked", []);
@@ -1354,7 +1362,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "PaymentsTracked()", "ElementAtTracked()", "GroupsOfBlogEntitiesTracked()", "VisibleClubsTracked()", "AssetsTracked()", "PassesTracked()", "GadgetsOfFunctionTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()", "StoresTracked()", "GroupJoinPostsTracked()", "GroupLastOrDefault()", "CarsWithDriversTracked()",
         "TaggedEntities()", "IncludeChain()", "IncludeString()", "SetAsAsyncEnumerable()",
         "VehiclesTracked()", "CarsTracked()",
-        "AutoIncludedShipmentsTracked()", "AutoIncludedFindShipment(1)", "AutoIncludedFindClubAsync(1)", "AutoIncludedClubsTracked()", "AutoIncludedMembersWithClubsTracked()",
+        "TicketsWithContactTracked()", "AutoIncludedShipmentsTracked()", "AutoIncludedFindShipment(1)", "AutoIncludedFindClubAsync(1)", "AutoIncludedClubsTracked()", "AutoIncludedMembersWithClubsTracked()",
     };
 
     // Queries whose results have a defined order; other results are compared sorted by Id.
@@ -1375,7 +1383,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "GadgetsPagedByTotal", "AuthorsOrderedByBlogCount", "BlogsOrderedByPostCount", "BlogsPagedByPostCount",
         "CategoriesOrderedByAverageRating", "BlogCountsPaged", "BlogPostsPaged", "GadgetMonthsPaged", "GadgetsOrderedByMonthAndDay", "GadgetsOrderedByDistanceFromTen",
         "CatsOrderedByLives", "PetsOrderedByLives", "LeftJoinPaged", "SelectManyThenOrder", "IncludePostTagsPaged",
-        "FallbackQuerySyntax", "AutoIncludedShipmentPairs", "AutoIncludedMemberClubs", "AutoIncludedMembersAndClubs", "MemberClubsIgnoringAutoIncludes",
+        "FallbackQuerySyntax", "TicketsWithLink", "TicketContacts", "TicketContactsOnly", "AutoIncludedShipmentPairs", "AutoIncludedMemberClubs", "AutoIncludedMembersAndClubs", "MemberClubsIgnoringAutoIncludes",
         "BooksOrderedByPages", "MediaPaged", "PaymentsOrderedByAmount",
         "TaggedProjection", "GadgetsAsAsyncEnumerable", "ProjectionAsAsyncEnumerable",
     };

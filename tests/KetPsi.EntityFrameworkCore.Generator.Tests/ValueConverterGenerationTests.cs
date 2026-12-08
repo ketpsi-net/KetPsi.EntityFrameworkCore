@@ -107,8 +107,8 @@ public sealed class ValueConverterGenerationTests
 
     [Theory]
     [InlineData(
-        "modelBuilder.Entity<Holder>().Property(h => h.Address).HasConversion(a => a.Text, v => new Address(v));",
-        "the property type 'App.Address' is a class, which KetPsi.EntityFrameworkCore reads as a navigation; only value types, strings and byte arrays can be converted yet")]
+        "modelBuilder.Entity<Holder>().Property(h => h.Tags).HasConversion(t => string.Join(',', t), v => v.Split(',', StringSplitOptions.None).ToList());",
+        "the property type 'System.Collections.Generic.List<string>' is a collection, which KetPsi.EntityFrameworkCore reads as a primitive collection or a navigation; only value types, strings, byte arrays and classes that are no collection can be converted yet")]
     [InlineData(
         "modelBuilder.Entity<Holder>().Property(\"Code\").HasConversion<string>();",
         "configure the property with the generic Property(x => x.Name) or Properties<T>(), so its type is known at build time")]
@@ -124,6 +124,7 @@ public sealed class ValueConverterGenerationTests
                 public int Id { get; set; }
                 public int Code { get; set; }
                 public Address Address { get; set; } = null!;
+                public List<string> Tags { get; set; } = [];
             }
 
             public sealed class HolderDb : DbContext
@@ -139,6 +140,76 @@ public sealed class ValueConverterGenerationTests
         Assert.Equal("KP3002", diagnostic.Id);
         Assert.Equal("HasConversion", run.TextAt(diagnostic));
         Assert.Equal($"'HasConversion' configures a value converter KetPsi.EntityFrameworkCore cannot read yet: {reason}", diagnostic.GetMessage());
+    }
+
+    private const string ConvertedClassModel = """
+        namespace App;
+
+        public sealed record Email(string Address);
+
+        public sealed class Holder
+        {
+            public int Id { get; set; }
+            public Email? Contact { get; set; }
+            public Uri? Site { get; set; }
+        }
+
+        public sealed class HolderDb : DbContext
+        {
+            public DbSet<Holder> Holders => Set<Holder>();
+
+            protected override void OnModelCreating(ModelBuilder modelBuilder)
+                => modelBuilder.Entity<Holder>().Property(h => h.Contact).HasConversion(e => e!.Address, v => new Email(v));
+        }
+        """;
+
+    [Fact]
+    public void ConvertedClass_IsReadAsAColumn()
+    {
+        var run = GeneratorHost.Run(TestSources.Usings + ConvertedClassModel + """
+
+            public static class Queries
+            {
+                public static object Run(HolderDb db, Email contact)
+                    => db.Holders.Where(h => h.Contact == contact && h.Site != null).OrderBy(h => h.Site).Select(h => new { h.Contact, h.Site }).ToList();
+
+                public static List<Holder> All(HolderDb db) => db.Holders.ToList();
+            }
+            """);
+
+        Assert.Empty(run.Diagnostics);
+        var readers = run.Generated("KetPsi.EntityReaders.g.cs");
+        Assert.Contains("GetFieldValue<global::App.Email>", readers, StringComparison.Ordinal);
+        Assert.Contains("GetFieldValue<global::System.Uri>", readers, StringComparison.Ordinal);
+        Assert.Contains(
+            "[assembly: global::KetPsi.EntityFrameworkCore.Infrastructure.KetPsiConvertedTypeAttribute(typeof(global::App.Email))]",
+            run.Generated("KetPsi.ConvertedTypes.g.cs"),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ConvertedClassOfAReferencedModel_IsReadAsAColumn()
+    {
+        var modelRun = GeneratorHost.Run(GeneratorHost.Compile("Model", TestSources.Usings + ConvertedClassModel));
+        using var stream = new MemoryStream();
+        Assert.True(modelRun.Output.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var reference = Microsoft.CodeAnalysis.MetadataReference.CreateFromImage(stream.ToArray());
+
+        var run = GeneratorHost.Run(
+            TestSources.Usings + """
+            using App;
+
+            namespace QueryApp;
+
+            public static class Queries
+            {
+                public static List<Email?> Run(HolderDb db) => db.Holders.Select(h => h.Contact).ToList();
+            }
+            """,
+            interceptorsEnabled: true,
+            reference);
+
+        Assert.Empty(run.Diagnostics);
     }
 
     [Fact]

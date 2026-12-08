@@ -118,6 +118,12 @@ public sealed class Comment
 /// <summary>A strongly typed key, stored as its number through a value converter.</summary>
 public readonly record struct TicketId(int Value);
 
+/// <summary>A value object of a class, stored as its address through a value converter.</summary>
+public sealed record Email(string Address)
+{
+    public string Domain => Address[(Address.IndexOf('@', StringComparison.Ordinal) + 1)..];
+}
+
 public enum Priority
 {
     Low,
@@ -146,6 +152,12 @@ public sealed class Ticket
     public int? Points { get; set; }
 
     public DateTime DueAt { get; set; }
+
+    /// <summary>A class EF Core stores as text with its own converter.</summary>
+    public Uri? Link { get; set; }
+
+    /// <summary>A class stored as text through the model's converter.</summary>
+    public Email? Contact { get; set; }
 
     public List<TicketNote> Notes { get; set; } = [];
 }
@@ -614,6 +626,8 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             t.Property(x => x.IsArchived).HasConversion(new BoolToStringConverter("N", "Y")).HasMaxLength(1);
             t.Property(x => x.Points).HasConversion(v => v.ToString(), v => int.Parse(v!, System.Globalization.CultureInfo.InvariantCulture)).HasMaxLength(10);
             t.Property(x => x.DueAt).HasConversion(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+            t.Property(x => x.Link).HasMaxLength(50);
+            t.Property(x => x.Contact).HasConversion(v => v!.Address, v => new Email(v)).HasMaxLength(30);
             t.HasQueryFilter(x => !x.IsArchived);
         });
 

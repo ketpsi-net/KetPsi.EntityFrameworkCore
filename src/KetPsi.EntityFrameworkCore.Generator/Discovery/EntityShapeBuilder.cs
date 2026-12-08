@@ -505,6 +505,12 @@ internal static class EntityShapeBuilder
     private static (ReadMethod? Read, string? ValueType, bool CanBeNull, bool IsScalar) Classify(ITypeSymbol type)
     {
         var native = ClassifyNative(type);
+        if (native.Read is null && !native.IsScalar && type.IsReferenceType && ConvertedTypes.Contains(type))
+        {
+            // A class a value converter stores, such as a value object or a Uri, is a column read through it.
+            return (ReadMethod.GetFieldValue, ConvertedTypes.Key(type), true, true);
+        }
+
         if (native.Read is not null || !native.IsScalar)
         {
             return native;

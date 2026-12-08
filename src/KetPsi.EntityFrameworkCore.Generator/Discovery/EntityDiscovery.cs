@@ -103,6 +103,7 @@ internal static class EntityDiscovery
             return null;
         }
 
+        using var converted = ConvertedTypes.Enter(context.SemanticModel.Compilation);
         return EntityShapeBuilder.Build(join, context.SemanticModel.Compilation, LocationInfo.From(context.Node.GetLocation()));
     }
 
@@ -128,6 +129,7 @@ internal static class EntityDiscovery
     /// </summary>
     public static EntityModel Model(Compilation compilation, EquatableArray<string> entities, CancellationToken cancellationToken)
     {
+        using var converted = ConvertedTypes.Enter(compilation);
         var named = new HashSet<string>(entities, StringComparer.Ordinal);
         var classes = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
         CollectDerivedClasses(compilation.Assembly.GlobalNamespace, classes, cancellationToken);

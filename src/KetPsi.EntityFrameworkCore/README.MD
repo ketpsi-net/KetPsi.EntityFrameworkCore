@@ -136,7 +136,9 @@ type that declares them, with EF Core 11, which queries them (EF Core 9 and 10 t
 Value converters work as in EF Core, under Native AOT too: `HasConversion`, `HaveConversion` in `ConfigureConventions`,
 built-in and custom converters. Values sent to SQL and columns read back go through the converter, and structs of your
 own, such as strongly typed keys (`readonly record struct BlogId(int Value)`), work as keys, foreign keys and in every
-operator. Comparisons and ordering use the stored values, as in EF Core.
+operator. Classes stored through a converter, such as a value object (`record Email(string Address)`) or a `Uri`,
+which EF Core converts by itself, are columns too, in the project that configures the model and in those that query
+it. Comparisons and ordering use the stored values, as in EF Core.
 
 Complex types (`ComplexProperty`, classes and structs, nested too) and owned types in the owner's table (`OwnsOne`)
 are columns of the owner's row, named with their path: filter, order, group, project and `ExecuteUpdate` through
@@ -154,8 +156,8 @@ with `OPENJSON` too: `Contains`, `Any`, `Count`, `Length`, and `Sum`, `Average`,
 (`c.Scores.Max()`, `c.Scores.Where(s => s > 3).Sum()`), indexing (`c.Labels[0]`), and filtered or ordered
 projections, in filters, orderings and projections.
 
-Not supported yet: converters on class types other than `string` and `byte[]` (KP3002), and navigations inside query
-filters. Many-to-many navigations are included, projected and joined through their join
+Not supported yet: converters on collection types, such as a `List<string>` stored as one string (KP3002), and
+navigations inside query filters. Many-to-many navigations are included, projected and joined through their join
 table, with or without a join entity class; tracking queries track the join rows, as EF Core does.
 
 ### Include
