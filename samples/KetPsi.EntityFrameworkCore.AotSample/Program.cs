@@ -342,8 +342,9 @@ await CheckAsync(
     "FromSql sent as written, and composed over",
     async db =>
     {
-        // Products load their owned warehouses, which composes over their SQL as in EF Core; coupons own nothing.
-        var asWritten = string.Join(",", db.Coupons.FromSql($"SELECT * FROM shop.Coupons WHERE ProductId < {3} ORDER BY Id").AsNoTracking().ToList().Select(c => c.Code));
+        // Products load their owned warehouses, which composes over their SQL as in EF Core; coupons own nothing, and
+        // their auto-included product is turned off, as its join would compose over the ORDER BY too.
+        var asWritten = string.Join(",", db.Coupons.FromSql($"SELECT * FROM shop.Coupons WHERE ProductId < {3} ORDER BY Id").AsNoTracking().IgnoreAutoIncludes().ToList().Select(c => c.Code));
         var cheap = db.Products.FromSql($"SELECT * FROM shop.Products WHERE Price < {10m}").AsNoTracking().ToList().OrderBy(p => p.Id);
         var books = await db.Products.FromSqlRaw("SELECT * FROM shop.Products WHERE Category = {0}", (int)Category.Books)
             .AsNoTracking()
@@ -808,6 +809,23 @@ await CheckAsync(
         return Invariant($"{streamed == products.Count}|{included}|{firstKeywords}|{joined}|{lasts}|{variances}|{functions}");
     },
     "True|True|True|True|True|True|True");
+
+await CheckAsync(
+    "ElementAt, auto-included navigations, classes stored through converters, and groups of an entity key or a first row's member",
+    db =>
+    {
+        var autoIncluded = db.Coupons.AsNoTracking().OrderBy(c => c.Id).ToList().All(static c => c.Product is not null);
+        var ignored = db.Coupons.AsNoTracking().IgnoreAutoIncludes().ToList().All(static c => c.Product is null);
+        var second = db.Coupons.AsNoTracking().OrderBy(c => c.Id).Select(c => c.Code).ElementAt(1);
+        var note = new CouponNote("spring sale");
+        var terms = db.Coupons.AsNoTracking().Where(c => c.Note == note).Select(c => c.Terms).Single();
+        var reviews = db.Reviews.Count();
+        var groups = db.Reviews.AsNoTracking().GroupBy(r => r.Product).ToList().Sum(static g => g.Count()) == reviews;
+        var firstStars = db.Reviews.GroupBy(r => r.ProductId).Select(g => g.OrderBy(r => r.Id).First().Stars).ToList().Count > 0
+            && db.ChangeTracker.Entries().All(static e => e.Entity is not Review);
+        return Task.FromResult(Invariant($"{autoIncluded}|{ignored}|{second}|{terms}|{groups}|{firstStars}"));
+    },
+    "True|True|TENOFF|https://shop.example/spring|True|True");
 
 var title = "dune";
 var cheapest = 10m;

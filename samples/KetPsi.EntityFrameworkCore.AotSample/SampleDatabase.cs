@@ -81,12 +81,14 @@ internal static class SampleDatabase
             Code nvarchar(20) NOT NULL,
             Discount nvarchar(10) NOT NULL,
             IsActive nvarchar(1) NOT NULL,
-            ProductId int NOT NULL REFERENCES shop.Products (Id));
-        INSERT INTO shop.Coupons (Id, Code, Discount, IsActive, ProductId) VALUES
-            (1, N'SPRING', N'Percent', N'Y', 1),
-            (2, N'TENOFF', N'Fixed', N'Y', 2),
-            (3, N'OLD', N'Percent', N'N', 1),
-            (4, N'GAMER', N'Fixed', N'Y', 4);
+            ProductId int NOT NULL REFERENCES shop.Products (Id),
+            Terms nvarchar(50) NULL,
+            Note nvarchar(30) NULL);
+        INSERT INTO shop.Coupons (Id, Code, Discount, IsActive, ProductId, Terms, Note) VALUES
+            (1, N'SPRING', N'Percent', N'Y', 1, N'https://shop.example/spring', N'spring sale'),
+            (2, N'TENOFF', N'Fixed', N'Y', 2, NULL, NULL),
+            (3, N'OLD', N'Percent', N'N', 1, N'https://shop.example/old', NULL),
+            (4, N'GAMER', N'Fixed', N'Y', 4, NULL, N'games only');
         CREATE TABLE shop.Promotions (Id int NOT NULL PRIMARY KEY, Title nvarchar(20) NOT NULL);
         CREATE TABLE shop.PercentPromotions (Id int NOT NULL PRIMARY KEY REFERENCES shop.Promotions (Id), [Percent] int NOT NULL);
         CREATE TABLE shop.BundlePromotions (Id int NOT NULL PRIMARY KEY REFERENCES shop.Promotions (Id), Size int NOT NULL);

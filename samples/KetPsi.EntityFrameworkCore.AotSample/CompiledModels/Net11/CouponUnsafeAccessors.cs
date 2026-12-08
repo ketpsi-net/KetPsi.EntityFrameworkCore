@@ -21,8 +21,14 @@ public static class CouponUnsafeAccessors
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<IsActive>k__BackingField")]
     public static extern ref bool IsActive(Coupon @this);
 
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Note>k__BackingField")]
+    public static extern ref CouponNote Note(Coupon @this);
+
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<ProductId>k__BackingField")]
     public static extern ref int ProductId(Coupon @this);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Terms>k__BackingField")]
+    public static extern ref Uri Terms(Coupon @this);
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Product>k__BackingField")]
     public static extern ref Product Product(Coupon @this);
