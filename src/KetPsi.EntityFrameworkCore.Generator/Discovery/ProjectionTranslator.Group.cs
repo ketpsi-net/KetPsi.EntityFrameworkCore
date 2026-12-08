@@ -835,6 +835,14 @@ internal sealed partial class ProjectionTranslator
         {
             code = ReadKeyPart(part, operation.Syntax, out valueCode);
         }
+        else if (FirstRowMember(operation) is { } member)
+        {
+            // A member of the group's first row, read as that column alone, as EF Core reads it.
+            code = member;
+            _lastLeaf = operation;
+            _lastLeafValue = null;
+            return true;
+        }
         else if (operation is IInvocationOperation rows && GroupRows(rows) is { } collection)
         {
             // The rows of the group: no group value another call can read.

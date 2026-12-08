@@ -42,6 +42,26 @@ public static partial class Queries
             .Select(g => new { g.Key.BlogId, g.Key.Length, Long = g.LongCount(p => p.Title.Length == g.Key.Length && p.Id > 101) })
             .OrderBy(x => x.BlogId).ThenBy(x => x.Length).ToList();
 
+    public static object GroupFirstAndLastTitles(DiffDb db)
+        => db.Posts.GroupBy(p => p.BlogId)
+            .Select(g => new { g.Key, First = g.OrderBy(p => p.Id).First().Title, Last = g.OrderBy(p => p.Id).Last().Title })
+            .OrderBy(x => x.Key).ToList();
+
+    public static object GroupSecondIds(DiffDb db, int minCount)
+        => db.Posts.GroupBy(p => p.BlogId).Where(g => g.Count() >= minCount).Select(g => new { g.Key, Second = g.OrderBy(p => p.Id).ElementAtOrDefault(1)!.Id })
+            .OrderBy(x => x.Key).ToList();
+
+    public static object GroupFirstBlogNames(DiffDb db)
+        => db.Posts.GroupBy(p => p.BlogId).Select(g => new { g.Key, Name = g.OrderBy(p => p.Id).First().Blog.Name }).OrderBy(x => x.Key).ToList();
+
+    public static object GroupFirstOrDefaultTitles(DiffDb db, int minId)
+        => db.Posts.GroupBy(p => p.BlogId).Select(g => new { g.Key, Title = g.Where(p => p.Id > minId).OrderBy(p => p.Id).FirstOrDefault()!.Title })
+            .OrderBy(x => x.Key).ToList();
+
+    public static object GroupFirstOrDefaultIds(DiffDb db, int minId)
+        => db.Posts.GroupBy(p => p.BlogId).Select(g => new { g.Key, Id = g.Where(p => p.Id > minId).OrderBy(p => p.Id).FirstOrDefault()!.Id })
+            .OrderBy(x => x.Key).ToList();
+
     public static object GroupElementsOfNavigation(DiffDb db, string name)
         => db.Posts.GroupBy(p => p.BlogId, p => p.Blog.Name).Select(g => new { g.Key, Names = g.Where(n => n != name).ToList() }).OrderBy(x => x.Key).ToList();
 }

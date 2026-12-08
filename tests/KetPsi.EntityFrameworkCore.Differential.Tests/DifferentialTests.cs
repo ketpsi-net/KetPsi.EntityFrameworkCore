@@ -1095,6 +1095,15 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         // Count predicates that compare with a computed key.
         cases.Add("GroupCountsOfComputedKey", []);
         cases.Add("GroupCountsOfComputedKeyPart", []);
+
+        // A member of a group's first row, read as its column, without tracking the entity.
+        cases.Add("GroupFirstAndLastTitles", []);
+        cases.Add("GroupFirstBlogNames", []);
+        cases.Add("GroupFirstOrDefaultTitles", [102]);
+        cases.Add("GroupFirstOrDefaultIds", [102]);
+        cases.Add("GroupFirstOrDefaultIds", [1000]);
+        cases.Add("GroupSecondIds", [2]);
+        cases.Add("GroupSecondIds", [1]);
         cases.Add("GroupsByCountry", []);
         cases.Add("GroupsByBalance", []);
         cases.Add("GroupsByComputedEnum", []);

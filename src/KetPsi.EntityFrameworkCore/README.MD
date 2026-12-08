@@ -273,7 +273,8 @@ collections (`g.Sum(p => p.Comments.Count)`); count predicates can read through 
 A `Select` can read the group's rows (`g.OrderBy(o => o.Id).First()`, `g.OrderBy(o => o.Id).Last()`,
 `g.Select(o => o.Name).ToList()`, `g.OrderBy(o => o.Id).Skip(1).Take(2).ToList()`, `g.ElementAtOrDefault(1)`), the
 elements of an element selector too, filtered and selected by their members (`g.Where(x => x.Price > 1).Select(x => x.Name)`),
-as EF Core does.
+as EF Core does. A member of the first or last row (`g.OrderBy(o => o.Id).First().Name`) reads that column alone,
+without loading or tracking the entity.
 
 ### EF Core fallback (opt-in)
 

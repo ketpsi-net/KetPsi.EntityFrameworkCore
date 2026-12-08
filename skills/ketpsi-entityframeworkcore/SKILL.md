@@ -571,10 +571,12 @@ var stats = await db.Posts
   (`GroupBy(p => p.BlogId, p => p.Title)...g.Where(t => t != "x").OrderBy(t => t).ToList()`,
   `GroupBy(p => p.BlogId, p => new { p.Id, p.Title })...g.OrderBy(x => x.Id).Select(x => x.Title).ToList()`). An
   element selector that computes a value is ordered and paged, not filtered or selected (KP2009).
+- A member of the row `First`, `Last` or `ElementAt` reads, `g.OrderBy(p => p.Id).First().Title` or
+  `g.First().Blog.Name`, is read as that column alone, as EF Core reads it: the entity is neither loaded nor tracked.
+  When the row isn't there (`FirstOrDefault` after a `Where`), a reference-type or nullable member is null, and a
+  non-nullable value-type member throws EF Core's `InvalidOperationException` ("Nullable object must have a value").
 - Not supported yet (KP2011): a count predicate that compares with a computed key that captures a variable
-  (`GroupBy(b => b.Rating + offset)`), and reading a member of a row after `First` or `Last` (`g.First().Title` loads
-  and tracks the entity, which EF Core does not; select the member first). Operators other than the ones above on the
-  groups are KP1008.
+  (`GroupBy(b => b.Rating + offset)`). Operators other than the ones above on the groups are KP1008.
 
 ## Tracking
 

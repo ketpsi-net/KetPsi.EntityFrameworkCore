@@ -197,7 +197,7 @@ internal sealed partial class ProjectionTranslator
     /// them; null for any other expression.
     /// </summary>
     /// <exception cref="TranslationException">The operators on the group cannot be translated.</exception>
-    private string? GroupRows(IInvocationOperation operation)
+    private string? GroupRows(IInvocationOperation operation, IReadOnlyList<IPropertySymbol>? member = null, IOperation? memberRead = null)
     {
         if (_group is not { } group || !group.Element.IsEntity && group.Element.Selector is null
             || operation.Syntax is not ExpressionSyntax expression || operation.Type is not { } type || IsContinued(expression))
@@ -303,6 +303,13 @@ internal sealed partial class ProjectionTranslator
             }
         }
 
+        // A member read after the first row, g.First().Title, is read as that column alone, as EF Core reads it, so the
+        // entity is neither loaded nor tracked.
+        if (member is not null && (!first || selector is not null || elementSelector is not null))
+        {
+            return null;
+        }
+
         // Last is First in the reverse order, which needs an order to reverse.
         if (reversed && orderings.Count == 0)
         {
@@ -311,7 +318,8 @@ internal sealed partial class ProjectionTranslator
 
         ClaimSlotCaptures(slots, firstSlot: 0);
         var groupElement = elementSelector is null ? null : ((INamedTypeSymbol)_groupParameter!.Type).TypeArguments[1];
-        var (propertyNames, entityPaths, reader) = selector is not null
+        var (propertyNames, entityPaths, reader) = member is not null ? MemberElement(element, member, memberRead!)
+            : selector is not null
             ? elementAliases is not null ? ProjectedElement(selector, elementAliases, selected!) : ProjectedElement(selector, element, selected!)
             : elementSelector is not null ? ProjectedElement(elementSelector, element, groupElement!)
             : EntityElement(element, expression);
@@ -325,7 +333,49 @@ internal sealed partial class ProjectionTranslator
             $"{StringArray(propertyNames)}, {StringArray(entityPaths)}, {reader}{paging})");
 
         var items = Hoist($"{ItemsHelper}({Entities}[{CollectionIndexPlaceholder(index)}], {CollectionLocal}{index.ToString(CultureInfo.InvariantCulture)})");
-        return first ? $"({items}.Count > 0 ? {items}[0] : default!)" : Converted(items, type, null, expression);
+        if (!first)
+        {
+            return Converted(items, type, null, expression);
+        }
+
+        // A value-type member of a row that isn't there is a null EF Core can't read into it, as Nullable<T>.Value.
+        var missing = memberRead?.Type is { IsValueType: true, OriginalDefinition.SpecialType: not SpecialType.System_Nullable_T }
+            ? "throw new global::System.InvalidOperationException(\"Nullable object must have a value.\")"
+            : "default!";
+        return $"({items}.Count > 0 ? {items}[0] : {missing})";
+    }
+
+    /// <summary>
+    /// A member of the first row of a group, such as <c>g.OrderBy(p =&gt; p.Id).First().Title</c>: the column the
+    /// group's first row has, read like <c>g.OrderBy(p =&gt; p.Id).Select(p =&gt; p.Title).First()</c>; null for
+    /// anything else.
+    /// </summary>
+    private string? FirstRowMember(IOperation operation)
+    {
+        var chain = new List<IPropertySymbol>();
+        var read = operation;
+        while (read is IPropertyReferenceOperation { Instance: { } instance, Property: { IsIndexer: false } property })
+        {
+            chain.Insert(0, property);
+            read = instance;
+        }
+
+        return chain.Count > 0 && read is IInvocationOperation
+            {
+                TargetMethod.Name: "First" or "FirstOrDefault" or "Last" or "LastOrDefault" or "ElementAt" or "ElementAtOrDefault",
+            } rows
+            && EntityShapeBuilder.IsReadableScalar(chain[chain.Count - 1].Type)
+                ? GroupRows(rows, chain, operation)
+                : null;
+    }
+
+    // A column of the related entity, through its reference navigations, as the collection's element.
+    private (List<string> PropertyNames, List<string> EntityPaths, string Reader) MemberElement(
+        INamedTypeSymbol element, IReadOnlyList<IPropertySymbol> member, IOperation read)
+    {
+        var translator = new ProjectionTranslator(_model, [_parameter], [Alias.At("", element)], _location, _cancellationToken) { _isElement = true };
+        var code = translator.Member(new AliasedPath("", element, [.. member], Column: null), read.Syntax, asNullable: false);
+        return (translator._propertyPaths, [], $"static ({Reader}, {Ordinals}, {Entities}) => {code}");
     }
 
     // What an element selector's element stands for, as Where and Select on the group's rows read it: the column it
