@@ -117,7 +117,12 @@ internal static class InterceptorEmitter
                 .Line($"private static global::System.Collections.Generic.List<T> {ProjectionTranslator.ItemsHelper}<T>(object? items, {CollectionProjection}<T> collection)")
                 .Line("    => (global::System.Collections.Generic.List<T>)items!;")
                 .Line()
-                .Line($"private static global::System.Func<T> {ProjectionTranslator.BuildHelper}<T>(global::System.Func<T> build) => build;");
+                .Line($"private static global::System.Func<T> {ProjectionTranslator.BuildHelper}<T>(global::System.Func<T> build) => build;")
+                .Line()
+                .Line("// The Value of a null, which throws as Nullable<T>.Value does on this runtime, with its own message.")
+                .Line("#pragma warning disable CS8629")
+                .Line($"private static T {ProjectionTranslator.NoValueHelper}<T>() where T : struct => ((T?)null).Value;")
+                .Line("#pragma warning restore CS8629");
         }
 
         return writer.Close().Close().ToString();
@@ -1069,8 +1074,9 @@ internal static class InterceptorEmitter
         var parameters = site.Signature!.Parameters;
         var first = site.Operator == OperatorKind.ElementAt ? "First" : "FirstOrDefault";
         var skipped = $"{type}.Skip({source}, {parameters[1].Name})";
+        // EF Core 9 declares ElementAtOrDefaultAsync as Task<TSource>, without the nullable annotation of FirstOrDefaultAsync.
         return site.IsAsync
-            ? $"{type}.{first}{AsyncSuffix}({skipped}, {parameters[parameters.Count - 1].Name})"
+            ? $"{type}.{first}{AsyncSuffix}({skipped}, {parameters[parameters.Count - 1].Name}){(site.Operator == OperatorKind.ElementAt ? "" : "!")}"
             : $"{type}.{first}({skipped})";
     }
 

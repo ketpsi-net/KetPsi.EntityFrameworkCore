@@ -22,6 +22,7 @@ internal sealed partial class ProjectionTranslator
     public const string CollectionHelper = "Collection";
     public const string SetCollectionHelper = "SetCollection";
     public const string ItemsHelper = "Items";
+    public const string NoValueHelper = "NoValue";
     public const string CollectionLocal = "__kpcollection";
     private const string PrimitiveValue = "<value>";
 
@@ -340,7 +341,7 @@ internal sealed partial class ProjectionTranslator
 
         // A value-type member of a row that isn't there is a null EF Core can't read into it, as Nullable<T>.Value.
         var missing = memberRead?.Type is { IsValueType: true, OriginalDefinition.SpecialType: not SpecialType.System_Nullable_T }
-            ? "throw new global::System.InvalidOperationException(\"Nullable object must have a value.\")"
+            ? $"{NoValueHelper}<{memberRead.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}>()"
             : "default!";
         return $"({items}.Count > 0 ? {items}[0] : {missing})";
     }
