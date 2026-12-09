@@ -792,13 +792,14 @@ use(count.Value, posts.Value, blog.Value);
   `ExecuteUpdate` and `ExecuteDelete` can't write SQL or a function, as EF Core can't, nor a view from EF Core 10 on,
   as EF Core 10 rejects it (EF Core 9 writes through it, and so does KetPsi there).
 - Converters are read on `Property(x => x.Name)`, `Properties<T>()`, and `Property("Name")` of a generic
-  `EntityTypeBuilder<TEntity>`, whose property type the build finds by name; `Entity(typeof(X)).Property("Name")`
-  is KP3002, since the type is unknown at build time. `SqlQuery<T>` reads its results through the converter of
+  `EntityTypeBuilder<TEntity>` or of `Entity(typeof(X))` and `Entity("Namespace.X")`, whose property type the build
+  finds by name. A builder kept in a variable (`var b = modelBuilder.Entity(typeof(X)); b.Property("Name")`) is
+  KP3002, since its entity is unknown at build time. `SqlQuery<T>` reads its results through the converter of
   `configurationBuilder.DefaultTypeMapping<T>().HasConversion(...)`, as EF Core does, composed or not.
 - A collection with a converter on its property, such as a `List<string>` stored as one comma-separated string
   (`Property(x => x.Tags).HasConversion(...)`), is a column read and written through the converter, not a primitive
-  collection: it is read and projected whole, as EF Core reads it. A converter for a collection type on
-  `Properties<List<string>>()` is KP3002, since it would change every such property; configure it on each property.
+  collection: it is read and projected whole, as EF Core reads it. So is every property of a collection type converted
+  in `ConfigureConventions` (`Properties<HashSet<int>>().HaveConversion<NumberSetConverter>()`).
 - Query filters (`HasQueryFilter`) are translated at build time with the same predicate rules (KP3005 otherwise) and
   always apply unless `IgnoreQueryFilters()` is used. Values read from the context (for example a tenant id field)
   are fine. A filter can read through reference navigations (`p => !p.Blog.IsDeleted`, `a => a.Category == null ||
@@ -858,5 +859,5 @@ use(count.Value, posts.Value, blog.Value);
 | KP2011 | Read groups through `g.Key` and its members, aggregates of values of the grouped entity, and their rows with `Where`, `OrderBy`, `Select`, `Skip`, `Take`, then `ToList`, `ToArray`, `First`, `Last`, `ElementAt` or their `OrDefault` forms |
 | KP2012 | Join a filtered `DbSet` on properties: properties or navigations on the outer side, the inner entity's own properties on the inner side; `RightJoin` on a filtered `DbSet`; a collection with `Where`, `OrderBy`, `ThenBy`, `Skip`, `Take` in that order |
 | KP2013 | Set a mapped property of the updated entity or of an entity it references in `ExecuteUpdate` (`p => p.Title`, `p => p.Blog.Name`; after `Select`, `x => x.p.Title`), with a value the database can compute |
-| KP3001–KP3004 | Change the mapping to a supported type and shape; for KP3002, configure the converter on the property, with `Property(x => x.Name)`, `Property("Name")` of a generic `EntityTypeBuilder<TEntity>` or `Properties<T>()` |
+| KP3001–KP3004 | Change the mapping to a supported type and shape; for KP3002, configure the converter with `Property(x => x.Name)`, `Property("Name")` of a generic `EntityTypeBuilder<TEntity>` or of `Entity(typeof(T))`, or `Properties<T>()` |
 | KP3005 | Make the query filter a translatable predicate |

@@ -87,7 +87,7 @@ internal static class ModelConfigurationAnalyzer
 
         if (ConvertedTypes.ConvertedType(method, invocation, model) is not { } type)
         {
-            return "configure the property with Property(x => x.Name), Property(\"Name\") of a generic EntityTypeBuilder<TEntity> or Properties<T>(), so its type is known at build time";
+            return "configure the property with Property(x => x.Name), Property(\"Name\") of a generic EntityTypeBuilder<TEntity> or of Entity(typeof(T)), or Properties<T>(), so its type is known at build time";
         }
 
         return type.IsValueType || type.SpecialType == SpecialType.System_String
@@ -96,7 +96,7 @@ internal static class ModelConfigurationAnalyzer
             || ConvertedTypes.ConvertedClass(method, invocation, model) is not null
             || ConvertedTypes.ConvertedCollection(method, invocation, model) is not null
             ? null
-            : $"the type '{type.ToDisplayString()}' is a collection, which KetPsi.EntityFrameworkCore reads as a primitive collection or a navigation unless its converter is configured on the property, with Property(x => x.Name) or Property(\"Name\") of a generic EntityTypeBuilder<TEntity>";
+            : $"the type '{type.ToDisplayString()}' is a collection, which KetPsi.EntityFrameworkCore reads as a primitive collection or a navigation unless its converter is configured on the property, with Property(x => x.Name) or Property(\"Name\"), or on Properties<T>()";
     }
 
     private static ModelConfiguration AnalyzeQueryFilter(

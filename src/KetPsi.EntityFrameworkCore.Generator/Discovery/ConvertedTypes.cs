@@ -48,7 +48,8 @@ internal static class ConvertedTypes
     /// it is a column read through the converter, not a primitive collection.
     /// </summary>
     public static bool ContainsProperty(IPropertySymbol property)
-        => property.ContainingType is { } owner && ContainsProperty(owner, property.Name);
+        => t_current?.Contains(Key(property.Type)) == true && IsCollection(property.Type)
+            || property.ContainingType is { } owner && ContainsProperty(owner, property.Name);
 
     /// <inheritdoc cref="ContainsProperty(IPropertySymbol)"/>
     public static bool ContainsProperty(INamedTypeSymbol entity, string name)
@@ -58,6 +59,12 @@ internal static class ConvertedTypes
             if (current.Contains(PropertyKey(Key(type), name)))
             {
                 return true;
+            }
+
+            // A collection type converted for every property of it, with Properties<T>().HaveConversion(...).
+            if (type.GetMembers(name).OfType<IPropertySymbol>().FirstOrDefault() is { } member)
+            {
+                return current.Contains(Key(member.Type)) && IsCollection(member.Type);
             }
         }
 
@@ -74,22 +81,31 @@ internal static class ConvertedTypes
     /// </summary>
     public static string? ConvertedCollection(IMethodSymbol method, InvocationExpressionSyntax invocation, SemanticModel model)
     {
+        // A collection type converted for every property of it is known by the type's own name.
+        if (method.ContainingType is { Name: "PropertiesConfigurationBuilder", IsGenericType: true } properties
+            && IsCollection(properties.TypeArguments[0]))
+        {
+            return Key(properties.TypeArguments[0]);
+        }
+
         if (method.ContainingType?.Name != "PropertyBuilder" || !IsCollection(ConvertedType(method, invocation, model))
             || invocation.Expression is not MemberAccessExpressionSyntax { Expression: InvocationExpressionSyntax property }
             || property.Expression is not MemberAccessExpressionSyntax receiver
-            || model.GetTypeInfo(receiver.Expression).Type is not INamedTypeSymbol { IsGenericType: true } entityBuilder
-            || entityBuilder.TypeArguments[entityBuilder.TypeArguments.Length - 1] is not INamedTypeSymbol entity
-            || property.ArgumentList.Arguments.Count != 1)
+            || EntityOf(receiver.Expression, model) is not { } entity)
         {
             return null;
         }
 
-        var name = property.ArgumentList.Arguments[0].Expression switch
+        string? name = null;
+        foreach (var argument in property.ArgumentList.Arguments)
         {
-            LambdaExpressionSyntax { Body: MemberAccessExpressionSyntax member } => member.Name.Identifier.ValueText,
-            var expression when model.GetConstantValue(expression) is { HasValue: true, Value: string constant } => constant,
-            _ => null,
-        };
+            name ??= argument.Expression switch
+            {
+                LambdaExpressionSyntax { Body: MemberAccessExpressionSyntax member } => member.Name.Identifier.ValueText,
+                var expression when model.GetConstantValue(expression) is { HasValue: true, Value: string constant } => constant,
+                _ => null,
+            };
+        }
 
         // Keyed by the type that declares it, which every entity of a hierarchy reads it through.
         for (var type = entity; name is not null && type is not null; type = type.BaseType)
@@ -171,10 +187,10 @@ internal static class ConvertedTypes
             }
         }
 
-        // Property(string) is declared on the non-generic builder; the receiver's type is the generic one.
+        // Property(string) is declared on the non-generic builder; the receiver's type is the generic one, or the
+        // receiver is Entity(typeof(X)) or Entity("Namespace.X").
         if (name is null || property.Expression is not MemberAccessExpressionSyntax receiver
-            || model.GetTypeInfo(receiver.Expression).Type is not INamedTypeSymbol { IsGenericType: true } entityBuilder
-            || entityBuilder.TypeArguments[entityBuilder.TypeArguments.Length - 1] is not INamedTypeSymbol entity)
+            || EntityOf(receiver.Expression, model) is not { } entity)
         {
             return null;
         }
@@ -188,6 +204,32 @@ internal static class ConvertedTypes
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The entity an entity type builder configures: the type argument of <c>EntityTypeBuilder&lt;TEntity&gt;</c>, or the
+    /// type of <c>Entity(typeof(X))</c> or <c>Entity("Namespace.X")</c> called on the model builder; <see langword="null"/>
+    /// when the build can't tell.
+    /// </summary>
+    private static INamedTypeSymbol? EntityOf(ExpressionSyntax builder, SemanticModel model)
+    {
+        if (model.GetTypeInfo(builder).Type is INamedTypeSymbol { IsGenericType: true } generic)
+        {
+            return generic.TypeArguments[generic.TypeArguments.Length - 1] as INamedTypeSymbol;
+        }
+
+        if (builder is not InvocationExpressionSyntax { ArgumentList.Arguments: { Count: > 0 } arguments } entity
+            || model.GetSymbolInfo(entity).Symbol is not IMethodSymbol { Name: "Entity" })
+        {
+            return null;
+        }
+
+        return arguments[0].Expression switch
+        {
+            TypeOfExpressionSyntax typeOf => model.GetTypeInfo(typeOf.Type).Type as INamedTypeSymbol,
+            var expression when model.GetConstantValue(expression) is { HasValue: true, Value: string name } => model.Compilation.GetTypeByMetadataName(name),
+            _ => null,
+        };
     }
 
     /// <summary>The name a converted class is known by: fully qualified, without a nullable annotation.</summary>

@@ -121,6 +121,18 @@ public readonly record struct TicketId(int Value);
 /// <summary>Reads a <see cref="TicketId"/> from its number, the default type mapping of the results of SqlQuery.</summary>
 public sealed class TicketIdConverter() : ValueConverter<TicketId, int>(id => id.Value, value => new TicketId(value));
 
+/// <summary>Stores a set of numbers as one comma-separated string, configured for every such property of the model.</summary>
+public sealed class NumberSetConverter() : ValueConverter<HashSet<int>, string>(
+    v => string.Join(',', v.Order()),
+    v => v.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => int.Parse(s, System.Globalization.CultureInfo.InvariantCulture)).ToHashSet());
+
+/// <summary>Compares sets of numbers by their elements.</summary>
+public sealed class NumberSetComparer() : Microsoft.EntityFrameworkCore.ChangeTracking.ValueComparer<HashSet<int>>(
+    (a, b) => a!.SetEquals(b!), v => v.Order().Aggregate(0, (h, n) => HashCode.Combine(h, n)), v => v.ToHashSet());
+
+/// <summary>A class stored as text, configured through the non-generic entity type builder.</summary>
+public sealed record Handle(string Name);
+
 /// <summary>A value object of a class, stored as its address through a value converter.</summary>
 public sealed record Email(string Address)
 {
@@ -164,6 +176,15 @@ public sealed class Ticket
 
     /// <summary>A class stored as text through the model's converter.</summary>
     public Email? Contact { get; set; }
+
+    /// <summary>A collection type every property of which a converter stores as one string (Properties&lt;T&gt;()).</summary>
+    public HashSet<int> Watchers { get; set; } = [];
+
+    /// <summary>A class converted through <c>Entity(typeof(Ticket)).Property("Owner")</c>.</summary>
+    public Handle? Owner { get; set; }
+
+    /// <summary>A collection converted through <c>Entity("...Ticket").Property("Steps")</c>.</summary>
+    public List<int> Steps { get; set; } = [];
 
     public List<TicketNote> Notes { get; set; } = [];
 }
@@ -564,7 +585,10 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
 
     // The results of Database.SqlQuery<TicketId> are read through the converter, as in EF Core.
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
-        => configurationBuilder.DefaultTypeMapping<TicketId>().HasConversion<TicketIdConverter>();
+    {
+        configurationBuilder.DefaultTypeMapping<TicketId>().HasConversion<TicketIdConverter>();
+        configurationBuilder.Properties<HashSet<int>>().HaveConversion<NumberSetConverter, NumberSetComparer>().HaveMaxLength(30);
+    }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -646,6 +670,17 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             t.Property(x => x.Contact).HasConversion(v => v!.Address, v => new Email(v)).HasMaxLength(30);
             t.HasQueryFilter(x => !x.IsArchived);
         });
+
+        // The non-generic entity type builder, whose properties are named by strings.
+        modelBuilder.Entity(typeof(Ticket)).Property("Owner")
+            .HasConversion(new ValueConverter<Handle, string>(v => v.Name, v => new Handle(v))).HasMaxLength(20);
+        modelBuilder.Entity("KetPsi.EntityFrameworkCore.Differential.Ticket").Property("Steps")
+            .HasConversion(new ValueConverter<List<int>, string>(
+                v => string.Join(';', v),
+                v => v.Split(';', StringSplitOptions.RemoveEmptyEntries).Select(s => int.Parse(s, System.Globalization.CultureInfo.InvariantCulture)).ToList()),
+                new Microsoft.EntityFrameworkCore.ChangeTracking.ValueComparer<List<int>>(
+                    (a, b) => a!.SequenceEqual(b!), v => v.Aggregate(0, (h, n) => HashCode.Combine(h, n)), v => v.ToList()))
+            .HasMaxLength(30);
 
         modelBuilder.Entity<TicketNote>(n =>
         {

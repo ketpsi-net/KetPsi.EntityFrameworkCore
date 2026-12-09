@@ -396,5 +396,8 @@ internal static class SeedData
             Link = id % 3 == 0 ? null : new Uri($"https://t.example/{code}"),
             Contact = id % 2 == 0 ? null : new Email($"{code}@t{id % 3}.example"),
             Labels = id % 2 == 0 ? [] : [code, "l" + id],
+            Watchers = id % 3 == 0 ? [] : [id, id * 10],
+            Owner = id % 4 == 0 ? null : new Handle("o" + (id % 3)),
+            Steps = id % 2 == 1 ? [] : [id, 1, id + 2],
         };
 }

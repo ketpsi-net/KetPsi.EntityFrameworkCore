@@ -157,8 +157,10 @@ with `OPENJSON` too: `Contains`, `Any`, `Count`, `Length`, and `Sum`, `Average`,
 (`c.Scores.Max()`, `c.Scores.Where(s => s > 3).Sum()`), indexing (`c.Labels[0]`), and filtered or ordered
 projections, in filters, orderings and projections.
 
-A collection with a converter on its property, such as a `List<string>` stored as one string, is a column read
-through the converter instead. Not supported yet: navigations inside query filters. Many-to-many navigations are included, projected and joined through their join
+A collection with a converter, on its property or on every property of its type (`Properties<HashSet<int>>()`), such
+as a `List<string>` stored as one string, is a column read through the converter instead. Converters are read on
+`Property(x => x.Name)`, `Property("Name")` of `Entity<T>()`, `Entity(typeof(T))` and `Entity("Namespace.T")`, and
+`Properties<T>()`. Not supported yet: navigations inside query filters. Many-to-many navigations are included, projected and joined through their join
 table, with or without a join entity class; tracking queries track the join rows, as EF Core does.
 
 ### Include

@@ -1171,6 +1171,9 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("ConvertedCollectionTracked", [5]);
         cases.Add("ConvertedCollectionProjected", []);
         cases.Add("ConvertedCollectionAnonymous", []);
+        cases.Add("ConvertedTypeWideCollection", []);
+        cases.Add("ConvertedUntypedBuilder", ["o1"]);
+        cases.Add("ConvertedUntypedBuilderTracked", [2]);
         cases.Add("GroupComputedElementRows", [6]);
         cases.Add("GroupComputedElementCount", [5]);
         cases.Add("GroupComputedElementCaptured", [300]);
@@ -1425,7 +1428,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
     // The cases that leave entities in the change tracker; every other case must leave it empty.
     private static readonly HashSet<string> TrackingCases = new(StringComparer.Ordinal)
     {
-        "ReverseFirstTracked()", "DefaultIfEmptyTracked(4)", "UnionTracked(4)", "ConvertedCollectionTracked(5)",
+        "ReverseFirstTracked()", "DefaultIfEmptyTracked(4)", "UnionTracked(4)", "ConvertedCollectionTracked(5)", "ConvertedUntypedBuilderTracked(2)",
         "Tracked(4)", "AsTrackingAfterAsNoTracking()", "AsTrackingWithBehavior(TrackAll)", "TrackedFirst()",
         "TrackedToListAsync()", "GadgetsTrackedByUpperName(DUNE)", "TrackedSingleOrDefaultAsync(5)", "RequeryKeepsTrackedValues()", "LoadModifySave(2)",
         "LoadModifyShadowSaveAsync(7)", "IncludePosts()", "IncludeAuthor()", "IncludeRequiredBlog()", "IncludePostsThenComments()",
@@ -1680,7 +1683,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         Comment comment => string.Create(CultureInfo.InvariantCulture, $"{comment.Id}|{comment.PostId}|{comment.Text}"),
         Ticket t => string.Create(
             CultureInfo.InvariantCulture,
-            $"{t.Id.Value}|{t.Code}|{t.Priority}|{t.Escalated?.ToString() ?? "null"}|{t.IsOpen}|{t.IsArchived}|{t.Points?.ToString(CultureInfo.InvariantCulture) ?? "null"}|{t.DueAt:O}"),
+            $"{t.Id.Value}|{t.Code}|{t.Priority}|{t.Escalated?.ToString() ?? "null"}|{t.IsOpen}|{t.IsArchived}|{t.Points?.ToString(CultureInfo.InvariantCulture) ?? "null"}|{t.DueAt:O}|{string.Join(",", t.Watchers.Order())}|{t.Owner?.Name ?? "null"}|{string.Join(";", t.Steps)}"),
         TicketNote note => string.Create(CultureInfo.InvariantCulture, $"{note.Id}|{note.TicketId.Value}|{note.Text}"),
         Gadget g => string.Create(
             CultureInfo.InvariantCulture,

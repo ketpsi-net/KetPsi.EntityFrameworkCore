@@ -107,11 +107,62 @@ public sealed class ValueConverterGenerationTests
 
     [Theory]
     [InlineData(
-        "modelBuilder.Entity(typeof(Holder)).Property(\"Code\").HasConversion<string>();",
-        "configure the property with Property(x => x.Name), Property(\"Name\") of a generic EntityTypeBuilder<TEntity> or Properties<T>(), so its type is known at build time")]
+        "var holder = modelBuilder.Entity(typeof(Holder)); holder.Property(\"Code\").HasConversion<string>();",
+        "configure the property with Property(x => x.Name), Property(\"Name\") of a generic EntityTypeBuilder<TEntity> or of Entity(typeof(T)), or Properties<T>(), so its type is known at build time")]
     public void ConverterKetPsiCannotRead_ReportsKP3002(string configuration, string reason)
     {
-        var run = GeneratorHost.Run(TestSources.Usings + $$"""
+        var run = GeneratorHost.Run(TestSources.Usings + HolderModel(configuration));
+
+        var diagnostic = Assert.Single(run.Diagnostics);
+        Assert.Equal("KP3002", diagnostic.Id);
+        Assert.Equal("HasConversion", run.TextAt(diagnostic));
+        Assert.Equal($"'HasConversion' configures a value converter KetPsi.EntityFrameworkCore cannot read yet: {reason}", diagnostic.GetMessage());
+    }
+
+    // The entity of Entity(typeof(T)) and Entity("Namespace.T") is known, and so is a collection type converted for every
+    // property of it: each is a column, read through the converter.
+    [Theory]
+    [InlineData("modelBuilder.Entity(typeof(Holder)).Property(\"Address\").HasConversion(new ValueConverter<Address, string>(a => a.Text, t => new Address(t)));", "Address")]
+    [InlineData("modelBuilder.Entity(\"App.Holder\").Property(\"Tags\").HasConversion(new ValueConverter<List<string>, string>(v => string.Join(',', v), v => v.Split(',', StringSplitOptions.None).ToList()));", "Tags")]
+    [InlineData("modelBuilder.Entity(typeof(Holder)).Property(typeof(List<string>), \"Tags\").HasConversion(new ValueConverter<List<string>, string>(v => string.Join(',', v), v => v.Split(',', StringSplitOptions.None).ToList()));", "Tags")]
+    public void ConverterOnAnUntypedBuilder_IsAColumn(string configuration, string property)
+    {
+        var run = GeneratorHost.Run(TestSources.Usings + ConversionUsing + HolderModel(configuration) + $$"""
+
+            public static class Queries
+            {
+                public static object Run(HolderDb db) => db.Set<Holder>().Select(h => new { h.Id, h.{{property}} }).ToList();
+            }
+            """);
+
+        Assert.Empty(run.Diagnostics);
+        Assert.DoesNotContain(run.OutputProblems(), static d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void CollectionTypeConvertedEverywhere_IsAColumn()
+    {
+        var run = GeneratorHost.Run(TestSources.Usings + ConversionUsing + HolderModel("") .Replace(
+            "protected override void OnModelCreating(ModelBuilder modelBuilder)",
+            "protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.Properties<List<string>>().HaveConversion<TagsConverter>(); protected override void OnModelCreating(ModelBuilder modelBuilder)",
+            StringComparison.Ordinal) + """
+
+            public sealed class TagsConverter() : ValueConverter<List<string>, string>(v => string.Join(',', v), v => v.Split(',', StringSplitOptions.None).ToList());
+
+            public static class Queries
+            {
+                public static object Run(HolderDb db) => db.Set<Holder>().Select(h => new { h.Id, h.Tags }).ToList();
+            }
+            """);
+
+        Assert.Empty(run.Diagnostics);
+        Assert.DoesNotContain(run.OutputProblems(), static d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+        Assert.Contains("typeof(global::System.Collections.Generic.List<string>)", run.Generated("KetPsi.ConvertedTypes.g.cs"), StringComparison.Ordinal);
+    }
+
+    private const string ConversionUsing = "using Microsoft.EntityFrameworkCore.Storage.ValueConversion; ";
+
+    private static string HolderModel(string configuration) => $$"""
             namespace App;
 
             public sealed class Address(string text) { public string Text { get; } = text; }
@@ -131,13 +182,7 @@ public sealed class ValueConverterGenerationTests
                     {{configuration}}
                 }
             }
-            """);
-
-        var diagnostic = Assert.Single(run.Diagnostics);
-        Assert.Equal("KP3002", diagnostic.Id);
-        Assert.Equal("HasConversion", run.TextAt(diagnostic));
-        Assert.Equal($"'HasConversion' configures a value converter KetPsi.EntityFrameworkCore cannot read yet: {reason}", diagnostic.GetMessage());
-    }
+            """;
 
     private const string ConvertedClassModel = """
         namespace App;
