@@ -785,7 +785,8 @@ internal static class InterceptorEmitter
 
         var call = site.Operator switch
         {
-            OperatorKind.Skip or OperatorKind.Take or OperatorKind.TagWith => $"{SqlProjection}.{site.Operator}(query, {parameters[1].Name})",
+            OperatorKind.Skip or OperatorKind.Take or OperatorKind.TagWith or OperatorKind.Union or OperatorKind.Concat or OperatorKind.Intersect
+                or OperatorKind.Except => $"{SqlProjection}.{site.Operator}(query, {parameters[1].Name})",
             OperatorKind.TagWithCallSite => $"{SqlProjection}.TagWithCallSite(query, {parameters[1].Name}, {parameters[2].Name})",
             OperatorKind.OrderBy or OperatorKind.OrderByDescending or OperatorKind.ThenBy or OperatorKind.ThenByDescending
                 => $"{SqlProjection}.{site.Operator}(query, \"{site.OrderProperty}\")",
@@ -1056,6 +1057,8 @@ internal static class InterceptorEmitter
                 return $"{SqlQuery}.{site.Operator}<{site.ElementType}, {include.PropertyTypeName}>({source}, \"{include.Navigation}\")";
             case OperatorKind.Distinct or OperatorKind.Reverse or OperatorKind.DefaultIfEmpty:
                 return $"{SqlQuery}.{site.Operator}({source})";
+            case OperatorKind.Union or OperatorKind.Concat or OperatorKind.Intersect or OperatorKind.Except:
+                return $"{SqlQuery}.{site.Operator}({source}, {parameters[1].Name})";
             case OperatorKind.Sum or OperatorKind.Average or OperatorKind.Min or OperatorKind.Max:
                 return Aggregate(SqlQuery, site, site.ElementType, source, site.Aggregate!.PropertyPath, site.Aggregate);
             case OperatorKind.AsSplitQuery or OperatorKind.AsSingleQuery:

@@ -76,7 +76,7 @@ public sealed class EfCoreFallbackTests
     public void On_AQueryPassedToAFailingQuery_RunsWithItThroughEfCore()
     {
         // EF Core can't run the inner query if KetPsi has made it its own.
-        var run = Run("var r = db.Blogs.Where(b => b.Rating > 1).Concat(db.Blogs.AsNoTracking().Where(b => b.IsActive)).ToList();", fallback: true);
+        var run = Run("var r = db.Blogs.Where(b => b.Rating > 1).Cast<Blog>().Concat(db.Blogs.AsNoTracking().Where(b => b.IsActive)).ToList();", fallback: true);
 
         Assert.All(run.Diagnostics, static d => Assert.Equal(("KP0010", DiagnosticSeverity.Warning), (d.Id, d.Severity)));
         Assert.NotEmpty(run.Diagnostics);

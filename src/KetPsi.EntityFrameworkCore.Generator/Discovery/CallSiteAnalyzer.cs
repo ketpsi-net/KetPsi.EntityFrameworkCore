@@ -22,6 +22,8 @@ internal static partial class CallSiteAnalyzer
     private const string ReasonComparer = "custom comparers are not supported";
     private const string ReasonRangeCount = "only an int count is supported";
     private const string ReasonDefaultValue = "overloads with a default value are not supported";
+    private const string ReasonSetOperationSource =
+        "the other sequence must be a query of the context, such as db.Blogs.Where(...), not a collection in memory, and without a comparer";
     private const string ReasonAfterSelect =
         "only Skip, Take, Distinct, aggregates and terminals can follow Select, and Where, orderings, Select, Join and predicates only when they read its entity and column members before any paging; filter and order the entities before it";
     private const string ReasonDistinctComputed =
@@ -368,6 +370,8 @@ internal static partial class CallSiteAnalyzer
                 return site.Supported(OperatorKind.All, lambdaOrdinal: 1, hasPredicate: true);
             case "Reverse":
                 return site.Supported(OperatorKind.Reverse);
+            case "Union" or "Concat" or "Intersect" or "Except":
+                return site.ArgumentIsQuery(1) ? site.Supported(SetOperationKind(method.Name)) : site.Overload(ReasonSetOperationSource);
             case "DefaultIfEmpty":
                 return parameters.Length == 1 ? site.Supported(OperatorKind.DefaultIfEmpty) : site.Overload(ReasonDefaultValue);
             case "Contains":
@@ -545,6 +549,8 @@ internal static partial class CallSiteAnalyzer
                 return site.SupportedAfterSelect(ElementAtKind(method.Name));
             case Family.Queryable when method.Name == "Reverse":
                 return site.SupportedAfterSelect(OperatorKind.Reverse);
+            case Family.Queryable when method.Name is "Union" or "Concat" or "Intersect" or "Except":
+                return site.ArgumentIsQuery(1) ? site.SupportedAfterSelect(SetOperationKind(method.Name)) : site.Overload(ReasonSetOperationSource);
             case Family.Queryable when method.Name == "DefaultIfEmpty":
                 return parameters.Length == 1 ? site.SupportedAfterSelect(OperatorKind.DefaultIfEmpty) : site.Overload(ReasonDefaultValue);
             case Family.Queryable or Family.EntityFramework when method.Name is "Contains" or "ContainsAsync":
@@ -753,7 +759,7 @@ internal static partial class CallSiteAnalyzer
                         return new ProjectionSource(grouped.EntityType, grouped.Group?.ResultProjection, isPaged);
                     }
 
-                    isPaged |= family == Family.Queryable && name is "Skip" or "Take" or "Distinct";
+                    isPaged |= family == Family.Queryable && name is "Skip" or "Take" or "Distinct" or "Union" or "Concat" or "Intersect" or "Except";
                     source = GetSource(invocation);
                     break;
                 case ILocalReferenceOperation local:
@@ -1106,6 +1112,14 @@ internal static partial class CallSiteAnalyzer
         "All" => OperatorKind.All,
         "Count" => OperatorKind.Count,
         _ => OperatorKind.LongCount,
+    };
+
+    private static OperatorKind SetOperationKind(string name) => name switch
+    {
+        "Union" => OperatorKind.Union,
+        "Concat" => OperatorKind.Concat,
+        "Intersect" => OperatorKind.Intersect,
+        _ => OperatorKind.Except,
     };
 
     private sealed partial class SiteBuilder(
@@ -1559,6 +1573,30 @@ internal static partial class CallSiteAnalyzer
         }
 
         public CallSite Overload(string reason) => Reject(DiagnosticDescriptors.UnsupportedOverload, methodName, reason);
+
+        /// <summary>
+        /// Whether the argument of the parameter at <paramref name="ordinal"/> is a query, an <c>IQueryable&lt;T&gt;</c>,
+        /// and the method takes nothing else after it, such as a comparer.
+        /// </summary>
+        public bool ArgumentIsQuery(int ordinal)
+        {
+            var method = operation.TargetMethod.ReducedFrom ?? operation.TargetMethod;
+            if (method.Parameters.Length != ordinal + 1)
+            {
+                return false;
+            }
+
+            var argument = operation.Arguments.FirstOrDefault(a => a.Parameter?.Ordinal == ordinal)?.Value;
+            while (argument is IConversionOperation { IsImplicit: true } conversion)
+            {
+                argument = conversion.Operand;
+            }
+
+            return argument?.Type is { } type
+                && (IsQueryable(type) || type.AllInterfaces.Any(IsQueryable));
+
+            static bool IsQueryable(ITypeSymbol type) => type.OriginalDefinition.ToDisplayString() == "System.Linq.IQueryable<T>";
+        }
 
         // A rejected operator on a projection is reported when the projection is of an entity query.
         public CallSite Reject(DiagnosticDescriptor descriptor, params string[] messageArgs)

@@ -74,4 +74,16 @@ internal enum OperatorKind
 
     /// <summary><c>DefaultIfEmpty()</c>: the rows, or one default when there are none.</summary>
     DefaultIfEmpty,
+
+    /// <summary><c>Union(other)</c>: the distinct rows of both queries.</summary>
+    Union,
+
+    /// <summary><c>Concat(other)</c>: the rows of both queries.</summary>
+    Concat,
+
+    /// <summary><c>Intersect(other)</c>: the rows both queries have.</summary>
+    Intersect,
+
+    /// <summary><c>Except(other)</c>: the rows of the query the other doesn't have.</summary>
+    Except,
 }

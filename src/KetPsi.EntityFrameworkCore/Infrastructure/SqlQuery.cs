@@ -351,6 +351,34 @@ public static class SqlQuery
         return query.WithTail(new ReverseOrderNode(query.Tail, nameof(Queryable.Reverse)));
     }
 
+    /// <summary>Appends <c>Union</c>: the distinct entities of both queries.</summary>
+    public static IQueryable<T> Union<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source, IEnumerable<T> other)
+        where T : class
+        => Combine(source, other, SetOperation.Union);
+
+    /// <summary>Appends <c>Concat</c>: the entities of both queries, a repeated one too.</summary>
+    public static IQueryable<T> Concat<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source, IEnumerable<T> other)
+        where T : class
+        => Combine(source, other, SetOperation.Concat);
+
+    /// <summary>Appends <c>Intersect</c>: the entities both queries have.</summary>
+    public static IQueryable<T> Intersect<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source, IEnumerable<T> other)
+        where T : class
+        => Combine(source, other, SetOperation.Intersect);
+
+    /// <summary>Appends <c>Except</c>: the entities of the query the other doesn't have.</summary>
+    public static IQueryable<T> Except<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source, IEnumerable<T> other)
+        where T : class
+        => Combine(source, other, SetOperation.Except);
+
+    private static IQueryable<T> Combine<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source, IEnumerable<T> other, SetOperation operation)
+        where T : class
+    {
+        var query = ToSqlQueryable(source);
+        var otherQuery = ToSqlQueryable(other as IQueryable<T> ?? throw new NotSupportedException(ExceptionMessages.SetOperationShapes));
+        return query.WithTail(new SetOperationNode(query.Tail, operation, otherQuery.Tail));
+    }
+
     /// <summary>Appends <c>DefaultIfEmpty</c>: the rows, or one null entity when there are none.</summary>
     public static IQueryable<T> DefaultIfEmpty<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source)
         where T : class

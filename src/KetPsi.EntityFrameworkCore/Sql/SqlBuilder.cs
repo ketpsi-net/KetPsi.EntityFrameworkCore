@@ -118,6 +118,13 @@ internal sealed class SqlBuilder
         _outer = outer;
     }
 
+    // A query of the statement whose own root is filtered, such as the other query of a set operation.
+    private SqlBuilder(SqlBuilder outer, BoundEntity entity, IReadOnlyList<ResolvedQueryFilter> filters)
+        : this(entity, outer._dialect, filters, outer._filtersFor, outer._bindEntity, includes: null)
+    {
+        _outer = outer;
+    }
+
     private SelectState State => _state ?? throw new UnreachableException("The chain did not start with a root node.");
 
     // The builder of the whole statement.
@@ -461,6 +468,13 @@ internal sealed class SqlBuilder
                     }
 
                     break;
+                case SetOperationNode set:
+                    foreach (var other in RawSources(Chain(set.Other)))
+                    {
+                        yield return other;
+                    }
+
+                    break;
             }
         }
     }
@@ -636,6 +650,9 @@ internal sealed class SqlBuilder
 
                 State.Columns = [.. select.Values.Select(v => RenderGroupValue(v, select.PredicateValues).Column)];
                 break;
+            case SetOperationNode set:
+                ApplySetOperation(set);
+                break;
             case DefaultIfEmptyNode when _readsRowsWithoutDefault:
                 _afterDefaultIfEmpty = true;
                 // The rows are read as they are, and the runner gives the default when there are none.
@@ -695,6 +712,68 @@ internal sealed class SqlBuilder
             default:
                 throw new UnreachableException(node.GetType().ToString());
         }
+    }
+
+    /// <summary>
+    /// Combines the rows so far with the other query's by the set operation: each is a SELECT of the same columns, the
+    /// first one's names naming them, and the combination is a derived table the operators after it read, as EF Core
+    /// writes it. A paged operand is a derived table first, as SQL Server orders only a paged one.
+    /// </summary>
+    private void ApplySetOperation(SetOperationNode set)
+    {
+        var left = RenderSetOperand();
+        var otherNodes = Chain(set.Other);
+        var otherType = ((RootNode)otherNodes[0]).EntityType;
+        var otherEntity = otherType == _entity.ClrType ? _entity : Bind(otherType);
+        var other = new SqlBuilder(this, otherEntity, _filtersFor(otherEntity));
+        other.ApplyChain(set.Other);
+        var right = other.RenderSetOperand();
+        if (left.Columns is null != right.Columns is null || left.Selected.Count != right.Selected.Count
+            || left.Columns is null && otherEntity.ClrType != _entity.ClrType)
+        {
+            throw new NotSupportedException(ExceptionMessages.SetOperationShapes);
+        }
+
+        var keyword = set.Operation switch
+        {
+            SetOperation.Union => "UNION",
+            SetOperation.Concat => "UNION ALL",
+            SetOperation.Intersect => "INTERSECT",
+            _ => "EXCEPT",
+        };
+        var outer = new SelectState("(" + left.Sql + " " + keyword + " " + right.Sql + ")", NextAlias(), isDerived: true);
+        if (left.Columns is not null)
+        {
+            outer.Columns = [.. left.Names.Select((name, i) => new SqlColumn(
+                outer.Alias + "." + _dialect.QuoteIdentifier(name), name, Converted: left.Selected[i].Converted))];
+        }
+
+        _state = outer;
+    }
+
+    /// <summary>
+    /// The SELECT of a set operation's operand: its entity's columns, or its projection's, which can only be columns
+    /// and values SQL computes, so the operands' columns line up.
+    /// </summary>
+    private (string Sql, List<SqlColumn> Selected, IReadOnlyList<string> Names, IReadOnlyList<SqlColumn>? Columns) RenderSetOperand()
+    {
+        if (State.Keys is not null || State.Pending is { } pending
+            && (pending.EntityPaths.Count > 0 || pending.HasCollections || pending.KeyColumns is not null
+                || pending.Values.Count > 0 && pending.Columns.Count + pending.Values.Count > 1))
+        {
+            throw new NotSupportedException(ExceptionMessages.SetOperationShapes);
+        }
+
+        WrapIf(State.HasPaging);
+        Materialize();
+        var state = State;
+        List<SqlColumn> selected = state.Columns is { } columns
+            ? [.. columns]
+            : [.. RootProperties(null).Select(p => RootColumn(p, state.Alias))];
+        var names = UniqueNames(selected);
+        var selectList = string.Join(
+            ", ", selected.Select((c, i) => names[i] == c.Name && !c.IsComputed ? c.Sql : c.Sql + " AS " + _dialect.QuoteIdentifier(names[i])));
+        return (RenderSelect(state, selectList, includeOrdering: false), selected, names, state.Columns);
     }
 
     /// <summary>

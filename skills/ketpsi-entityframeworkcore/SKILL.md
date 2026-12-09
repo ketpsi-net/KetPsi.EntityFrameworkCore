@@ -111,6 +111,13 @@ var page = await db.Blogs
   `(SELECT 1 AS [empty]) LEFT JOIN (...) ON 1 = 1` does. Only `Reverse` and a terminal can follow it; another
   operator throws `NotSupportedException` (EF Core reads the row of nulls as defaults there; apply the operator before
   `DefaultIfEmpty()`).
+- `Union`, `Concat`, `Intersect` and `Except` of two queries of the context, on the entities or after a `Select`, as
+  EF Core writes them: `UNION`, `UNION ALL`, `INTERSECT` and `EXCEPT` in a derived table that the operators after it
+  read, such as `db.Blogs.Where(...).Union(db.Blogs.Where(...)).OrderBy(b => b.Name)`. The other sequence must be a
+  query, such as `db.Posts.Select(p => p.Title)`, not a list in memory, and a comparer overload is KP1001. Both sides
+  must select the same columns: one entity type, or projections of members read from columns and computed values, matched
+  by position; a projection of an entity or of a collection throws `NotSupportedException`. `IgnoreQueryFilters()` on
+  either side applies to both, as in EF Core.
 - Aggregates: `Sum`, `Average`, `Min`, `Max` and their `Async` versions, with a selector that reads one property
   (`Sum(o => o.Total)`, `Max(p => p.Blog.Name)`) or after a `Select` of one property (`Select(o => o.Total).Sum()`).
   The SQL and the empty-set behavior are EF Core's: `Sum` of no rows is 0, a nullable or reference result is null, and

@@ -1165,6 +1165,19 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("DefaultIfEmptyIncluded", ["p101"]);
         cases.Add("DefaultIfEmptyIncluded", ["nope"]);
         cases.Add("DefaultIfEmptyFirst", [4]);
+        cases.Add("UnionBlogs", [4]);
+        cases.Add("UnionTracked", [4]);
+        cases.Add("UnionWhereCount", [3]);
+        cases.Add("UnionIgnoringFilters", []);
+        cases.Add("ConcatIds", []);
+        cases.Add("ConcatCount", [3]);
+        cases.Add("ConcatPages", []);
+        cases.Add("UnionNamesAsync", []);
+        cases.Add("UnionAnonymousCount", []);
+        cases.Add("IntersectNames", [2]);
+        cases.Add("ExceptBlogs", [3]);
+        cases.Add("ExceptContains", [2]);
+        cases.Add("ExceptContains", [5]);
         cases.Add("DefaultIfEmptyFirst", [9]);
 
         // Where and Select on the rows of a group with an element selector.
@@ -1398,7 +1411,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
     // The cases that leave entities in the change tracker; every other case must leave it empty.
     private static readonly HashSet<string> TrackingCases = new(StringComparer.Ordinal)
     {
-        "ReverseFirstTracked()", "DefaultIfEmptyTracked(4)",
+        "ReverseFirstTracked()", "DefaultIfEmptyTracked(4)", "UnionTracked(4)",
         "Tracked(4)", "AsTrackingAfterAsNoTracking()", "AsTrackingWithBehavior(TrackAll)", "TrackedFirst()",
         "TrackedToListAsync()", "GadgetsTrackedByUpperName(DUNE)", "TrackedSingleOrDefaultAsync(5)", "RequeryKeepsTrackedValues()", "LoadModifySave(2)",
         "LoadModifyShadowSaveAsync(7)", "IncludePosts()", "IncludeAuthor()", "IncludeRequiredBlog()", "IncludePostsThenComments()",

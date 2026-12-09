@@ -55,7 +55,7 @@ public sealed class GeneratorDiagnosticsTests
     [InlineData("var r = db.Blogs.DistinctBy(b => b.Rating).ToList();", "DistinctBy")]
     [InlineData("var r = db.Blogs.Max();", "Max")]
     [InlineData("var r = db.Blogs.SkipLast(1).ToList();", "SkipLast")]
-    [InlineData("var r = db.Blogs.Union(db.Blogs).ToList();", "Union")]
+    [InlineData("var r = db.Blogs.UnionBy(db.Blogs, b => b.Id).ToList();", "UnionBy")]
     [InlineData("var r = db.Blogs.TemporalAll().ToList();", "TemporalAll")]
     [InlineData("var r = db.Blogs.AsEnumerable().ToList();", "AsEnumerable")]
     [InlineData("var r = await db.Blogs.MaxAsync(ct);", "MaxAsync")]

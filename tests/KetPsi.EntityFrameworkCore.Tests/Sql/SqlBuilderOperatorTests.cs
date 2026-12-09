@@ -1,4 +1,5 @@
 using KetPsi.EntityFrameworkCore.Infrastructure;
+using KetPsi.EntityFrameworkCore.Infrastructure.Templates;
 using KetPsi.EntityFrameworkCore.Query;
 using KetPsi.EntityFrameworkCore.Sql;
 using KetPsi.EntityFrameworkCore.SqlServer;
@@ -65,6 +66,29 @@ public sealed class SqlBuilderOperatorTests : SqlBuilderTestBase
 
         var exception = Assert.Throws<NotSupportedException>(() => Rows(query));
         Assert.Contains("DefaultIfEmpty()", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Union_OfEntities_ReadsTheCombinedRows()
+    {
+        var query = SqlQuery.Union(SqlQuery.Where(Items, new ComparisonTemplate(nameof(Item.Score), ComparisonOperator.Equal, 0), [1]), SqlQuery.Take(SqlQuery.OrderBy(Items, nameof(Item.Name)), 2));
+
+        Assert.Equal(
+            "SELECT [t3].[Id], [t3].[IsActive], [t3].[Name], [t3].[Score] FROM (SELECT " + Columns0 + " FROM " + Table + " WHERE [t0].[Score] = @p0" +
+            " UNION SELECT [t2].[Id], [t2].[IsActive], [t2].[Name], [t2].[Score] FROM (SELECT TOP(@p1) " + Columns1 +
+            " FROM [shop].[Items] AS [t1] ORDER BY [t1].[Name]) AS [t2]) AS [t3] ORDER BY [t3].[Name]",
+            Rows(SqlQuery.OrderBy(query, nameof(Item.Name))).CommandText);
+    }
+
+    [Fact]
+    public void Concat_OfProjections_ReadsTheFirstOnesNames()
+    {
+        var left = SqlBuilderProjectionTests.Select(Items, nameof(Item.Name));
+        var query = SqlProjection.Concat(left, SqlBuilderProjectionTests.Select(Items, nameof(Item.Name)));
+
+        Assert.Equal(
+            "SELECT [t2].[Name] FROM (SELECT [t0].[Name] FROM " + Table + " UNION ALL SELECT [t1].[Name] FROM [shop].[Items] AS [t1]) AS [t2]",
+            SqlBuilder.Build(Entity, ((ProjectedQueryable<string>)query).Tail, SqlServerDialect.Instance, QueryTerminal.Rows).CommandText);
     }
 
     private SqlStatement Rows(IQueryable<Item> query)

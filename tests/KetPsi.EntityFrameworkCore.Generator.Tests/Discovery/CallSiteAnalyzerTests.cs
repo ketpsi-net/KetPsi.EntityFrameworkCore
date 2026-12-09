@@ -1,3 +1,4 @@
+using System.Globalization;
 using KetPsi.EntityFrameworkCore.Generator.Discovery;
 using KetPsi.EntityFrameworkCore.Generator.Model;
 using KetPsi.EntityFrameworkCore.Generator.Tests.Infrastructure;
@@ -130,6 +131,10 @@ public sealed class CallSiteAnalyzerTests
     [InlineData("db.Blogs.OrderBy(b => b.Id).Select(b => b.Name).Reverse()", "Reverse", "Reverse", false)]
     [InlineData("db.Blogs.DefaultIfEmpty()", "DefaultIfEmpty", "DefaultIfEmpty", false)]
     [InlineData("db.Blogs.Select(b => b.Id).DefaultIfEmpty()", "DefaultIfEmpty", "DefaultIfEmpty", false)]
+    [InlineData("db.Blogs.Union(db.Blogs.Where(b => b.IsActive))", "Union", "Union", false)]
+    [InlineData("db.Blogs.Concat(db.Blogs)", "Concat", "Concat", false)]
+    [InlineData("db.Blogs.Select(b => b.Name).Intersect(db.Blogs.Select(b => b.Name))", "Intersect", "Intersect", false)]
+    [InlineData("db.Blogs.Select(b => b.Id).Except(db.Blogs.Select(b => b.Rating))", "Except", "Except", false)]
     public void Analyze_QueryOperators_AreSupported(string expression, string operatorName, string kind, bool isAsync)
     {
         var site = AnalyzeSingle(expression, operatorName);
@@ -145,6 +150,18 @@ public sealed class CallSiteAnalyzerTests
         var site = AnalyzeSingle("db.Blogs.Select(b => new { b.Name }).Contains(new { Name = \"a\" })", "Contains");
 
         Assert.Equal("KP1007", site?.Diagnostic?.Descriptor.Id);
+    }
+
+    [Theory]
+    [InlineData("db.Blogs.Union(new List<Blog>())", "Union")]
+    [InlineData("db.Blogs.Select(b => b.Id).Concat(new[] { 1, 2 })", "Concat")]
+    [InlineData("db.Blogs.Select(b => b.Name).Except(db.Blogs.Select(b => b.Name), StringComparer.Ordinal)", "Except")]
+    public void Analyze_SetOperationWithoutAQuery_IsAnUnsupportedOverload(string expression, string operatorName)
+    {
+        var site = AnalyzeSingle(expression, operatorName);
+
+        Assert.Null(site?.Operator);
+        Assert.Contains("collection in memory", site?.Diagnostic?.ToDiagnostic().GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]

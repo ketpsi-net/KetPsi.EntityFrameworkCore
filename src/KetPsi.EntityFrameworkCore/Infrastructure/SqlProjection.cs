@@ -95,6 +95,25 @@ public static class SqlProjection
         return query.WithTail(new ReverseOrderNode(query.Tail, nameof(Queryable.Reverse)));
     }
 
+    /// <summary>Appends <c>Union</c>: the distinct results of both queries.</summary>
+    public static IQueryable<T> Union<T>(IQueryable<T> source, IEnumerable<T> other) => Combine(source, other, SetOperation.Union);
+
+    /// <summary>Appends <c>Concat</c>: the results of both queries.</summary>
+    public static IQueryable<T> Concat<T>(IQueryable<T> source, IEnumerable<T> other) => Combine(source, other, SetOperation.Concat);
+
+    /// <summary>Appends <c>Intersect</c>: the results both queries have.</summary>
+    public static IQueryable<T> Intersect<T>(IQueryable<T> source, IEnumerable<T> other) => Combine(source, other, SetOperation.Intersect);
+
+    /// <summary>Appends <c>Except</c>: the results of the query the other doesn't have.</summary>
+    public static IQueryable<T> Except<T>(IQueryable<T> source, IEnumerable<T> other) => Combine(source, other, SetOperation.Except);
+
+    private static IQueryable<T> Combine<T>(IQueryable<T> source, IEnumerable<T> other, SetOperation operation)
+    {
+        var query = ToProjected(source);
+        var otherQuery = ToProjected(other as IQueryable<T> ?? throw new NotSupportedException(ExceptionMessages.SetOperationShapes));
+        return query.WithTail(new SetOperationNode(query.Tail, operation, otherQuery.Tail));
+    }
+
     /// <summary>Appends <c>DefaultIfEmpty</c>: the results, or one default when there are none.</summary>
     public static IQueryable<T> DefaultIfEmpty<T>(IQueryable<T> source)
     {

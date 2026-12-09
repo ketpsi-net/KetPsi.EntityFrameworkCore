@@ -72,4 +72,36 @@ public static partial class Queries
         => db.Posts.AsNoTracking().Include(p => p.Blog).Where(p => p.Title == title).DefaultIfEmpty().ToList();
 
     public static Blog? DefaultIfEmptyFirst(DiffDb db, int rating) => db.Blogs.AsNoTracking().Where(b => b.Rating > rating).DefaultIfEmpty().First();
+
+    public static List<string> UnionBlogs(DiffDb db, int rating)
+        => db.Blogs.Where(b => b.Rating > rating).Union(db.Blogs.Where(b => b.IsActive)).OrderBy(b => b.Id).Select(b => b.Name).ToList();
+
+    public static List<Blog> UnionTracked(DiffDb db, int rating)
+        => db.Blogs.Where(b => b.Rating > rating).Union(db.Blogs.Where(b => b.Views == null)).OrderBy(b => b.Name).ToList();
+
+    public static int UnionWhereCount(DiffDb db, int rating)
+        => db.Blogs.Where(b => b.IsActive).Union(db.Blogs.Where(b => b.Rating < rating)).Where(b => b.Rating > 1).Count();
+
+    public static int UnionIgnoringFilters(DiffDb db) => db.Blogs.Union(db.Blogs.IgnoreQueryFilters()).Count();
+
+    public static List<int> ConcatIds(DiffDb db) => db.Blogs.Select(b => b.Id).Concat(db.Posts.Select(p => p.BlogId)).ToList();
+
+    public static int ConcatCount(DiffDb db, int rating) => db.Blogs.Concat(db.Blogs.Where(b => b.Rating > rating)).Count();
+
+    public static List<int> ConcatPages(DiffDb db)
+        => db.Blogs.OrderBy(b => b.Id).Take(2).Concat(db.Blogs.OrderByDescending(b => b.Id).Take(2)).Select(b => b.Id).ToList();
+
+    public static Task<List<string>> UnionNamesAsync(DiffDb db)
+        => db.Blogs.Select(b => b.Name).Union(db.Posts.Select(p => p.Title)).ToListAsync();
+
+    public static int UnionAnonymousCount(DiffDb db)
+        => db.Blogs.Select(b => new { b.Id, b.Name }).Union(db.Posts.Select(p => new { Id = p.BlogId, Name = p.Title })).Count();
+
+    public static List<string> IntersectNames(DiffDb db, int rating)
+        => db.Blogs.Where(b => b.Rating > rating).Select(b => b.Name).Intersect(db.Blogs.Where(b => b.IsActive).Select(b => b.Name)).ToList();
+
+    public static List<int> ExceptBlogs(DiffDb db, int rating)
+        => db.Blogs.Except(db.Blogs.Where(b => b.Rating > rating)).Select(b => b.Id).ToList();
+
+    public static bool ExceptContains(DiffDb db, int rating) => db.Blogs.Select(b => b.Rating).Except(db.Posts.Select(p => p.BlogId)).Contains(rating);
 }
