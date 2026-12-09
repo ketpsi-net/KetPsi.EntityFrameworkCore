@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace KetPsi.EntityFrameworkCore.Generator.Discovery;
 
@@ -75,27 +76,40 @@ internal static class ConvertedTypes
     public static string PropertyKey(string entityKey, string name) => entityKey + "|" + name;
 
     /// <summary>
-    /// The converted collection property a converter call configures, as a <see cref="PropertyKey"/>, or
-    /// <see langword="null"/>: a collection other than <c>string</c> and <c>byte[]</c>, converted on
-    /// <c>Property(x => x.Name)</c> or <c>Property("Name")</c> of a generic entity type builder.
+    /// The converted collection properties a converter call configures, as <see cref="PropertyKey"/>s, or none: a
+    /// collection other than <c>string</c> and <c>byte[]</c>, converted on <c>Property(x => x.Name)</c> or
+    /// <c>Property("Name")</c> of an entity type builder whose entities the build knows, one for each of them.
     /// </summary>
-    public static string? ConvertedCollection(IMethodSymbol method, InvocationExpressionSyntax invocation, SemanticModel model)
+    public static IReadOnlyList<string> ConvertedCollections(IMethodSymbol method, InvocationExpressionSyntax invocation, SemanticModel model)
     {
         // A collection type converted for every property of it is known by the type's own name.
         if (method.ContainingType is { Name: "PropertiesConfigurationBuilder", IsGenericType: true } properties
             && IsCollection(properties.TypeArguments[0]))
         {
-            return Key(properties.TypeArguments[0]);
+            return [Key(properties.TypeArguments[0])];
         }
 
         if (method.ContainingType?.Name != "PropertyBuilder" || !IsCollection(ConvertedType(method, invocation, model))
             || invocation.Expression is not MemberAccessExpressionSyntax { Expression: InvocationExpressionSyntax property }
-            || property.Expression is not MemberAccessExpressionSyntax receiver
-            || EntityOf(receiver.Expression, model) is not { } entity)
+            || property.Expression is not MemberAccessExpressionSyntax receiver)
         {
-            return null;
+            return [];
         }
 
+        var keys = new List<string>();
+        foreach (var entity in EntitiesOf(receiver.Expression, model))
+        {
+            if (PropertyKeyOf(entity, property, model) is { } key && !keys.Contains(key))
+            {
+                keys.Add(key);
+            }
+        }
+
+        return keys;
+    }
+
+    private static string? PropertyKeyOf(INamedTypeSymbol entity, InvocationExpressionSyntax property, SemanticModel model)
+    {
         string? name = null;
         foreach (var argument in property.ArgumentList.Arguments)
         {
@@ -188,48 +202,139 @@ internal static class ConvertedTypes
         }
 
         // Property(string) is declared on the non-generic builder; the receiver's type is the generic one, or the
-        // receiver is Entity(typeof(X)) or Entity("Namespace.X").
-        if (name is null || property.Expression is not MemberAccessExpressionSyntax receiver
-            || EntityOf(receiver.Expression, model) is not { } entity)
+        // receiver is Entity(typeof(X)) or Entity("Namespace.X"), directly or through a local, a lambda's parameter or
+        // a helper method's parameter. Every entity it configures must give the property the same type.
+        if (name is null || property.Expression is not MemberAccessExpressionSyntax receiver)
         {
             return null;
         }
 
-        for (var type = entity; type is not null; type = type.BaseType)
+        ITypeSymbol? converted = null;
+        foreach (var entity in EntitiesOf(receiver.Expression, model))
         {
-            if (type.GetMembers(name).OfType<IPropertySymbol>().FirstOrDefault() is { } member)
+            ITypeSymbol? found = null;
+            for (var type = entity; type is not null && found is null; type = type.BaseType)
             {
-                return member.Type;
+                found = type.GetMembers(name).OfType<IPropertySymbol>().FirstOrDefault()?.Type;
             }
+
+            if (found is null || converted is not null && !SymbolEqualityComparer.Default.Equals(converted, found))
+            {
+                return null;
+            }
+
+            converted = found;
         }
 
-        return null;
+        return converted;
     }
 
     /// <summary>
-    /// The entity an entity type builder configures: the type argument of <c>EntityTypeBuilder&lt;TEntity&gt;</c>, or the
-    /// type of <c>Entity(typeof(X))</c> or <c>Entity("Namespace.X")</c> called on the model builder; <see langword="null"/>
-    /// when the build can't tell.
+    /// The entities an entity type builder configures: the type argument of <c>EntityTypeBuilder&lt;TEntity&gt;</c>, or
+    /// the type of <c>Entity(typeof(X))</c> or <c>Entity("Namespace.X")</c> called on the model builder, found through a
+    /// local initialized with it, the parameter of <c>Entity(typeof(X), b =&gt; ...)</c>'s lambda, and the parameter of
+    /// a method of the compilation, from the builders its calls pass. None when the build can't tell, at any of them.
     /// </summary>
-    private static INamedTypeSymbol? EntityOf(ExpressionSyntax builder, SemanticModel model)
+    private static IReadOnlyList<INamedTypeSymbol> EntitiesOf(ExpressionSyntax builder, SemanticModel model, int depth = 0)
     {
+        while (builder is ParenthesizedExpressionSyntax parenthesized)
+        {
+            builder = parenthesized.Expression;
+        }
+
+        // A bound guards against helpers that pass the builder to each other.
+        if (depth > 8)
+        {
+            return [];
+        }
+
         if (model.GetTypeInfo(builder).Type is INamedTypeSymbol { IsGenericType: true } generic)
         {
-            return generic.TypeArguments[generic.TypeArguments.Length - 1] as INamedTypeSymbol;
+            return generic.TypeArguments[generic.TypeArguments.Length - 1] is INamedTypeSymbol typed ? [typed] : [];
         }
 
-        if (builder is not InvocationExpressionSyntax { ArgumentList.Arguments: { Count: > 0 } arguments } entity
-            || model.GetSymbolInfo(entity).Symbol is not IMethodSymbol { Name: "Entity" })
+        if (builder is InvocationExpressionSyntax { ArgumentList.Arguments: { Count: > 0 } arguments } entity
+            && model.GetSymbolInfo(entity).Symbol is IMethodSymbol { Name: "Entity" })
         {
-            return null;
+            return arguments[0].Expression switch
+            {
+                TypeOfExpressionSyntax typeOf when model.GetTypeInfo(typeOf.Type).Type is INamedTypeSymbol type => [type],
+                var expression when model.GetConstantValue(expression) is { HasValue: true, Value: string name }
+                    && model.Compilation.GetTypeByMetadataName(name) is { } named => [named],
+                _ => [],
+            };
         }
 
-        return arguments[0].Expression switch
+        switch (model.GetSymbolInfo(builder).Symbol)
         {
-            TypeOfExpressionSyntax typeOf => model.GetTypeInfo(typeOf.Type).Type as INamedTypeSymbol,
-            var expression when model.GetConstantValue(expression) is { HasValue: true, Value: string name } => model.Compilation.GetTypeByMetadataName(name),
-            _ => null,
-        };
+            case ILocalSymbol local when local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is VariableDeclaratorSyntax
+                {
+                    Initializer.Value: { } value,
+                } && value.SyntaxTree == model.SyntaxTree:
+                return EntitiesOf(value, model, depth + 1);
+            case IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.AnonymousFunction } } parameter
+                when parameter.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is { } declaration
+                    && declaration.FirstAncestorOrSelf<LambdaExpressionSyntax>() is
+                    {
+                        Parent: ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax configure } },
+                    }
+                    && configure.SyntaxTree == model.SyntaxTree
+                    && model.GetSymbolInfo(configure).Symbol is IMethodSymbol { Name: "Entity" }:
+                // modelBuilder.Entity(typeof(X), b => ...): the lambda configures the entity the call names.
+                return EntitiesOf(configure, model, depth + 1);
+            case IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Ordinary or MethodKind.LocalFunction } method } parameter
+                when method.DeclaringSyntaxReferences.Length > 0:
+                return EntitiesPassedTo(method, parameter.Ordinal, model.Compilation, depth);
+            default:
+                return [];
+        }
+    }
+
+    // The entities of the builders the calls of a method of the compilation pass for one of its parameters; none when
+    // there are no calls or the build can't tell for one of them.
+    private static IReadOnlyList<INamedTypeSymbol> EntitiesPassedTo(IMethodSymbol method, int ordinal, Compilation compilation, int depth)
+    {
+        var entities = new List<INamedTypeSymbol>();
+        foreach (var tree in compilation.SyntaxTrees)
+        {
+            SemanticModel? model = null;
+            foreach (var call in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
+            {
+                var name = call.Expression switch
+                {
+                    MemberAccessExpressionSyntax access => access.Name.Identifier.ValueText,
+                    SimpleNameSyntax simple => simple.Identifier.ValueText,
+                    _ => null,
+                };
+                if (name != method.Name)
+                {
+                    continue;
+                }
+
+                model ??= compilation.GetSemanticModel(tree);
+                if (model.GetOperation(call) is not IInvocationOperation invocation
+                    || !SymbolEqualityComparer.Default.Equals(invocation.TargetMethod.OriginalDefinition, method.OriginalDefinition))
+                {
+                    continue;
+                }
+
+                var value = invocation.Arguments.FirstOrDefault(a => a.Parameter?.Ordinal == ordinal)?.Value;
+                while (value is IConversionOperation { IsImplicit: true } conversion)
+                {
+                    value = conversion.Operand;
+                }
+
+                var found = value?.Syntax is ExpressionSyntax passed ? EntitiesOf(passed, model, depth + 1) : [];
+                if (found.Count == 0)
+                {
+                    return [];
+                }
+
+                entities.AddRange(found.Where(e => !entities.Contains(e, SymbolEqualityComparer.Default)));
+            }
+        }
+
+        return entities;
     }
 
     /// <summary>The name a converted class is known by: fully qualified, without a nullable annotation.</summary>
@@ -267,9 +372,9 @@ internal static class ConvertedTypes
                         {
                             names.Add(Key(converted));
                         }
-                        else if (ConvertedCollection(method, invocation, model) is { } collection)
+                        else
                         {
-                            names.Add(collection);
+                            names.UnionWith(ConvertedCollections(method, invocation, model));
                         }
                     }
                 }

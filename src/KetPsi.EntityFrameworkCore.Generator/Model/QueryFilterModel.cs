@@ -27,4 +27,4 @@ internal sealed record AccessorModel(string Name, bool IsField, string MemberNam
 /// What one model configuration call contributes: a query filter, a diagnostic, or the class a converter stores, which
 /// the assembly names for the projects that query its model.
 /// </summary>
-internal sealed record ModelConfiguration(QueryFilterModel? Filter, DiagnosticInfo? Diagnostic, string? ConvertedType = null);
+internal sealed record ModelConfiguration(QueryFilterModel? Filter, DiagnosticInfo? Diagnostic, EquatableArray<string> ConvertedTypes = default);

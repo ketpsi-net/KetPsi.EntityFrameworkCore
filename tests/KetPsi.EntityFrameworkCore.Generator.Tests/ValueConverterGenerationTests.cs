@@ -107,7 +107,7 @@ public sealed class ValueConverterGenerationTests
 
     [Theory]
     [InlineData(
-        "var holder = modelBuilder.Entity(typeof(Holder)); holder.Property(\"Code\").HasConversion<string>();",
+        "foreach (var type in modelBuilder.Model.GetEntityTypes().ToList()) { modelBuilder.Entity(type.ClrType).Property(\"Code\").HasConversion<string>(); }",
         "configure the property with Property(x => x.Name), Property(\"Name\") of a generic EntityTypeBuilder<TEntity> or of Entity(typeof(T)), or Properties<T>(), so its type is known at build time")]
     public void ConverterKetPsiCannotRead_ReportsKP3002(string configuration, string reason)
     {
@@ -124,6 +124,9 @@ public sealed class ValueConverterGenerationTests
     [Theory]
     [InlineData("modelBuilder.Entity(typeof(Holder)).Property(\"Address\").HasConversion(new ValueConverter<Address, string>(a => a.Text, t => new Address(t)));", "Address")]
     [InlineData("modelBuilder.Entity(\"App.Holder\").Property(\"Tags\").HasConversion(new ValueConverter<List<string>, string>(v => string.Join(',', v), v => v.Split(',', StringSplitOptions.None).ToList()));", "Tags")]
+    [InlineData("var holder = modelBuilder.Entity(typeof(Holder)); holder.Property(\"Address\").HasConversion(new ValueConverter<Address, string>(a => a.Text, t => new Address(t)));", "Address")]
+    [InlineData("modelBuilder.Entity(typeof(Holder), b => b.Property(\"Tags\").HasConversion(new ValueConverter<List<string>, string>(v => string.Join(',', v), v => v.Split(',', StringSplitOptions.None).ToList())));", "Tags")]
+    [InlineData("static void Tags(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder b) => b.Property(\"Tags\").HasConversion(new ValueConverter<List<string>, string>(v => string.Join(',', v), v => v.Split(',', StringSplitOptions.None).ToList())); Tags(modelBuilder.Entity(typeof(Holder)));", "Tags")]
     [InlineData("modelBuilder.Entity(typeof(Holder)).Property(typeof(List<string>), \"Tags\").HasConversion(new ValueConverter<List<string>, string>(v => string.Join(',', v), v => v.Split(',', StringSplitOptions.None).ToList()));", "Tags")]
     public void ConverterOnAnUntypedBuilder_IsAColumn(string configuration, string property)
     {
@@ -137,6 +140,40 @@ public sealed class ValueConverterGenerationTests
 
         Assert.Empty(run.Diagnostics);
         Assert.DoesNotContain(run.OutputProblems(), static d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+    }
+
+    // A builder passed into a helper method configures the entities of the builders its calls pass.
+    [Fact]
+    public void ConverterInAHelperMethod_IsAColumnOfEachEntityItsCallsPass()
+    {
+        var run = GeneratorHost.Run(TestSources.Usings + ConversionUsing + HolderModel(
+            "modelBuilder.Entity(typeof(Holder)).Tagged(); modelBuilder.Entity<Holder2>().Tagged();") + """
+
+            public sealed class Holder2
+            {
+                public int Id { get; set; }
+                public List<string> Tags { get; set; } = [];
+            }
+
+            public static class Configuration
+            {
+                public static void Tagged(this Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder builder)
+                    => builder.Property("Tags").HasConversion(new ValueConverter<List<string>, string>(v => string.Join(',', v), v => v.Split(',', StringSplitOptions.None).ToList()));
+            }
+
+            public static class Queries
+            {
+                public static object Run(HolderDb db) => db.Set<Holder>().Select(h => new { h.Id, h.Tags }).ToList();
+
+                public static object Run2(HolderDb db) => db.Set<Holder2>().Select(h => new { h.Id, h.Tags }).ToList();
+            }
+            """);
+
+        Assert.Empty(run.Diagnostics);
+        Assert.DoesNotContain(run.OutputProblems(), static d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+        var converted = run.Generated("KetPsi.ConvertedTypes.g.cs");
+        Assert.Contains("typeof(global::App.Holder), Property = \"Tags\"", converted, StringComparison.Ordinal);
+        Assert.Contains("typeof(global::App.Holder2), Property = \"Tags\"", converted, StringComparison.Ordinal);
     }
 
     [Fact]

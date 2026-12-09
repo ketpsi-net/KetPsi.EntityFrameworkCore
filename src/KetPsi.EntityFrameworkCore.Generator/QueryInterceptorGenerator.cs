@@ -123,8 +123,7 @@ public sealed class QueryInterceptorGenerator : IIncrementalGenerator
 
         // The classes this assembly's converters store, for the projects that query its model.
         var converted = configurations
-            .Select(static c => c.ConvertedType)
-            .Where(static t => t is not null)
+            .SelectMany(static c => c.ConvertedTypes.AsImmutableArray())
             .Distinct(StringComparer.Ordinal)
             .OrderBy(static t => t, StringComparer.Ordinal)
             .ToList();

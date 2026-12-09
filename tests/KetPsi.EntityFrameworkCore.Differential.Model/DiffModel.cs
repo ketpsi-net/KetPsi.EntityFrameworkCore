@@ -671,16 +671,10 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             t.HasQueryFilter(x => !x.IsArchived);
         });
 
-        // The non-generic entity type builder, whose properties are named by strings.
+        // The non-generic entity type builder, whose properties are named by strings, also passed into a helper.
         modelBuilder.Entity(typeof(Ticket)).Property("Owner")
             .HasConversion(new ValueConverter<Handle, string>(v => v.Name, v => new Handle(v))).HasMaxLength(20);
-        modelBuilder.Entity("KetPsi.EntityFrameworkCore.Differential.Ticket").Property("Steps")
-            .HasConversion(new ValueConverter<List<int>, string>(
-                v => string.Join(';', v),
-                v => v.Split(';', StringSplitOptions.RemoveEmptyEntries).Select(s => int.Parse(s, System.Globalization.CultureInfo.InvariantCulture)).ToList()),
-                new Microsoft.EntityFrameworkCore.ChangeTracking.ValueComparer<List<int>>(
-                    (a, b) => a!.SequenceEqual(b!), v => v.Aggregate(0, (h, n) => HashCode.Combine(h, n)), v => v.ToList()))
-            .HasMaxLength(30);
+        ConfigureSteps(modelBuilder.Entity("KetPsi.EntityFrameworkCore.Differential.Ticket"));
 
         modelBuilder.Entity<TicketNote>(n =>
         {
@@ -1003,6 +997,16 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             m.Property(x => x.Name).HasMaxLength(20);
         });
     }
+
+    // A converter configured in a helper method on the non-generic builder its call passes.
+    private static void ConfigureSteps(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder builder)
+        => builder.Property("Steps")
+            .HasConversion(new ValueConverter<List<int>, string>(
+                v => string.Join(';', v),
+                v => v.Split(';', StringSplitOptions.RemoveEmptyEntries).Select(s => int.Parse(s, System.Globalization.CultureInfo.InvariantCulture)).ToList()),
+                new Microsoft.EntityFrameworkCore.ChangeTracking.ValueComparer<List<int>>(
+                    (a, b) => a!.SequenceEqual(b!), v => v.Aggregate(0, (h, n) => HashCode.Combine(h, n)), v => v.ToList()))
+            .HasMaxLength(30);
 }
 
 /// <summary>

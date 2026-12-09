@@ -60,9 +60,9 @@ internal static class ModelConfigurationAnalyzer
             return ConverterProblem(method, invocation, model) is { } reason
                 ? new ModelConfiguration(null, DiagnosticInfo.Create(DiagnosticDescriptors.ValueConverterNotSupported, name, method.Name, reason))
                 : ConvertedTypes.ConvertedClass(method, invocation, model) is { } converted
-                    ? new ModelConfiguration(null, null, ConvertedTypes.Key(converted))
-                    : ConvertedTypes.ConvertedCollection(method, invocation, model) is { } collection
-                        ? new ModelConfiguration(null, null, collection)
+                    ? new ModelConfiguration(null, null, new[] { ConvertedTypes.Key(converted) }.ToEquatableArray())
+                    : ConvertedTypes.ConvertedCollections(method, invocation, model) is { Count: > 0 } collections
+                        ? new ModelConfiguration(null, null, collections.ToEquatableArray())
                         : null;
         }
 
@@ -94,7 +94,7 @@ internal static class ModelConfigurationAnalyzer
             || type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte }
             || type is ITypeParameterSymbol
             || ConvertedTypes.ConvertedClass(method, invocation, model) is not null
-            || ConvertedTypes.ConvertedCollection(method, invocation, model) is not null
+            || ConvertedTypes.ConvertedCollections(method, invocation, model).Count > 0
             ? null
             : $"the type '{type.ToDisplayString()}' is a collection, which KetPsi.EntityFrameworkCore reads as a primitive collection or a navigation unless its converter is configured on the property, with Property(x => x.Name) or Property(\"Name\"), or on Properties<T>()";
     }
