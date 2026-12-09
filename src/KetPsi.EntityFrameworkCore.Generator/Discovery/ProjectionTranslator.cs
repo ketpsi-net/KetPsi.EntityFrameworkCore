@@ -872,14 +872,16 @@ internal sealed partial class ProjectionTranslator
 
         var (left, right) = (Unwrapped(test.LeftOperand), Unwrapped(test.RightOperand));
         var entity = right.ConstantValue is { HasValue: true, Value: null } ? left : left.ConstantValue is { HasValue: true, Value: null } ? right : null;
+        // A joined entity is missing from a left join's row; the queried one from the row of nulls of DefaultIfEmpty.
         if (entity is not (IParameterReferenceOperation or IPropertyReferenceOperation)
-            || MemberPath(entity) is not { IsColumn: false, Rest.Count: 0, IsThroughJoin: true } path)
+            || MemberPath(entity) is not { IsColumn: false, Rest.Count: 0 } path
+            || !path.IsThroughJoin && !(entity is IParameterReferenceOperation && path.Prefix.Length == 0))
         {
             return null;
         }
 
         var ordinal = Ordinal(_propertyPaths.Count);
-        _propertyPaths.Add(path.Prefix + "." + KeyName);
+        _propertyPaths.Add(path.Prefix.Length == 0 ? KeyName : path.Prefix + "." + KeyName);
         NoteRead(test.Syntax);
         var isNull = $"{Reader}.IsDBNull({ordinal})";
         return Hoist(test.OperatorKind == BinaryOperatorKind.Equals ? $"({isNull})" : $"(!{isNull})");

@@ -463,6 +463,17 @@ internal sealed class PredicateTranslator
             return NullCheck(navigation, isNull: comparison == "Equal");
         }
 
+        // x == null of the queried entity, which is null only in the row of nulls DefaultIfEmpty gives the operators after
+        // it: its key is null, as EF Core tests it.
+        if (comparison is "Equal" or "NotEqual" && _scopes.Count == 1
+            && (IsNullLiteral(binary.Right) ? binary.Left : IsNullLiteral(binary.Left) ? binary.Right : null) is { } tested
+            && ScopeOf(tested) == 0
+            && _model.GetTypeInfo(StripParentheses(tested), _cancellationToken).Type is { } testedType
+            && EntityShapeBuilder.NavigationTarget(testedType) is not null)
+        {
+            return NullCheck(ProjectionTranslator.KeyName, isNull: comparison == "Equal");
+        }
+
         // string.Compare(a, b) > 0 and a.CompareTo(b) > 0 compare the strings, as EF Core translates them.
         if (StringComparison(binary.Left, binary.Right) is var (first, second))
         {

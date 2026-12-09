@@ -846,6 +846,27 @@ await CheckAsync(
     },
     "True|True|True|True|True|True|True|True");
 
+List<int> extraIds = [100, 101];
+var factor = 3;
+await CheckAsync(
+    "Set operations with values in memory, operators after DefaultIfEmpty, and an element selector that reads a variable",
+    db =>
+    {
+        var all = db.Products.AsNoTracking().OrderBy(p => p.Id).ToList();
+        var stars = db.Reviews.AsNoTracking().Select(r => r.Stars).ToList();
+        var concat = db.Products.Select(p => p.Id).Concat(extraIds).Count() == all.Count + extraIds.Count;
+        var intersect = db.Products.Select(p => p.Id).Intersect(new List<int> { all[0].Id, -5 }).ToList() is [var first] && first == all[0].Id;
+        var shifted = db.Products.Where(p => p.Id < 0).Select(p => p.Id).DefaultIfEmpty().Select(x => x + 1).ToList() is [1];
+        var missing = db.Products.Where(p => p.Id < 0).DefaultIfEmpty().Where(p => p == null).Count() == 1;
+        var groups = db.Reviews.GroupBy(r => r.ProductId, r => r.Stars * factor)
+            .Select(g => new { g.Key, Total = g.Sum(), High = g.Where(v => v > 3).Select(v => v + 1).ToList() })
+            .ToList();
+        var computed = groups.Sum(static g => g.Total) == stars.Sum() * factor
+            && groups.Sum(static g => g.High.Count) == stars.Count(s => s * factor > 3);
+        return Task.FromResult(Invariant($"{concat}|{intersect}|{shifted}|{missing}|{computed}"));
+    },
+    "True|True|True|True|True");
+
 var title = "dune";
 var cheapest = 10m;
 await CheckAsync(

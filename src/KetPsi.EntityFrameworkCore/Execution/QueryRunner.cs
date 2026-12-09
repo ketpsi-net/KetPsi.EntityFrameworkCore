@@ -253,6 +253,22 @@ internal static class QueryRunner
     /// </summary>
     internal static PreparedQuery<List<T>> WithDefaultRow<T>(QueryNode tail, PreparedQuery<List<T>> rows)
     {
+        if (DefaultIfEmptyNode.IsFollowed(tail))
+        {
+            // A value of the row of nulls read into a non-nullable type throws what EF Core's reading of it throws.
+            return new PreparedQuery<List<T>>(rows.Statement, async (isAsync, cancellationToken) =>
+            {
+                try
+                {
+                    return await rows.RunAsync(isAsync, cancellationToken).ConfigureAwait(false);
+                }
+                catch (System.Data.SqlTypes.SqlNullValueException exception)
+                {
+                    throw new InvalidOperationException(ExceptionMessages.NullableObjectMustHaveAValue, exception);
+                }
+            });
+        }
+
         if (!DefaultIfEmptyNode.EndsChain(tail))
         {
             return rows;
@@ -478,6 +494,14 @@ internal static class QueryRunner
             // Each row is created as the concrete type its discriminator names, with that type's reader.
             var materializer = new EntityMaterializer(entity);
             materialize = row => (T)materializer.Read(row);
+        }
+
+        // The row of nulls DefaultIfEmpty gives operators after it is a missing entity, which EF Core reads as null.
+        if (DefaultIfEmptyNode.IsFollowed(query.Tail) && entity.PrimaryKey is { Count: > 0 } key)
+        {
+            var keyOrdinal = entity.GetOrdinals([key[0].Name])[0];
+            var present = materialize;
+            materialize = row => row.IsDBNull(keyOrdinal) ? null! : present(row);
         }
 
         // Keyless entity types are never tracked or identity-resolved, as in EF Core.

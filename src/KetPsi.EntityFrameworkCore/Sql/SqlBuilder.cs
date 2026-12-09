@@ -535,12 +535,6 @@ internal sealed class SqlBuilder
     {
         _composed |= node is not (RootNode or TrackingNode or IgnoreQueryFiltersNode or IgnoreAutoIncludesNode or TagNode or ProjectionNode { ReadsTheSqlColumns: true });
 
-        // EF Core reads a value of the row of nulls as its default in the operators after DefaultIfEmpty, which SQL doesn't.
-        if (_afterDefaultIfEmpty && node is not (TrackingNode or TagNode or IgnoreQueryFiltersNode or IgnoreAutoIncludesNode or IncludeNode
-            or ReverseOrderNode))
-        {
-            throw new NotSupportedException(ExceptionMessages.OperatorAfterDefaultIfEmpty);
-        }
 
         switch (node)
         {
@@ -659,11 +653,9 @@ internal sealed class SqlBuilder
                 ApplySetOperation(set);
                 break;
             case DefaultIfEmptyNode when _readsRowsWithoutDefault:
-                _afterDefaultIfEmpty = true;
                 // The rows are read as they are, and the runner gives the default when there are none.
                 break;
             case DefaultIfEmptyNode:
-                _afterDefaultIfEmpty = true;
 
                 // The rows so far are a derived table left joined to one row, so a query without rows reads one of
                 // nulls, as EF Core writes it.
@@ -676,6 +668,7 @@ internal sealed class SqlBuilder
                 };
                 State.Joins.Add("ON 1 = 1");
                 State.Ordering.AddRange(rows.Ordering);
+                DefaultProjectedValue();
                 break;
             case ReverseOrderNode reverse:
                 // Last reads the rows the operators selected from the end, so paging moves into a derived table first.
@@ -781,6 +774,43 @@ internal sealed class SqlBuilder
         var outer = new SelectState("(" + left.Sql + " " + SetKeyword(set.Operation) + " " + right + ")", NextAlias(), isDerived: true);
         outer.Columns = [new SqlColumn(outer.Alias + "." + name, left.Names[0], Converted: left.Selected[0].Converted)];
         _state = outer;
+    }
+
+    /// <summary>
+    /// After <c>DefaultIfEmpty</c>, a projection of one value of a non-nullable number or boolean reads the row of nulls
+    /// as the type's default, as EF Core writes it: <c>COALESCE(value, 0)</c>, which the operators after it read.
+    /// </summary>
+    private void DefaultProjectedValue()
+    {
+        if (State.Pending is not { EntityPaths.Count: 0, HasCollections: false, KeyColumns: null } projection
+            || projection.Columns.Count + projection.Values.Count != 1)
+        {
+            return;
+        }
+
+        if (projection.Columns.Count != 1 || !_entity.HasProperty(projection.Columns[0])
+            || _entity.GetProperty(projection.Columns[0]) is not { Converter: null, IsNullable: false } property)
+        {
+            return;
+        }
+
+        var clrType = property.ClrType;
+        var zero = Type.GetTypeCode(clrType) switch
+        {
+            TypeCode.Boolean => "CAST(0 AS bit)",
+            TypeCode.Byte or TypeCode.SByte or TypeCode.Int16 or TypeCode.UInt16 or TypeCode.Int32 or TypeCode.UInt32
+                or TypeCode.Int64 or TypeCode.UInt64 or TypeCode.Decimal or TypeCode.Double or TypeCode.Single => "0",
+            _ => null,
+        };
+        if (zero is null || clrType.IsEnum)
+        {
+            return;
+        }
+
+        // The derived table selects the column as its default where the row is missing, under its own name, which the
+        // operators after it read.
+        var target = RootColumn(property, State.Alias).Sql;
+        WrapIf(true, c => c.Sql == target ? c with { Sql = "COALESCE(" + c.Sql + ", " + zero + ")", IsComputed = true } : c);
     }
 
     private static string SetKeyword(SetOperation operation) => operation switch
@@ -1526,8 +1556,6 @@ internal sealed class SqlBuilder
     // the group's rows read.
     private (ValueTemplate Value, IReadOnlyList<object?> Slots)? _groupElement;
 
-    // Whether DefaultIfEmpty was applied, after which only Reverse and terminals can follow.
-    private bool _afterDefaultIfEmpty;
 
     // Where a many-to-many load's join entity columns start, after the target's.
     private int _joinOffset = -1;
@@ -2087,6 +2115,9 @@ internal sealed class SqlBuilder
         {
             case TypeTestTemplate test:
                 return ResolveTypeTest(test);
+            case NullCheckTemplate { PropertyName: BoundEntity.KeyName }:
+                // The queried entity is null in the row of nulls of DefaultIfEmpty: its key is null.
+                return template;
             case NullCheckTemplate nullCheck when JoinNode.IsJoinPath(nullCheck.PropertyName):
                 // A left join's missing entity has null key columns, as EF Core tests it.
                 var joined = _joined[nullCheck.PropertyName];
@@ -2476,7 +2507,7 @@ internal sealed class SqlBuilder
         return _dialect.InTupleList([.. resolved.Select(static r => r.Column.Sql)], tuples, [.. columns.Select(static c => c.StoreType)]);
     }
 
-    private void WrapIf(bool condition)
+    private void WrapIf(bool condition, Func<SqlColumn, SqlColumn>? select = null)
     {
         if (!condition)
         {
@@ -2504,6 +2535,11 @@ internal sealed class SqlBuilder
             {
                 selected.Add(ordering.Column);
             }
+        }
+
+        if (select is not null)
+        {
+            selected = [.. selected.Select(select)];
         }
 
         var names = UniqueNames(selected);

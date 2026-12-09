@@ -257,9 +257,6 @@ internal static class ExceptionMessages
     public const string SetOperationShapes =
         "KetPsi runs Union, Concat, Intersect and Except on queries of one entity type, or on projections of one value or of members read straight from columns, so the queries' columns line up. Select the same columns in both.";
 
-    public const string OperatorAfterDefaultIfEmpty =
-        "KetPsi runs DefaultIfEmpty() followed only by Reverse and a terminal, such as ToList, First or Count. Apply the other operators before DefaultIfEmpty().";
-
     public const string VectorMetricNotConstant =
         "EF.Functions.VectorDistance needs the distance metric 'cosine', 'euclidean' or 'dot', as SQL Server takes it as a name rather than a value.";
 

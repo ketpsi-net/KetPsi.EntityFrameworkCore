@@ -21,4 +21,26 @@ internal sealed class DefaultIfEmptyNode(QueryNode parent) : QueryNode(parent)
 
         return node is DefaultIfEmptyNode;
     }
+
+    /// <summary>
+    /// Whether the chain ending at <paramref name="tail"/> has a <c>DefaultIfEmpty</c> that other operators follow: its
+    /// row of nulls is read by them, as EF Core reads it, so a missing entity is null.
+    /// </summary>
+    public static bool IsFollowed(QueryNode tail)
+    {
+        if (EndsChain(tail))
+        {
+            return false;
+        }
+
+        for (var node = tail; node is not null; node = node.Parent)
+        {
+            if (node is DefaultIfEmptyNode)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

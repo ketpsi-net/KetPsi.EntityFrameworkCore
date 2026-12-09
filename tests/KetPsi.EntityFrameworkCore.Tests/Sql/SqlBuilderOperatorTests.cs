@@ -60,12 +60,14 @@ public sealed class SqlBuilderOperatorTests : SqlBuilderTestBase
             Rows(SqlQuery.DefaultIfEmpty(SqlQuery.OrderBy(Items, nameof(Item.Name)))).CommandText);
 
     [Fact]
-    public void Where_AfterDefaultIfEmpty_IsNotSupported()
+    public void Skip_AfterDefaultIfEmpty_PagesTheRowOfNullsToo()
     {
         var query = SqlQuery.Skip(SqlQuery.DefaultIfEmpty(Items), 1);
 
-        var exception = Assert.Throws<NotSupportedException>(() => Rows(query));
-        Assert.Contains("DefaultIfEmpty()", exception.Message, StringComparison.Ordinal);
+        var sql = Rows(query).CommandText;
+        Assert.Contains("(SELECT 1 AS [empty])", sql, StringComparison.Ordinal);
+        Assert.Contains("LEFT JOIN", sql, StringComparison.Ordinal);
+        Assert.Contains("OFFSET", sql, StringComparison.Ordinal);
     }
 
     [Fact]

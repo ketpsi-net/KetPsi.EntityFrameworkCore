@@ -108,9 +108,11 @@ var page = await db.Blogs
   names the whole expression; KetPsi's names the operator).
 - `DefaultIfEmpty()` on the entities or after a `Select`: the rows, or one default when there are none (a null entity,
   `0`, `null`). `Count` and `Any` after it count the row of nulls, as EF Core's
-  `(SELECT 1 AS [empty]) LEFT JOIN (...) ON 1 = 1` does. Only `Reverse` and a terminal can follow it; another
-  operator throws `NotSupportedException` (EF Core reads the row of nulls as defaults there; apply the operator before
-  `DefaultIfEmpty()`).
+  `(SELECT 1 AS [empty]) LEFT JOIN (...) ON 1 = 1` does. Operators after it read the row of nulls as EF Core does: a
+  projected number or boolean is its default (`COALESCE(x, 0)`, so `Select(x => x + 1)`, `Where(x => x == 0)`, `Sum`
+  and `Max` see `0`), the entity is `null` (`Where(b => b == null)`, `b == null ? -1 : b.Rating`, a `null` row from
+  `OrderBy`, `Take` or `Distinct`), and a member of a missing entity read into a non-nullable type throws EF Core's
+  `InvalidOperationException` ("Nullable object must have a value.").
 - `Union`, `Concat`, `Intersect` and `Except` of two queries of the context, on the entities or after a `Select`, as
   EF Core writes them: `UNION`, `UNION ALL`, `INTERSECT` and `EXCEPT` in a derived table that the operators after it
   read, such as `db.Blogs.Where(...).Union(db.Blogs.Where(...)).OrderBy(b => b.Name)`. The other sequence is a

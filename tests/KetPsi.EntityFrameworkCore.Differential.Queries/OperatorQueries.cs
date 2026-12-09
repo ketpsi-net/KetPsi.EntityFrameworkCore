@@ -71,6 +71,32 @@ public static partial class Queries
     public static List<Post?> DefaultIfEmptyIncluded(DiffDb db, string title)
         => db.Posts.AsNoTracking().Include(p => p.Blog).Where(p => p.Title == title).DefaultIfEmpty().ToList();
 
+    public static List<string> DefaultIfEmptyThenNames(DiffDb db, int rating) => db.Blogs.Where(b => b.Rating > rating).DefaultIfEmpty().Select(b => b!.Name).ToList();
+
+    public static List<int> DefaultIfEmptyThenRatings(DiffDb db, int rating) => db.Blogs.Where(b => b.Rating > rating).DefaultIfEmpty().Select(b => b!.Rating).ToList();
+
+    public static List<Blog?> DefaultIfEmptyThenWhere(DiffDb db, int rating) => db.Blogs.AsNoTracking().Where(b => b.Rating > rating).DefaultIfEmpty().Where(b => b!.Rating > 0).ToList();
+
+    public static List<Blog?> DefaultIfEmptyThenOrdered(DiffDb db, int rating) => db.Blogs.AsNoTracking().Where(b => b.Rating > rating).DefaultIfEmpty().OrderBy(b => b!.Name).Take(2).ToList();
+
+    public static List<int> DefaultIfEmptyThenMissing(DiffDb db, int rating) => db.Blogs.Where(b => b.Rating > rating).DefaultIfEmpty().Select(b => b == null ? -1 : b.Rating).ToList();
+
+    public static int DefaultIfEmptyThenNullCount(DiffDb db, int rating) => db.Blogs.Where(b => b.Rating > rating).DefaultIfEmpty().Where(b => b == null).Count();
+
+    public static object DefaultIfEmptyThenAnonymous(DiffDb db, int rating) => db.Blogs.Where(b => b.Rating > rating).DefaultIfEmpty().Select(b => new { b!.Id, b.Name }).ToList();
+
+    public static List<int> DefaultIfEmptyThenComputed(DiffDb db, int rating) => db.Blogs.Where(b => b.Rating > rating).Select(b => b.Rating).DefaultIfEmpty().Select(x => x + 1).ToList();
+
+    public static int DefaultIfEmptyThenZeroCount(DiffDb db, int rating) => db.Blogs.Where(b => b.Rating > rating).Select(b => b.Rating).DefaultIfEmpty().Where(x => x == 0).Count();
+
+    public static int DefaultIfEmptyThenSum(DiffDb db, int rating) => db.Blogs.Where(b => b.Rating > rating).Select(b => b.Rating).DefaultIfEmpty().Sum();
+
+    public static int DefaultIfEmptyThenMax(DiffDb db, int rating) => db.Blogs.Where(b => b.Rating > rating).Select(b => b.Rating).DefaultIfEmpty().Max();
+
+    public static List<string?> DefaultIfEmptyThenDistinct(DiffDb db, int rating) => db.Blogs.Where(b => b.Rating > rating).Select(b => b.Name).DefaultIfEmpty().Distinct().ToList();
+
+    public static List<int?> DefaultIfEmptyThenViews(DiffDb db, int rating) => db.Blogs.Where(b => b.Rating > rating).Select(b => b.Views).DefaultIfEmpty().OrderBy(v => v).Take(3).ToList();
+
     public static Blog? DefaultIfEmptyFirst(DiffDb db, int rating) => db.Blogs.AsNoTracking().Where(b => b.Rating > rating).DefaultIfEmpty().First();
 
     public static List<string> UnionBlogs(DiffDb db, int rating)
