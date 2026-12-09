@@ -106,6 +106,9 @@ public sealed class Review
 /// <summary>A strongly typed key, stored as its number through a value converter.</summary>
 public readonly record struct CouponId(int Value);
 
+/// <summary>A value object of a class, stored as its text through a value converter.</summary>
+public sealed record CouponNote(string Text);
+
 public enum Discount
 {
     Percent,
@@ -126,6 +129,12 @@ public sealed class Coupon
     public int ProductId { get; set; }
 
     public Product Product { get; set; } = null!;
+
+    /// <summary>A class EF Core stores as text with its own converter.</summary>
+    public Uri? Terms { get; set; }
+
+    /// <summary>A class stored as text through the model's converter.</summary>
+    public CouponNote? Note { get; set; }
 }
 
 /// <summary>The abstract root of a table-per-hierarchy mapping, with EF Core's default string discriminator.</summary>
@@ -312,6 +321,9 @@ public sealed class ShopDb(DbContextOptions<ShopDb> options) : DbContext(options
             b.Property(c => c.Discount).HasConversion<string>().HasMaxLength(10);
             b.Property(c => c.IsActive).HasConversion(new BoolToStringConverter("N", "Y")).HasMaxLength(1);
             b.HasOne(c => c.Product).WithMany().HasForeignKey(c => c.ProductId);
+            b.Navigation(c => c.Product).AutoInclude();
+            b.Property(c => c.Terms).HasMaxLength(50);
+            b.Property(c => c.Note).HasConversion(n => n!.Text, v => new CouponNote(v)).HasMaxLength(30);
         });
 
         modelBuilder.Entity<Promotion>(b =>

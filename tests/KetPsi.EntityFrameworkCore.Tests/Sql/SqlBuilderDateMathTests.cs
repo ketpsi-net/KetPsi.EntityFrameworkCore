@@ -235,6 +235,16 @@ public sealed class SqlBuilderDateMathTests : IDisposable
     }
 
     [Fact]
+    public void VectorDistance_WritesItsMetric()
+    {
+        var name = new PropertyValueTemplate(nameof(Gadget.Name));
+        var distance = F(ValueFunction.VectorDistance, S(0), name, S(1));
+
+        Assert.Equal("VECTOR_DISTANCE(N'cosine', [t0].[Name], @p1) < @p2", WhereSql(Compare(distance, ComparisonOperator.LessThan, S(2)), "cosine", "v", 0.5));
+        Assert.Throws<InvalidOperationException>(() => WhereSql(Compare(distance, ComparisonOperator.LessThan, S(2)), "x'; DROP", "v", 0.5));
+    }
+
+    [Fact]
     public void FullTextSearches_AreConditions()
     {
         var name = new PropertyValueTemplate(nameof(Gadget.Name));

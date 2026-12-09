@@ -227,4 +227,19 @@ public enum ValueFunction
 
     /// <summary><c>EF.Functions.FreeText(column, freeText)</c>, a full-text search, with a language term or not: a <see cref="bool"/>.</summary>
     FreeText,
+
+    /// <summary><c>EF.Functions.DateDiffMicrosecond(start, end)</c>: the start and the end.</summary>
+    DateDiffMicrosecond,
+
+    /// <summary><c>EF.Functions.DateDiffNanosecond(start, end)</c>: the start and the end.</summary>
+    DateDiffNanosecond,
+
+    /// <summary><c>EF.Functions.PatIndex(pattern, expression)</c>: the position of the pattern, from 1, or 0.</summary>
+    PatIndex,
+
+    /// <summary>
+    /// <c>EF.Functions.VectorDistance(metric, vector1, vector2)</c> of SQL Server 2025: the distance of two vectors by
+    /// the metric, <c>cosine</c>, <c>euclidean</c> or <c>dot</c>, a constant.
+    /// </summary>
+    VectorDistance,
 }

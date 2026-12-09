@@ -118,6 +118,12 @@ public sealed class Comment
 /// <summary>A strongly typed key, stored as its number through a value converter.</summary>
 public readonly record struct TicketId(int Value);
 
+/// <summary>A value object of a class, stored as its address through a value converter.</summary>
+public sealed record Email(string Address)
+{
+    public string Domain => Address[(Address.IndexOf('@', StringComparison.Ordinal) + 1)..];
+}
+
 public enum Priority
 {
     Low,
@@ -146,6 +152,12 @@ public sealed class Ticket
     public int? Points { get; set; }
 
     public DateTime DueAt { get; set; }
+
+    /// <summary>A class EF Core stores as text with its own converter.</summary>
+    public Uri? Link { get; set; }
+
+    /// <summary>A class stored as text through the model's converter.</summary>
+    public Email? Contact { get; set; }
 
     public List<TicketNote> Notes { get; set; } = [];
 }
@@ -335,6 +347,16 @@ public sealed class Visit
     public DateTime At { get; set; }
 
     public int Pages { get; set; }
+
+    public Device? Device { get; set; }
+}
+
+/// <summary>An owned object nested in the elements of an owned collection stored as JSON, renamed in the document.</summary>
+public sealed class Device
+{
+    public string Name { get; set; } = "";
+
+    public string? Os { get; set; }
 }
 
 #if NET10_0_OR_GREATER
@@ -495,8 +517,35 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
     /// <summary>Keyless rows of a view.</summary>
     public DbSet<GadgetStat> GadgetStats => Set<GadgetStat>();
 
+    /// <summary>The gadgets of more than a quantity whose name starts with a prefix: a table-valued function with parameters.</summary>
+    public IQueryable<Gadget> GadgetsOver(int min, string prefix) => FromExpression(() => GadgetsOver(min, prefix));
+
     /// <summary>Accessories, whose query filter reads through a required and an optional navigation.</summary>
     public DbSet<Accessory> Accessories => Set<Accessory>();
+
+    public DbSet<Vehicle> Vehicles => Set<Vehicle>();
+
+    public DbSet<Car> Cars => Set<Car>();
+
+    public DbSet<Driver> Drivers => Set<Driver>();
+
+    public DbSet<Store> Stores => Set<Store>();
+
+    /// <summary>A table-per-type hierarchy with complex, owned and primitive collection members.</summary>
+    public DbSet<Asset> Assets => Set<Asset>();
+
+    public DbSet<Machine> Machines => Set<Machine>();
+
+    public DbSet<Tool> Tools => Set<Tool>();
+
+    /// <summary>A table-per-concrete-type hierarchy with complex and primitive collection members.</summary>
+    public DbSet<Pass> Passes => Set<Pass>();
+
+    public DbSet<RailPass> RailPasses => Set<RailPass>();
+
+    public DbSet<Club> Clubs => Set<Club>();
+
+    public DbSet<Member> Members => Set<Member>();
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
@@ -577,6 +626,8 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             t.Property(x => x.IsArchived).HasConversion(new BoolToStringConverter("N", "Y")).HasMaxLength(1);
             t.Property(x => x.Points).HasConversion(v => v.ToString(), v => int.Parse(v!, System.Globalization.CultureInfo.InvariantCulture)).HasMaxLength(10);
             t.Property(x => x.DueAt).HasConversion(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+            t.Property(x => x.Link).HasMaxLength(50);
+            t.Property(x => x.Contact).HasConversion(v => v!.Address, v => new Email(v)).HasMaxLength(30);
             t.HasQueryFilter(x => !x.IsArchived);
         });
 
@@ -693,6 +744,7 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             a.ToFunction("ActiveGadgets");
         });
         modelBuilder.Entity<GadgetStat>().HasNoKey().ToView("GadgetStats", "diff");
+        modelBuilder.HasDbFunction(typeof(DiffDb).GetMethod(nameof(GadgetsOver), [typeof(int), typeof(string)])!);
 
         // A query filter through navigations: a required one, which drops the rows whose gadget it filters out, and an
         // optional one to a filtered entity, which reads null for a hidden category.
@@ -783,9 +835,18 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             c.OwnsOne(x => x.Prefs, p =>
             {
                 p.ToJson();
-                p.OwnsMany(x => x.Alerts);
+                p.OwnsMany(x => x.Alerts, a => a.Property(x => x.On).HasJsonPropertyName("enabled"));
             });
-            c.OwnsMany(x => x.Visits, v => v.ToJson());
+            c.OwnsMany(x => x.Visits, v =>
+            {
+                v.ToJson();
+                v.Property(x => x.At).HasJsonPropertyName("at");
+                v.OwnsOne(x => x.Device, d =>
+                {
+                    d.HasJsonPropertyName("dev");
+                    d.Property(x => x.Os).HasJsonPropertyName("os");
+                });
+            });
 #if NET10_0_OR_GREATER
             c.ComplexProperty(x => x.Geo, g => g.ToJson());
             c.ComplexCollection(x => x.Notes, n => n.ToJson());
@@ -795,6 +856,9 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
         {
             s.ToTable("Shipments", "diff");
             s.Property(x => x.Id).ValueGeneratedNever();
+
+            // Every query of shipments loads their customer, unless it calls IgnoreAutoIncludes.
+            s.Navigation(x => x.Customer).AutoInclude();
             s.ComplexProperty(x => x.ShipTo, h =>
             {
                 h.Property(a => a.City).HasMaxLength(20);
@@ -807,6 +871,86 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             });
         });
         modelBuilder.Entity<Puppy>();
+        modelBuilder.Entity<Vehicle>(v =>
+        {
+            v.ToTable("Vehicles", "diff");
+            v.Property(x => x.Id).ValueGeneratedNever();
+            v.Property(x => x.Name).HasMaxLength(20);
+        });
+        modelBuilder.Entity<Car>(c =>
+        {
+            c.ComplexProperty(x => x.Engine, e => e.Property(x => x.Fuel).HasMaxLength(10));
+            c.HasMany(x => x.Drivers).WithMany(d => d.Cars).UsingEntity(j => j.ToTable("CarDrivers", "diff"));
+        });
+        modelBuilder.Entity<Bike>();
+        modelBuilder.Entity<Driver>(d =>
+        {
+            d.ToTable("Drivers", "diff");
+            d.Property(x => x.Id).ValueGeneratedNever();
+            d.Property(x => x.Name).HasMaxLength(20);
+        });
+        modelBuilder.Entity<Store>(s =>
+        {
+            s.ToTable("Stores", "diff");
+            s.Property(x => x.Id).ValueGeneratedNever();
+            s.Property(x => x.Name).HasMaxLength(20);
+            s.OwnsOne(x => x.Office, o =>
+            {
+                o.ToTable("StoreOffices", "diff");
+                o.Property(x => x.City).HasMaxLength(20);
+            });
+            s.OwnsOne(x => x.Dock, d => d.Property(x => x.City).HasMaxLength(20));
+        });
+        modelBuilder.Entity<Asset>(a =>
+        {
+            a.UseTptMappingStrategy();
+            a.ToTable("Assets", "diff");
+            a.Property(x => x.Id).ValueGeneratedNever();
+            a.Property(x => x.Name).HasMaxLength(20);
+            a.ComplexProperty(x => x.Spot, s => s.Property(x => x.City).HasMaxLength(20));
+        });
+        modelBuilder.Entity<Machine>(m =>
+        {
+            m.ToTable("Machines", "diff");
+            m.OwnsOne(x => x.Warranty, w => w.Property(x => x.Vendor).HasMaxLength(20));
+        });
+        modelBuilder.Entity<Tool>(t =>
+        {
+            t.ToTable("Tools", "diff");
+            t.ComplexProperty(x => x.Size);
+        });
+        modelBuilder.Entity<Pass>(p =>
+        {
+            p.UseTpcMappingStrategy();
+            p.Property(x => x.Id).ValueGeneratedNever();
+            p.Property(x => x.Price).HasPrecision(10, 2);
+            p.ComplexProperty(x => x.Seat);
+        });
+        modelBuilder.Entity<RailPass>(r =>
+        {
+            r.ToTable("RailPasses", "diff");
+            r.Property(x => x.Coach).HasMaxLength(5);
+            r.ComplexProperty(x => x.Route, route =>
+            {
+                route.Property(x => x.From).HasMaxLength(20);
+                route.Property(x => x.To).HasMaxLength(20);
+            });
+        });
+        modelBuilder.Entity<BusPass>(b => b.ToTable("BusPasses", "diff"));
+        modelBuilder.Entity<Club>(c =>
+        {
+            c.ToTable("Clubs", "diff");
+            c.Property(x => x.Id).ValueGeneratedNever();
+            c.Property(x => x.Name).HasMaxLength(20);
+            c.HasQueryFilter(x => x.Members.Any(m => m.IsActive));
+            c.Navigation(x => x.Members).AutoInclude();
+        });
+        modelBuilder.Entity<Member>(m =>
+        {
+            m.ToTable("Members", "diff");
+            m.Property(x => x.Id).ValueGeneratedNever();
+            m.Property(x => x.Name).HasMaxLength(20);
+        });
     }
 }
 
@@ -964,6 +1108,182 @@ public sealed class GadgetStat
     public string Name { get; set; } = "";
 
     public int Quantity { get; set; }
+}
+
+/// <summary>A complex type of a derived type in a table-per-hierarchy mapping.</summary>
+public sealed class Engine
+{
+    public int Power { get; set; }
+
+    public string Fuel { get; set; } = "";
+}
+
+/// <summary>The root of a table-per-hierarchy mapping whose derived types have complex types and navigations.</summary>
+public abstract class Vehicle
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+}
+
+public sealed class Car : Vehicle
+{
+    public Engine Engine { get; set; } = new();
+
+    public List<Driver> Drivers { get; set; } = [];
+}
+
+public sealed class Bike : Vehicle
+{
+    public int Gears { get; set; }
+}
+
+/// <summary>An owner of an owned type in a table of its own, and of an owned type its row shares with another owner's.</summary>
+public sealed class Store
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public Office? Office { get; set; }
+
+    public Location? Dock { get; set; }
+}
+
+/// <summary>An asset of a table-per-type hierarchy: a spot and tags of its own table.</summary>
+public class Asset
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public Spot Spot { get; set; } = new();
+
+    public List<string> Tags { get; set; } = [];
+}
+
+/// <summary>A machine, with an owned warranty in its own table's row.</summary>
+public sealed class Machine : Asset
+{
+    public int Power { get; set; }
+
+    public Warranty? Warranty { get; set; }
+}
+
+/// <summary>A tool, with a complex size in its own table's row.</summary>
+public sealed class Tool : Asset
+{
+    public Dims Size { get; set; } = new();
+}
+
+/// <summary>Where an asset is: a complex type.</summary>
+public sealed class Spot
+{
+    public string City { get; set; } = "";
+
+    public int Zone { get; set; }
+}
+
+/// <summary>A machine's warranty: an owned type.</summary>
+public sealed class Warranty
+{
+    public int Years { get; set; }
+
+    public string Vendor { get; set; } = "";
+}
+
+/// <summary>A tool's size: a complex type.</summary>
+public sealed class Dims
+{
+    public int Width { get; set; }
+
+    public int Height { get; set; }
+}
+
+/// <summary>A pass of a table-per-concrete-type hierarchy: a seat and codes in each concrete type's table.</summary>
+public abstract class Pass
+{
+    public int Id { get; set; }
+
+    public decimal Price { get; set; }
+
+    public Seat Seat { get; set; } = new();
+
+    public List<int> Codes { get; set; } = [];
+}
+
+/// <summary>A rail pass, with a route of its own.</summary>
+public sealed class RailPass : Pass
+{
+    public string Coach { get; set; } = "";
+
+    public Route Route { get; set; } = new();
+}
+
+/// <summary>A bus pass.</summary>
+public sealed class BusPass : Pass
+{
+    public int Line { get; set; }
+}
+
+/// <summary>A pass's seat: a complex type.</summary>
+public sealed class Seat
+{
+    public int Row { get; set; }
+
+    public int Number { get; set; }
+}
+
+/// <summary>A rail pass's route: a complex type.</summary>
+public sealed class Route
+{
+    public string From { get; set; } = "";
+
+    public string To { get; set; } = "";
+}
+
+/// <summary>An entity whose query filter reads a collection: a club shows when one of its members is active.</summary>
+public sealed class Club
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public List<Member> Members { get; set; } = [];
+}
+
+/// <summary>A member of a club, without a query filter of its own.</summary>
+public sealed class Member
+{
+    public int Id { get; set; }
+
+    public int ClubId { get; set; }
+
+    public Club Club { get; set; } = null!;
+
+    public string Name { get; set; } = "";
+
+    public bool IsActive { get; set; }
+}
+
+/// <summary>An owned type in a table of its own (<c>OwnsOne</c> with <c>ToTable</c>).</summary>
+public sealed class Office
+{
+    public string City { get; set; } = "";
+
+    public int Floor { get; set; }
+
+    public string? Phone { get; set; }
+}
+
+/// <summary>Drives cars, a many-to-many navigation of a derived type.</summary>
+public sealed class Driver
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public List<Car> Cars { get; set; } = [];
 }
 
 public sealed class CommandCounter : DbCommandInterceptor

@@ -246,7 +246,7 @@ namespace KetPsi.EntityFrameworkCore.Generated
             var value = new global::App.Comment();
             while (reader.Read() && reader.TokenType == global::System.Text.Json.JsonTokenType.PropertyName)
             {
-                var name = reader.GetString();
+                var name = global::KetPsi.EntityFrameworkCore.Infrastructure.JsonNames.ClrName(typeof(global::App.Comment), reader.GetString());
                 reader.Read();
                 switch (name)
                 {

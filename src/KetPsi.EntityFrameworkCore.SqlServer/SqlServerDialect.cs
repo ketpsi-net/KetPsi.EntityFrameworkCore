@@ -188,6 +188,8 @@ public sealed class SqlServerDialect : ISqlDialect
             SqlDateFunction.DiffMinutes => (2, "DATEDIFF(minute, {0}, {1})"),
             SqlDateFunction.DiffSeconds => (2, "DATEDIFF(second, {0}, {1})"),
             SqlDateFunction.DiffMilliseconds => (2, "DATEDIFF(millisecond, {0}, {1})"),
+            SqlDateFunction.DiffMicroseconds => (2, "DATEDIFF(microsecond, {0}, {1})"),
+            SqlDateFunction.DiffNanoseconds => (2, "DATEDIFF(nanosecond, {0}, {1})"),
             SqlDateFunction.Date => (1, "CONVERT(date, {0})"),
             SqlDateFunction.TimeOfDay => (1, "CONVERT(time, {0})"),
             SqlDateFunction.ToDate => (1, "CAST({0} AS date)"),
@@ -308,6 +310,10 @@ public sealed class SqlServerDialect : ISqlDialect
             },
             AggregateFunction.Min => $"MIN({column})",
             AggregateFunction.Max => $"MAX({column})",
+            AggregateFunction.StandardDeviationSample => $"STDEV({column})",
+            AggregateFunction.StandardDeviationPopulation => $"STDEVP({column})",
+            AggregateFunction.VarianceSample => $"VAR({column})",
+            AggregateFunction.VariancePopulation => $"VARP({column})",
             _ => throw new ArgumentOutOfRangeException(nameof(function), function, null),
         };
     }

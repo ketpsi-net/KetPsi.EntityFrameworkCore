@@ -23,5 +23,8 @@ internal sealed record QueryFilterModel(
 /// <param name="ValueType">The fully qualified member type.</param>
 internal sealed record AccessorModel(string Name, bool IsField, string MemberName, string DeclaringType, string ValueType);
 
-/// <summary>What one model configuration call contributes: a query filter, or a diagnostic.</summary>
-internal sealed record ModelConfiguration(QueryFilterModel? Filter, DiagnosticInfo? Diagnostic);
+/// <summary>
+/// What one model configuration call contributes: a query filter, a diagnostic, or the class a converter stores, which
+/// the assembly names for the projects that query its model.
+/// </summary>
+internal sealed record ModelConfiguration(QueryFilterModel? Filter, DiagnosticInfo? Diagnostic, string? ConvertedType = null);

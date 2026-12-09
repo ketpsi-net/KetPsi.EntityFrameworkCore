@@ -20,6 +20,7 @@ internal static partial class CallSiteAnalyzer
     {
         var query = (QueryExpressionSyntax)context.Node;
         var model = context.SemanticModel;
+        using var converted = ConvertedTypes.Enter(model.Compilation);
         var queryableInterface = model.Compilation.GetTypeByMetadataName(KnownTypes.QueryableInterface);
         if (queryableInterface is null
             || model.GetTypeInfo(query.FromClause.Expression, cancellationToken).Type is not { } source

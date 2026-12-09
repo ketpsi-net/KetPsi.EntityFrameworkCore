@@ -690,6 +690,12 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             { "ExpensiveGadgetsOfSql", [] },
             { "ExpensiveGadgetCount", [15m] },
             { "ActiveGadgetsOfFunction", [] },
+            { "GadgetsOfFunction", [2, ""] },
+            { "GadgetsOfFunction", [0, "D"] },
+            { "GadgetsOfFunctionTracked", [] },
+            { "GadgetsOfFunctionProjected", [1] },
+            { "GadgetsOfFunctionCount", [0] },
+            { "GadgetsOfFunctionInVariable", [] },
             { "GadgetStatsOfKeylessView", [] },
             { "GadgetsJoinedToSql", [] },
             { "AccessoriesFiltered", [] },
@@ -837,6 +843,32 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             { "SelectManyTracked", [] },
             { "CrossJoinTags", [] },
             { "CrossJoinMatchingNames", ["zeta"] },
+            { "TaggedGadgetIds", [] },
+            { "TaggedTwice", [] },
+            { "TaggedProjection", [] },
+            { "TaggedCallSite", [] },
+            { "TaggedEntities", [] },
+            { "TaggedIncludeAsync", [] },
+            { "TaggedDelete", [] },
+            { "GadgetsAsAsyncEnumerable", [] },
+            { "SetAsAsyncEnumerable", [] },
+            { "ProjectionAsAsyncEnumerable", [] },
+            { "IncludeChain", [] },
+            { "IncludeChainNoTracking", [] },
+            { "IncludeChainThenInclude", [] },
+            { "IncludeChainToCollection", [] },
+            { "IncludeChainFiltered", [101] },
+            { "IncludeChainThroughCast", [] },
+            { "IncludeString", [] },
+            { "IncludeStringChain", [] },
+            { "IncludeStringReferences", [] },
+            { "IncludeStringPath", ["Author"] },
+            { "IncludeStringPath", ["Posts.Tags"] },
+            { "IncludeStringPath", ["Nothing"] },
+            { "IncludeStringPath", ["Posts.Nothing"] },
+            { "IncludeStringOfDerivedType", [] },
+            { "IncludeStringThroughDerivedType", [] },
+            { "IncludeStringManyToMany", [] },
         };
 
 #if NET10_0_OR_GREATER
@@ -972,6 +1004,170 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("CustomersScored", [9]);
         cases.Add("CustomersWithTopScoreAbove", [6]);
         cases.Add("CustomerScoreAverages", []);
+        cases.Add("CustomerMoney", []);
+        cases.Add("CustomerIdsAndMoney", []);
+        cases.Add("CustomersAtHome", ["Rue 1", "Paris", "FR", "France"]);
+        cases.Add("CustomersAtHome", ["Rue 1", "Paris", "FR", "Germany"]);
+        cases.Add("CustomersNotAtHome", ["Rue 1", "Paris", "FR", "France"]);
+        cases.Add("CustomersWithMoney", [12.5m, "EUR"]);
+        cases.Add("CustomersWithMoney", [12.5m, "USD"]);
+        cases.Add("CustomersInCountryOf", ["DE", "Germany"]);
+        cases.Add("CustomersInFrance", []);
+        cases.Add("CustomerBalancesPerCity", []);
+        cases.Add("Vehicles", []);
+        cases.Add("VehiclesTracked", []);
+        cases.Add("CarsTracked", []);
+        cases.Add("CarsWithPower", [60]);
+        cases.Add("VehiclesWithPower", [60]);
+        cases.Add("VehiclesOrderedByPower", []);
+        cases.Add("CarEngines", []);
+        cases.Add("CarsWithEngine", [50, "ev"]);
+        cases.Add("CarsWithEngine", [50, "gas"]);
+        cases.Add("CarPowerPerFuel", []);
+        cases.Add("UpdateCarPower", []);
+        cases.Add("CustomersWithFirstVisitAbove", [3]);
+        cases.Add("CustomersWithVisitAtAbove", [1, 1]);
+        cases.Add("CustomersWithVisitAtAbove", [0, 4]);
+        cases.Add("CustomersWithFirstVisitElementAt", []);
+        cases.Add("CustomersWithFirstAlertOn", []);
+        cases.Add("CustomersWithFirstLabel", ["vip"]);
+        cases.Add("CustomersWithFirstScoreAbove", [3]);
+        cases.Add("CustomerSecondScores", []);
+        cases.Add("CustomerSecondScoresNullable", []);
+        cases.Add("CustomerFirstLabels", []);
+        cases.Add("CustomerFirstVisitPages", []);
+        cases.Add("CustomerLongVisitPages", [1]);
+        cases.Add("CustomerLongVisits", []);
+        cases.Add("CustomerVisitsByPages", []);
+        cases.Add("CustomerScoresSorted", []);
+        cases.Add("CustomerLabelsBut", ["vip"]);
+        cases.Add("GroupJoinCounts", []);
+        cases.Add("GroupJoinFiltered", ["p101"]);
+        cases.Add("GroupJoinMax", []);
+        cases.Add("GroupJoinTitles", []);
+        cases.Add("GroupJoinPosts", []);
+        cases.Add("SelectManyAfterSelect", []);
+        cases.Add("SelectManyAfterSelectRange", []);
+        cases.Add("SelectManyAfterJoin", []);
+        cases.Add("CarDriverCounts", []);
+        cases.Add("CarsWithDrivers", []);
+        cases.Add("CarsWithDriversTracked", []);
+        cases.Add("DriversWithCars", []);
+        cases.Add("DriversOfPowerfulCars", [60]);
+        cases.Add("CarDriverNames", []);
+        cases.Add("VehicleDriverCounts", []);
+        cases.Add("DriverCars", []);
+        cases.Add("SetCounts", []);
+        cases.Add("SetTitles", []);
+        cases.Add("BlogsWithSetPost", ["p102"]);
+        cases.Add("SelectManyOfSet", []);
+        cases.Add("SelectManyOfSetOrdered", []);
+        cases.Add("GroupJoinPostsTracked", []);
+        cases.Add("GroupJoinOfFilteredSet", []);
+        cases.Add("GroupAfterProjectedWhere", [1]);
+        cases.Add("GroupAfterProjectedOrder", []);
+        cases.Add("GroupProjectedElements", []);
+        cases.Add("GroupLastTitles", []);
+        cases.Add("GroupLastOrDefault", []);
+        cases.Add("GroupTopTwo", []);
+        cases.Add("GroupElementAt", []);
+        cases.Add("GroupSelectedRows", []);
+        cases.Add("GroupsByBlog", []);
+
+        // ElementAt on a query.
+        cases.Add("ElementAtByName", [2]);
+        cases.Add("ElementAtByName", [40]);
+        cases.Add("ElementAtOrDefaultById", [1]);
+        cases.Add("ElementAtOrDefaultById", [40]);
+        cases.Add("ElementAtTracked", []);
+        cases.Add("ElementAtProjectedAsync", [1]);
+        cases.Add("ElementAtProjectedAsync", [40]);
+
+        // Classes stored through value converters.
+        cases.Add("TicketsByContact", ["abc@t1.example"]);
+        cases.Add("TicketsByContact", ["nobody@t.example"]);
+        cases.Add("TicketsWithLink", []);
+        cases.Add("TicketsWithContactTracked", []);
+        cases.Add("TicketContacts", []);
+        cases.Add("TicketContactsOnly", []);
+
+        // Navigations the model auto-includes, and IgnoreAutoIncludes.
+        cases.Add("AutoIncludedShipments", []);
+        cases.Add("AutoIncludedShipmentsTracked", []);
+        cases.Add("AutoIncludedShipmentsAsync", []);
+        cases.Add("AutoIncludedFirstShipment", []);
+        cases.Add("AutoIncludedFindShipment", [1]);
+        cases.Add("AutoIncludedFindClubAsync", [1]);
+        cases.Add("ShipmentsIgnoringAutoIncludes", []);
+        cases.Add("AutoIncludedShipmentPairs", []);
+        cases.Add("AutoIncludedClubs", []);
+        cases.Add("AutoIncludedClubsTracked", []);
+        cases.Add("ClubsIgnoringAutoIncludes", []);
+        cases.Add("AutoIncludedMemberClubs", []);
+        cases.Add("AutoIncludedMembersAndClubs", []);
+        cases.Add("MemberClubsIgnoringAutoIncludes", []);
+        cases.Add("AutoIncludedMembersWithClubsTracked", []);
+        cases.Add("ElementAtOrDefaultProjectedAsync", [3]);
+        cases.Add("ElementAtOrDefaultProjectedAsync", [400]);
+        cases.Add("ElementAtOfPage", []);
+
+        // Where and Select on the rows of a group with an element selector.
+        cases.Add("GroupElementsFiltered", [102]);
+        cases.Add("GroupElementsSelected", []);
+        cases.Add("GroupElementsFirstSelected", []);
+        cases.Add("GroupElementsOfNavigation", ["alpha"]);
+
+        // Count predicates that compare with a computed key.
+        cases.Add("GroupCountsOfComputedKey", []);
+        cases.Add("GroupCountsOfComputedKeyPart", []);
+
+        // A member of a group's first row, read as its column, without tracking the entity.
+        cases.Add("GroupFirstAndLastTitles", []);
+        cases.Add("GroupFirstBlogNames", []);
+        cases.Add("GroupFirstOrDefaultTitles", [102]);
+        cases.Add("GroupFirstOrDefaultIds", [102]);
+        cases.Add("GroupFirstOrDefaultIds", [1000]);
+        cases.Add("GroupSecondIds", [2]);
+        cases.Add("GroupSecondIds", [1]);
+
+        // Groups of an entity or complex key, returned.
+        cases.Add("GroupsOfBlogEntities", []);
+        cases.Add("GroupsOfBlogEntitiesTracked", []);
+        cases.Add("GroupsOfCountries", []);
+        cases.Add("GroupsOfBalancesAsync", []);
+        cases.Add("GroupsOfComputedParts", []);
+        cases.Add("GroupsByCountry", []);
+        cases.Add("GroupsByBalance", []);
+        cases.Add("GroupsByComputedEnum", []);
+        cases.Add("GroupsByConvertedPriority", []);
+        cases.Add("GroupCommentCounts", []);
+        cases.Add("GroupCountsOfActiveBlogs", []);
+        cases.Add("GroupCountsAboveKey", []);
+        cases.Add("GadgetFineDiffs", []);
+        cases.Add("GadgetPatterns", []);
+        cases.Add("GadgetStatistics", []);
+        cases.Add("VisibleClubs", []);
+        cases.Add("VisibleClubsTracked", []);
+        cases.Add("VisibleClubCount", []);
+        cases.Add("AllClubNames", []);
+        cases.Add("MembersOfVisibleClubs", []);
+        cases.Add("MembersWithClubs", []);
+        cases.Add("Stores", []);
+        cases.Add("StoresTracked", []);
+        cases.Add("StoresAbove", [1]);
+        cases.Add("StoresWithoutOffice", []);
+        cases.Add("StoresWithOffice", []);
+        cases.Add("StoreOfficeCities", []);
+        cases.Add("StoreOffices", []);
+        cases.Add("StoresByOfficeFloor", []);
+        cases.Add("StoreDocks", []);
+        cases.Add("UpdateStoreOfficeFloor", [7]);
+        cases.Add("CustomersWithVisitOn", ["phone"]);
+        cases.Add("CustomersWithVisitOn", ["laptop"]);
+        cases.Add("CustomersWithFirstVisitOn", ["phone"]);
+        cases.Add("CustomerVisitSystems", []);
+        cases.Add("CustomerVisitsWithDevices", []);
+        cases.Add("CustomerAlertNames", []);
 #if NET10_0_OR_GREATER
         // Complex types stored as JSON are EF Core 10's; EF Core 9 words the tracked JSON projection's error its own way.
         cases.Add("CustomerPrefsTracked", []);
@@ -998,12 +1194,12 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("BatchAverageOfNone", []);
         cases.Add("BatchOfNullableAggregates", [1]);
         cases.Add("BatchOfNullableAggregates", [100]);
-        cases.Add("FallbackTagged", [3]);
-        cases.Add("FallbackTaggedAsync", []);
-        cases.Add("FallbackElementAt", [1]);
-        cases.Add("FallbackElementAtPastTheEnd", []);
+        cases.Add("FallbackUnincluded", [3]);
+        cases.Add("FallbackUnincludedAsync", []);
+        cases.Add("FallbackAll", [1]);
+        cases.Add("FallbackAll", [0]);
+        cases.Add("FallbackConcatSingle", []);
         cases.Add("FallbackQuerySyntax", [2]);
-        cases.Add("FallbackIgnoringAutoIncludes", []);
         cases.Add("FallbackAcrossStatements", [3]);
         cases.Add("FallbackInBatch", [3]);
         cases.Add("FallbackPage", [2]);
@@ -1103,6 +1299,20 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("GadgetSigns", []);
         cases.Add("GadgetsGreatest", [3]);
         cases.Add("GadgetsLeastOrdered", []);
+        cases.Add("GadgetExtremes", [3]);
+
+        // EF Core 9 and 10 can't query complex and owned members of a table-per-type or table-per-concrete-type
+        // hierarchy; EF Core 11 can.
+        cases.Add("AssetsOfHierarchy", []);
+        cases.Add("AssetsTracked", []);
+        cases.Add("MachinesWithWarranty", [1]);
+        cases.Add("AssetSpots", []);
+        cases.Add("ToolsBySize", []);
+        cases.Add("AssetsWithTag", ["metal"]);
+        cases.Add("PassesOfHierarchy", []);
+        cases.Add("PassesTracked", []);
+        cases.Add("RailPassRoutes", []);
+        cases.Add("PassesWithCode", [7]);
 #endif
         return cases;
     }
@@ -1147,9 +1357,12 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "IncludeLabelPosts()", "SelectPostTagEntities()", "IncludeFilteredPosts(p101)", "IncludeSecondPost()", "IncludeFilteredTags(news)",
         "IncludeFilterAfterTracking()", "IncludeCatToy()", "IncludeDogCollars()", "IncludeShelterPetsThenToy()", "CollarsIncludeDogThenShelter()",
         "CatsOfTypeIncludeToy()", "PetToys()", "CorrelatedEntities()", "NavigationFirstPosts()", "RightJoinEntities()", "CustomersTracked()", "ShipmentsWithCustomer()", "CustomerFirstTracked()", "CustomersPaged(1, 2)", "CustomerSingleTracked(3)",
-        "ShipmentCustomerPhones()", "CustomersWithPrefsTracked()", "PageTracked()", "BatchTracked(2)", "FallbackTagged(3)",
+        "ShipmentCustomerPhones()", "CustomersWithPrefsTracked()", "PageTracked()", "BatchTracked(2)", "FallbackUnincluded(3)",
         "MediaTracked()", "BooksTracked()", "ShelvesWithItemsTracked()", "ShelvesWithItemsThenPublisher()", "MediaFirstFilm()", "FindMedia(4)",
-        "PaymentsTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()",
+        "PaymentsTracked()", "ElementAtTracked()", "GroupsOfBlogEntitiesTracked()", "VisibleClubsTracked()", "AssetsTracked()", "PassesTracked()", "GadgetsOfFunctionTracked()", "CardPaymentsTracked()", "InvoicesWithPaymentsTracked()", "StoresTracked()", "GroupJoinPostsTracked()", "GroupLastOrDefault()", "CarsWithDriversTracked()",
+        "TaggedEntities()", "IncludeChain()", "IncludeString()", "SetAsAsyncEnumerable()",
+        "VehiclesTracked()", "CarsTracked()",
+        "TicketsWithContactTracked()", "AutoIncludedShipmentsTracked()", "AutoIncludedFindShipment(1)", "AutoIncludedFindClubAsync(1)", "AutoIncludedClubsTracked()", "AutoIncludedMembersWithClubsTracked()",
     };
 
     // Queries whose results have a defined order; other results are compared sorted by Id.
@@ -1170,8 +1383,9 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         "GadgetsPagedByTotal", "AuthorsOrderedByBlogCount", "BlogsOrderedByPostCount", "BlogsPagedByPostCount",
         "CategoriesOrderedByAverageRating", "BlogCountsPaged", "BlogPostsPaged", "GadgetMonthsPaged", "GadgetsOrderedByMonthAndDay", "GadgetsOrderedByDistanceFromTen",
         "CatsOrderedByLives", "PetsOrderedByLives", "LeftJoinPaged", "SelectManyThenOrder", "IncludePostTagsPaged",
-        "FallbackTaggedAsync", "FallbackQuerySyntax", "FallbackIgnoringAutoIncludes",
+        "FallbackQuerySyntax", "TicketsWithLink", "TicketContacts", "TicketContactsOnly", "AutoIncludedShipmentPairs", "AutoIncludedMemberClubs", "AutoIncludedMembersAndClubs", "MemberClubsIgnoringAutoIncludes",
         "BooksOrderedByPages", "MediaPaged", "PaymentsOrderedByAmount",
+        "TaggedProjection", "GadgetsAsAsyncEnumerable", "ProjectionAsAsyncEnumerable",
     };
 
     private static string Key(string query, object?[] arguments)
@@ -1279,7 +1493,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
     private static string SortKey(object? value) => value switch
     {
         null => "",
-        Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment or Shelf or Publisher or Media or Invoice or Payment => value.GetType().Name + "#" + KeyOf(value).ToString("D6", CultureInfo.InvariantCulture),
+        Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment or Shelf or Publisher or Media or Invoice or Payment or Vehicle or Driver or Store or Club or Member or Asset or Pass => value.GetType().Name + "#" + KeyOf(value).ToString("D6", CultureInfo.InvariantCulture),
         _ when IsScalar(value) => Scalar(value),
         System.Runtime.CompilerServices.ITuple tuple => string.Join("|", Enumerable.Range(0, tuple.Length).Select(i => SortKey(tuple[i]))),
         _ when GroupingKey(value) is { } grouping => "group|" + SortKey(grouping.Key),
@@ -1342,6 +1556,13 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         Media media => media.Id,
         Invoice invoice => invoice.Id,
         Payment payment => payment.Id,
+        Vehicle vehicle => vehicle.Id,
+        Driver driver => driver.Id,
+        Store store => store.Id,
+        Club club => club.Id,
+        Member member => member.Id,
+        Asset asset => asset.Id,
+        Pass pass => pass.Id,
         _ => throw new ArgumentException(entity.GetType().Name, nameof(entity)),
     };
 
@@ -1409,11 +1630,22 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         Prefs p => PrefsValues(p),
         Alert a => AlertValues(a),
         Visit v => VisitValues(v),
+        Device d => d.Name + " " + (d.Os ?? "null"),
         GadgetName n => string.Create(CultureInfo.InvariantCulture, $"{n.Id}|{n.Name}|{n.Quantity}"),
         ExpensiveGadget e => string.Create(CultureInfo.InvariantCulture, $"{e.Id}|{e.Name}|{e.Price:0.00}"),
         ActiveGadget a => string.Create(CultureInfo.InvariantCulture, $"{a.Id}|{a.Name}"),
         GadgetStat s => string.Create(CultureInfo.InvariantCulture, $"{s.Name}|{s.Quantity}"),
         Accessory a => string.Create(CultureInfo.InvariantCulture, $"{a.Id}|{a.Name}|{a.GadgetId}|{a.CategoryId?.ToString(CultureInfo.InvariantCulture) ?? "null"}"),
+        Car c => string.Create(CultureInfo.InvariantCulture, $"{c.Id}|{c.Name}|{c.Engine?.Power}|{c.Engine?.Fuel}"),
+        Bike b => string.Create(CultureInfo.InvariantCulture, $"{b.Id}|{b.Name}|{b.Gears}"),
+        Driver d => string.Create(CultureInfo.InvariantCulture, $"{d.Id}|{d.Name}"),
+        Store s => string.Create(CultureInfo.InvariantCulture, $"{s.Id}|{s.Name}|{(s.Office is { } o ? OfficeValues(o) : "no office")}|{(s.Dock is { } k ? LocationValues(k) : "no dock")}"),
+        Office o => OfficeValues(o),
+        Warranty w => string.Create(CultureInfo.InvariantCulture, $"{w.Years} {w.Vendor}"),
+        Club c => string.Create(CultureInfo.InvariantCulture, $"{c.Id}|{c.Name}"),
+        Member m => string.Create(CultureInfo.InvariantCulture, $"{m.Id}|{m.ClubId}|{m.Name}|{m.IsActive}"),
+        Asset a => AssetValues(a),
+        Pass p => PassValues(p),
         _ => throw new ArgumentException(entity.GetType().Name, nameof(entity)),
     };
 
@@ -1435,7 +1667,29 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
 
     private static string AlertValues(Alert a) => a.Name + " " + a.On;
 
-    private static string VisitValues(Visit v) => string.Create(CultureInfo.InvariantCulture, $"{v.At:O} {v.Pages}");
+    private static string AssetValues(Asset a)
+        => string.Create(
+            CultureInfo.InvariantCulture,
+            $"{a.GetType().Name}|{a.Id}|{a.Name}|{a.Spot.City} {a.Spot.Zone}|{string.Join(",", a.Tags)}")
+            + a switch
+            {
+                Machine machine => string.Create(CultureInfo.InvariantCulture, $"|{machine.Power}|{(machine.Warranty is { } w ? w.Years + " " + w.Vendor : "no warranty")}"),
+                Tool tool => string.Create(CultureInfo.InvariantCulture, $"|{tool.Size.Width}x{tool.Size.Height}"),
+                _ => "",
+            };
+
+    private static string PassValues(Pass p)
+        => string.Create(CultureInfo.InvariantCulture, $"{p.GetType().Name}|{p.Id}|{p.Price}|{p.Seat.Row}-{p.Seat.Number}|{string.Join(",", p.Codes)}")
+            + p switch
+            {
+                RailPass rail => $"|{rail.Coach}|{rail.Route.From}>{rail.Route.To}",
+                BusPass bus => string.Create(CultureInfo.InvariantCulture, $"|{bus.Line}"),
+                _ => "",
+            };
+
+    private static string OfficeValues(Office o) => string.Create(CultureInfo.InvariantCulture, $"{o.City} floor {o.Floor} phone {o.Phone ?? "null"}");
+
+    private static string VisitValues(Visit v) => string.Create(CultureInfo.InvariantCulture, $"{v.At:O} {v.Pages}{(v.Device is { } d ? " on " + d.Name + " " + (d.Os ?? "null") : "")}");
 
 #if NET10_0_OR_GREATER
     private static string ComplexJsonValues(Customer c)
@@ -1486,6 +1740,10 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             Media media => $"|shelf={Ref(media.Shelf)}",
             Invoice invoice => $"|payments={Collection(invoice.Payments)}",
             Payment payment => $"|invoice={Ref(payment.Invoice)}",
+            Car car => $"|drivers={Collection(car.Drivers)}",
+            Driver driver => $"|cars={Collection(driver.Cars)}",
+            Club club => $"|members={Collection(club.Members)}",
+            Member member => $"|club={Ref(member.Club)}",
             _ => "",
         };
 
@@ -1494,7 +1752,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         private string Value(object? value) => value switch
         {
             null => "null",
-            Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment or Shelf or Publisher or Media or Invoice or Payment => Ref(value),
+            Blog or Author or Post or Comment or Ticket or TicketNote or Gadget or GadgetCategory or Shelter or Pet or Tag or Label or Toy or Collar or Customer or Shipment or Shelf or Publisher or Media or Invoice or Payment or Vehicle or Driver or Store or Club or Member or Asset or Pass => Ref(value),
             _ when IsScalar(value) => Scalar(value),
             System.Runtime.CompilerServices.ITuple tuple => "(" + string.Join(",", Enumerable.Range(0, tuple.Length).Select(i => Value(tuple[i]))) + ")",
             _ when GroupingKey(value) is { } grouping => "group " + Value(grouping.Key) + "[" + string.Join(",", grouping.Elements.Select(Value)) + "]",

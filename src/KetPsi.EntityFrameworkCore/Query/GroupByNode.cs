@@ -19,15 +19,23 @@ namespace KetPsi.EntityFrameworkCore.Query;
 /// property at its path; <see langword="null"/> when every part is a property.
 /// </param>
 /// <param name="keySlots">The value slots of <paramref name="keyValues"/>.</param>
+/// <param name="keyEntityPaths">
+/// For a key that is an entity or a complex value, such as <c>x =&gt; x.Blog</c>, the path the key reader reads it at,
+/// as a projection reads an entity; the key paths are then its columns, which the groups are told apart by.
+/// </param>
 internal sealed class GroupByNode(
     QueryNode parent,
     IReadOnlyList<string> keyPaths,
     IReadOnlyList<string> elementPropertyNames,
     IReadOnlyList<string> elementEntityPaths,
     IReadOnlyList<ValueTemplate?>? keyValues = null,
-    IReadOnlyList<object?>? keySlots = null)
+    IReadOnlyList<object?>? keySlots = null,
+    IReadOnlyList<string>? keyEntityPaths = null)
     : QueryNode(parent)
 {
+    /// <summary>The path of a key that is an entity or a complex value; empty for any other key.</summary>
+    public IReadOnlyList<string> KeyEntityPaths { get; } = keyEntityPaths ?? [];
+
     public IReadOnlyList<string> KeyPaths { get; } = keyPaths;
 
     /// <summary>For each key part, its computed value, or <see langword="null"/> for the property at its path.</summary>

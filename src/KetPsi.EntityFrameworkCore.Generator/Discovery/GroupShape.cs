@@ -1,5 +1,6 @@
 using KetPsi.EntityFrameworkCore.Generator.Model;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace KetPsi.EntityFrameworkCore.Generator.Discovery;
 
@@ -41,6 +42,12 @@ internal enum GroupKeyKind
 
     /// <summary>An anonymous type of properties: <c>g.Key.Member</c> is a part.</summary>
     Anonymous,
+
+    /// <summary>
+    /// An entity through reference navigations, or a complex type: grouped by each of its columns, as EF Core groups
+    /// it, with <c>g.Key.Member</c> a part; the key itself is not read.
+    /// </summary>
+    Members,
 }
 
 /// <summary>
@@ -56,6 +63,12 @@ internal sealed record KeyPart(
     string? MemberName, IReadOnlyList<IPropertySymbol> Path, INamedTypeSymbol Owner, string? TemplateCode = null, ITypeSymbol? Type = null)
 {
     public bool IsComputed => TemplateCode is not null;
+
+    /// <summary>
+    /// For a computed part that captures no variable, translates it again with a predicate's values, appending them to
+    /// the list it is given, as a count predicate compares the rows with it.
+    /// </summary>
+    public Func<List<string>, string>? InPredicate { get; init; }
 }
 
 /// <summary>
@@ -65,7 +78,9 @@ internal sealed record KeyPart(
 /// <param name="IsEntity">Whether the element is the grouped entity, without an element selector.</param>
 /// <param name="Path">For an element selector that reads one property, its path.</param>
 /// <param name="Members">For an element selector that builds an anonymous type of properties, each member's path.</param>
+/// <param name="Selector">The element selector over the grouped entity, which reads the rows of a group.</param>
 internal sealed record GroupElement(
     bool IsEntity,
     IReadOnlyList<IPropertySymbol>? Path = null,
-    IReadOnlyDictionary<string, IReadOnlyList<IPropertySymbol>>? Members = null);
+    IReadOnlyDictionary<string, IReadOnlyList<IPropertySymbol>>? Members = null,
+    LambdaExpressionSyntax? Selector = null);

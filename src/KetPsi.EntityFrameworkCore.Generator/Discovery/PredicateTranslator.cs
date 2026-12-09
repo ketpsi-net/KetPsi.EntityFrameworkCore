@@ -31,9 +31,17 @@ internal sealed class PredicateTranslator
     private const string HasValueProperty = "HasValue";
     private const string Enumerable = "System.Linq.Enumerable";
     private const string MemoryExtensions = "System.MemoryExtensions";
+    private const string Queryable = "System.Linq.Queryable";
+
+    // Marks the collection of an entity set's rows, named by its type, rather than of a navigation.
+    private const char SetMarker = '\u0001';
 
     private readonly SemanticModel _model;
     private readonly Func<ExpressionSyntax, string>? _readValue;
+
+    // Whether collections of the entity are read even though values are read by _readValue: the selector of a group's
+    // aggregate, such as g.Sum(p => p.Comments.Count), reads each grouped row's collections.
+    private bool _collectionsWithValues;
     private readonly Func<ExpressionSyntax, PredicateOperand?>? _operands;
     private readonly bool _allowNavigations;
     private readonly CancellationToken _cancellationToken;
@@ -47,8 +55,18 @@ internal sealed class PredicateTranslator
     // Whether every value is computed from the captured variables, as in a lambda of a projected collection.
     private bool _valuesFromCaptures;
 
+    // Whether the parameter is the element of a primitive collection, as in the condition of its projection: its value.
+    private bool _isPrimitiveElement;
+
     // Inside a computed value, values are computed from the captures: the tree's conversions make paths unreliable.
     private int _valueDepth;
+
+    // The groups of a GroupJoin the lambda reads, by their parameters: correlated sets of the inner query's rows.
+    private IReadOnlyDictionary<IParameterSymbol, GroupSet>? _groupSets;
+
+    // Values of the row that are not read through the parameter, such as the key of the group a count predicate is
+    // over: the template of each, or null for anything else.
+    private Func<ExpressionSyntax, string?>? _rowValues;
 
     private PredicateTranslator(
         SemanticModel model,
@@ -91,6 +109,14 @@ internal sealed class PredicateTranslator
     /// Whether the predicate can read through reference navigations, such as <c>x.Blog.Name</c> or
     /// <c>x.Blog == null</c>; the operand names are then property paths.
     /// </param>
+    /// <param name="rowValues">
+    /// Values of the row the lambda reads other than through its parameter, such as <c>g.Key</c> in a count predicate
+    /// of a group: the template of each, or <see langword="null"/> for anything else.
+    /// </param>
+    /// <param name="readsCollections">
+    /// Whether the predicate can query the entity's collections although <paramref name="readValue"/> reads its values,
+    /// as a query filter can.
+    /// </param>
     public static (PredicateModel? Predicate, DiagnosticInfo? Diagnostic) Translate(
         LambdaExpressionSyntax lambda,
         SemanticModel model,
@@ -98,7 +124,9 @@ internal sealed class PredicateTranslator
         Func<ExpressionSyntax, string>? readValue = null,
         Func<ExpressionSyntax, PredicateOperand?>? operands = null,
         List<string>? valueSlots = null,
-        bool allowNavigations = false)
+        bool allowNavigations = false,
+        Func<ExpressionSyntax, string?>? rowValues = null,
+        bool readsCollections = false)
     {
         var parameterSyntax = lambda switch
         {
@@ -114,7 +142,11 @@ internal sealed class PredicateTranslator
             return (null, Diagnostic(DiagnosticDescriptors.ExpressionNotSupported, lambda));
         }
 
-        var translator = new PredicateTranslator(model, parameter, readValue, operands, valueSlots, allowNavigations, cancellationToken);
+        var translator = new PredicateTranslator(model, parameter, readValue, operands, valueSlots, allowNavigations, cancellationToken)
+        {
+            _rowValues = rowValues,
+            _collectionsWithValues = readsCollections,
+        };
         try
         {
             return (translator.Finish(translator.TranslatePredicate(body, BodyVariable), body), null);
@@ -174,12 +206,21 @@ internal sealed class PredicateTranslator
     /// the captured variables, marked with placeholders that <see cref="CapturedValueWriter"/> describes.
     /// </param>
     /// <param name="cancellationToken">Cancels the translation.</param>
+    /// <param name="groupSets">The groups of a <c>GroupJoin</c> the expression can read, by their parameters.</param>
     /// <exception cref="TranslationException">The expression reads a collection in a way that cannot be translated.</exception>
     public static string? TranslateCollectionValue(
-        ExpressionSyntax expression, IParameterSymbol parameter, SemanticModel model, List<string> valueSlots, CancellationToken cancellationToken)
+        ExpressionSyntax expression,
+        IParameterSymbol parameter,
+        SemanticModel model,
+        List<string> valueSlots,
+        CancellationToken cancellationToken,
+        IReadOnlyDictionary<IParameterSymbol, GroupSet>? groupSets = null)
     {
         var translator = new PredicateTranslator(
-            model, parameter, readValue: null, operands: null, valueSlots, allowNavigations: true, cancellationToken);
+            model, parameter, readValue: null, operands: null, valueSlots, allowNavigations: true, cancellationToken)
+        {
+            _groupSets = groupSets,
+        };
         var node = StripParentheses(expression);
         return translator.IsCollectionValue(node) ? translator.TranslateValue(node) : null;
     }
@@ -197,12 +238,14 @@ internal sealed class PredicateTranslator
         SemanticModel model,
         List<string> valueSlots,
         CancellationToken cancellationToken,
-        Func<ExpressionSyntax, PredicateOperand?>? operands = null)
+        Func<ExpressionSyntax, PredicateOperand?>? operands = null,
+        IReadOnlyDictionary<IParameterSymbol, GroupSet>? groupSets = null)
     {
         var translator = new PredicateTranslator(
             model, parameter, readValue: null, operands, valueSlots, allowNavigations: operands is null, cancellationToken)
         {
             _valuesFromCaptures = true,
+            _groupSets = groupSets,
         };
         return translator.TranslateValue(StripParentheses(expression));
     }
@@ -220,7 +263,9 @@ internal sealed class PredicateTranslator
         List<string> valueSlots,
         CancellationToken cancellationToken)
         => new PredicateTranslator(model, parameter, readValue, operands: null, valueSlots, allowNavigations: true, cancellationToken)
-            .TranslateValue(StripParentheses(expression));
+            {
+                _collectionsWithValues = true,
+            }.TranslateValue(StripParentheses(expression));
 
     /// <summary>
     /// Translates the value lambda of a <c>SetProperty</c> of EF Core 10's setters builder, such as
@@ -259,7 +304,11 @@ internal sealed class PredicateTranslator
     /// </summary>
     /// <exception cref="TranslationException">The condition cannot be translated.</exception>
     public static string TranslateElementPredicate(
-        LambdaExpressionSyntax lambda, SemanticModel model, List<string> valueSlots, CancellationToken cancellationToken)
+        LambdaExpressionSyntax lambda,
+        SemanticModel model,
+        List<string> valueSlots,
+        CancellationToken cancellationToken,
+        Func<ExpressionSyntax, PredicateOperand?>? operands = null)
     {
         var parameterSyntax = lambda switch
         {
@@ -276,9 +325,10 @@ internal sealed class PredicateTranslator
         }
 
         var translator = new PredicateTranslator(
-            model, parameter, readValue: null, operands: null, valueSlots, allowNavigations: true, cancellationToken)
+            model, parameter, readValue: null, operands, valueSlots, allowNavigations: true, cancellationToken)
         {
             _valuesFromCaptures = true,
+            _isPrimitiveElement = EntityShapeBuilder.IsReadableScalar(parameter.Type),
         };
         return translator.TranslatePredicate(body, BodyVariable);
     }
@@ -375,6 +425,11 @@ internal sealed class PredicateTranslator
                 when EntityProperty(hasValue.Expression) is { } nullableProperty:
                 return NullCheck(nullableProperty, isNull: false);
 
+            // x.Prefs.Alerts[0].On: a boolean of an element of a collection stored as JSON, read by index.
+            case var _ when IsBoolean(node) && ReferencesParameter(node)
+                && _model.GetOperation(StripParentheses(node), _cancellationToken) is { } booleanOperation && JsonElement(booleanOperation) is { } booleanElement:
+                return $"new {Templates}.BooleanValueTemplate({booleanElement})";
+
             // A computed boolean: b ?? false, c ? x : y, a ^ b, or the Value of a nullable property.
             case var _ when IsComputedBoolean(node):
                 return $"new {Templates}.BooleanValueTemplate({TranslateValue(node)})";
@@ -417,6 +472,14 @@ internal sealed class PredicateTranslator
         if (StringComparison(binary.Right, binary.Left) is var (third, fourth))
         {
             return $"new {Templates}.ValueComparisonTemplate({TranslateValue(third)}, {Templates}.ComparisonOperator.{Flip(comparison)}, {TranslateValue(fourth)})";
+        }
+
+        // c.Home == home: a complex value compared with one the query doesn't read, member by member.
+        if (comparison is "Equal" or "NotEqual"
+            && (ComplexComparison(binary.Left, binary.Right, comparison == "Equal", Right(path))
+                ?? ComplexComparison(binary.Right, binary.Left, comparison == "Equal", Left(path))) is { } complex)
+        {
+            return complex;
         }
 
         // Two values read from the row, or a computed one: compared in SQL.
@@ -472,6 +535,64 @@ internal sealed class PredicateTranslator
         }
 
         return $"new {Templates}.ComparisonTemplate(\"{property.Name}\", {Templates}.ComparisonOperator.{comparison}, {index})";
+    }
+
+    /// <summary>
+    /// A complex value, such as <c>c.Home</c>, compared with a value the query doesn't read, as EF Core compares it: each
+    /// member's column with the value's member, all equal for equality, one unequal for inequality. A struct can also
+    /// be a column a value converter stores it in, which the runtime compares whole. Null when the comparison is no
+    /// such thing.
+    /// </summary>
+    private string? ComplexComparison(ExpressionSyntax complex, ExpressionSyntax value, bool equal, string valuePath)
+    {
+        if (_operands is not null || _readValue is not null || !ReferencesParameter(complex) || ReferencesParameter(value)
+            || IsNullLiteral(value) || StripParentheses(complex) is not MemberAccessExpressionSyntax member
+            || PropertyPath(member, out var depth, out var cast, out var castFrom) is not { } chain
+            || EntityShapeBuilder.IsCollectionNavigation(chain[chain.Count - 1].Type)
+            || EntityShapeBuilder.ComplexShape(chain[chain.Count - 1], _model.Compilation) is not { } shape
+            || !ComplexMembers(shape, "", "").Any())
+        {
+            return null;
+        }
+
+        var prefix = Outer(depth) + Names(chain, cast, castFrom);
+        var type = TypeName(chain[chain.Count - 1].Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), complex);
+        var comparison = equal ? "Equal" : "NotEqual";
+        string? whole = null;
+        if (shape.IsValueType)
+        {
+            whole = $"new {Templates}.ComparisonTemplate(\"{prefix}\", {Templates}.ComparisonOperator.{comparison}, {AddValue(value, valuePath)})";
+        }
+
+        var members = new List<string>();
+        foreach (var (memberPath, access) in ComplexMembers(shape, "", ""))
+        {
+            var slot = AddValue(value, valuePath);
+            _valuePaths[slot] = shape.IsValueType
+                ? $"(({type}){_valuePaths[slot]}!){access}"
+                : $"(({type}?){_valuePaths[slot]})?{access}";
+            members.Add($"new {Templates}.ComparisonTemplate(\"{prefix}.{memberPath}\", {Templates}.ComparisonOperator.{comparison}, {slot})");
+        }
+
+        var combined = members.Aggregate((left, right) => $"new {Templates}.{(equal ? "AndTemplate" : "OrTemplate")}({left}, {right})");
+        return $"new {Templates}.ComplexEqualityTemplate(\"{prefix}\", {combined}{(whole is null ? "" : ", " + whole)})";
+    }
+
+    // The scalar members of a complex type, nested ones included: their paths, and the C# that reads each from a value.
+    private static IEnumerable<(string Path, string Access)> ComplexMembers(NestedShape shape, string path, string access)
+    {
+        foreach (var property in shape.Properties)
+        {
+            yield return (path + property.Name, access + "." + property.Name);
+        }
+
+        foreach (var nested in shape.Nested)
+        {
+            foreach (var member in ComplexMembers(nested, path + nested.Name + ".", access + "." + nested.Name + (nested.IsValueType ? "" : "?")))
+            {
+                yield return member;
+            }
+        }
     }
 
     // Whether a comparison needs computed values: either side reads the row other than as one property.
@@ -581,6 +702,12 @@ internal sealed class PredicateTranslator
         }
 
         if (method.Name == EqualsMethod && !method.IsStatic && arguments.Count == 1 && receiver is not null
+            && ComplexComparison(receiver, arguments[0].Expression, equal: true, Argument(path, 0)) is { } complexEquals)
+        {
+            return complexEquals;
+        }
+
+        if (method.Name == EqualsMethod && !method.IsStatic && arguments.Count == 1 && receiver is not null
             && EntityProperty(receiver) is { } compared)
         {
             var value = arguments[0].Expression;
@@ -674,8 +801,8 @@ internal sealed class PredicateTranslator
         // Collections are queried on the entity: not over the values of a group or a projection, and not in query filters.
         // On .NET 11, Min and Max of an array are MemoryExtensions' span methods, which EF Core translates the same way.
         var containingType = (method.ReducedFrom ?? method).ContainingType.ToDisplayString();
-        if (!_allowNavigations || _operands is not null || _readValue is not null
-            || containingType != Enumerable && !(containingType == MemoryExtensions && method.Name is "Min" or "Max"))
+        if (!_allowNavigations || _operands is not null || _readValue is not null && !_collectionsWithValues
+            || containingType != Enumerable && containingType != Queryable && !(containingType == MemoryExtensions && method.Name is "Min" or "Max"))
         {
             return null;
         }
@@ -695,7 +822,7 @@ internal sealed class PredicateTranslator
     /// </summary>
     private (string Navigation, List<string> Conditions)? CollectionSource(ExpressionSyntax source)
     {
-        if (!_allowNavigations || _operands is not null || _readValue is not null)
+        if (!_allowNavigations || _operands is not null || _readValue is not null && !_collectionsWithValues)
         {
             return null;
         }
@@ -729,6 +856,12 @@ internal sealed class PredicateTranslator
 
             ofTypeConditions.Add($"new {Templates}.TypeTestTemplate(\"\", typeof({TypeName(ofType, source)}), false)");
             return (ofTypeNavigation, ofTypeConditions);
+        }
+
+        // The rows of an entity set, or the group of a GroupJoin.
+        if (SetSource(source) is { } set)
+        {
+            return set;
         }
 
         // A collection navigation, or a primitive collection, which EF Core queries as the rows of its JSON array.
@@ -832,15 +965,75 @@ internal sealed class PredicateTranslator
             $"{Sql}.AggregateFunction.{method.Name}, {value}, {Sql}.AggregateValueType.{valueType})";
     }
 
-    // Whether an expression reads a collection navigation of a row, such as x.Posts in x.Posts.Distinct().
+    // Whether an expression reads a collection navigation of a row, such as x.Posts in x.Posts.Distinct(), an entity
+    // set or the group of a GroupJoin.
     private bool ReadsCollection(ExpressionSyntax node)
         => node.DescendantNodesAndSelf().OfType<MemberAccessExpressionSyntax>().Any(member =>
-            PropertyPath(member, out _, out _) is { } chain && EntityShapeBuilder.IsCollectionNavigation(chain[chain.Count - 1].Type));
+                PropertyPath(member, out _, out _) is { } chain && EntityShapeBuilder.IsCollectionNavigation(chain[chain.Count - 1].Type))
+            || node.DescendantNodesAndSelf().OfType<ExpressionSyntax>().Any(e => e is IdentifierNameSyntax or MemberAccessExpressionSyntax && SetSource(e) is not null);
 
     private static string Collection(string navigation, List<string> conditions)
-        => conditions.Count == 0
+    {
+        var predicate = conditions.Count == 0 ? null : conditions.Aggregate((left, right) => $"new {Templates}.AndTemplate({left}, {right})");
+        if (navigation.Length > 0 && navigation[0] == SetMarker)
+        {
+            return $"new {Templates}.CollectionTemplate(typeof({navigation.Substring(1)}), {predicate ?? "null"})";
+        }
+
+        return predicate is null
             ? $"new {Templates}.CollectionTemplate(\"{navigation}\")"
-            : $"new {Templates}.CollectionTemplate(\"{navigation}\", {conditions.Aggregate((left, right) => $"new {Templates}.AndTemplate({left}, {right})")})";
+            : $"new {Templates}.CollectionTemplate(\"{navigation}\", {predicate})";
+    }
+
+    /// <summary>
+    /// The rows of an entity set a source reads, such as <c>db.Posts</c> in <c>db.Posts.Count(p =&gt; p.BlogId == b.Id)</c>,
+    /// which only the conditions on them relate to the row; or the group of a <c>GroupJoin</c>, the rows of its inner
+    /// query whose key matches the row's. Null for any other source.
+    /// </summary>
+    private (string Navigation, List<string> Conditions)? SetSource(ExpressionSyntax source)
+    {
+        source = StripParentheses(source);
+        if (source is IdentifierNameSyntax && _groupSets is not null
+            && _model.GetSymbolInfo(source, _cancellationToken).Symbol is IParameterSymbol parameter
+            && _groupSets.TryGetValue(parameter, out var group))
+        {
+            if (CollectionSource(group.Inner) is not var (inner, innerConditions))
+            {
+                return null;
+            }
+
+            innerConditions.Add(group.Correlation);
+            return (inner, innerConditions);
+        }
+
+        // Tracking doesn't change which rows a set has.
+        if (source is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Expression: var receiver }, ArgumentList.Arguments.Count: 0 } call
+            && _model.GetSymbolInfo(call, _cancellationToken).Symbol is IMethodSymbol { Name: "AsNoTracking" or "AsTracking" or "AsNoTrackingWithIdentityResolution" } tracking
+            && tracking.ContainingType.ToDisplayString() == "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions")
+        {
+            return SetSource(receiver);
+        }
+
+        if (source is not (MemberAccessExpressionSyntax or IdentifierNameSyntax or InvocationExpressionSyntax)
+            || _model.GetTypeInfo(source, _cancellationToken).Type is not INamedTypeSymbol { Name: "DbSet", TypeArguments.Length: 1 } set
+            || set.ContainingNamespace.ToDisplayString() != "Microsoft.EntityFrameworkCore"
+            || set.TypeArguments[0] is not INamedTypeSymbol { TypeKind: TypeKind.Class } entity)
+        {
+            return null;
+        }
+
+        // A set read through the row is no set of the context.
+        foreach (var identifier in source.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
+        {
+            if (_model.GetSymbolInfo(identifier, _cancellationToken).Symbol is IParameterSymbol read
+                && _scopes.Contains(read, SymbolEqualityComparer.Default))
+            {
+                return null;
+            }
+        }
+
+        return (SetMarker + TypeName(entity, source), new List<string>());
+    }
 
     /// <summary>
     /// The condition a lambda over the related rows tests, such as <c>p =&gt; p.Rating &gt; b.MinRating</c>. Its names
@@ -985,6 +1178,11 @@ internal sealed class PredicateTranslator
                 : Slot(StripParentheses(syntax), convertedTo: null);
         }
 
+        if (_rowValues?.Invoke(StripParentheses(syntax)) is { } rowValue)
+        {
+            return rowValue;
+        }
+
         switch (operation)
         {
             case IParenthesizedOperation parenthesized:
@@ -992,6 +1190,10 @@ internal sealed class PredicateTranslator
 
             case IConversionOperation conversion:
                 return TranslateConversion(conversion);
+
+            // x.Visits[i].Pages, x.Visits.ElementAt(i).Pages or x.Labels[i]: an element of a collection stored as JSON.
+            case IPropertyReferenceOperation or IArrayElementReferenceOperation or IInvocationOperation when JsonElement(operation) is { } element:
+                return element;
 
             case IBinaryOperation binary when IsCondition(binary.OperatorKind) || IsLogical(binary):
                 // A condition used as a value is true or false.
@@ -1071,6 +1273,62 @@ internal sealed class PredicateTranslator
             default:
                 throw Fail(DiagnosticDescriptors.ExpressionNotSupported, syntax);
         }
+    }
+
+    /// <summary>
+    /// <c>x.Visits[i].Pages</c>, <c>x.Visits.ElementAt(i).Pages</c> or <c>x.Labels[i]</c>: a scalar of an element of a
+    /// collection of the row read by an index that does not read the row, as EF Core reads an element of a collection
+    /// stored as JSON; null for anything else. The runtime resolves the collection against the model.
+    /// </summary>
+    private string? JsonElement(IOperation operation)
+    {
+        if (!EntityShapeBuilder.IsReadableScalar(operation.Type!))
+        {
+            return null;
+        }
+
+        var members = new List<string>();
+        var current = operation;
+        while (current is IPropertyReferenceOperation { Property.IsIndexer: false, Instance: { } instance } member)
+        {
+            members.Insert(0, member.Property.Name);
+            current = instance;
+        }
+
+        IOperation collection;
+        IOperation index;
+        switch (current)
+        {
+            case IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } list, Arguments.Length: 1 } indexer:
+                collection = list;
+                index = indexer.Arguments[0].Value;
+                break;
+            case IArrayElementReferenceOperation { Indices.Length: 1 } array:
+                collection = array.ArrayReference;
+                index = array.Indices[0];
+                break;
+            case IInvocationOperation { TargetMethod: { Name: "ElementAt", ContainingType: var enumerable }, Arguments.Length: 2 } elementAt
+                when enumerable.ToDisplayString() == "System.Linq.Enumerable":
+                collection = elementAt.Arguments[0].Value;
+                index = elementAt.Arguments[1].Value;
+                break;
+            default:
+                return null;
+        }
+
+        while (collection is IConversionOperation { IsImplicit: true } implicitConversion)
+        {
+            collection = implicitConversion.Operand;
+        }
+
+        if (index.Type?.SpecialType != SpecialType.System_Int32 || index.Syntax is not ExpressionSyntax indexSyntax || ReferencesParameter(indexSyntax)
+            || StripParentheses((ExpressionSyntax)collection.Syntax) is not MemberAccessExpressionSyntax access
+            || PropertyPath(access, out var depth, out var cast, out var castFrom) is not { Count: > 0 } chain)
+        {
+            return null;
+        }
+
+        return $"new {Templates}.JsonElementValueTemplate(\"{Outer(depth) + Names(chain, cast, castFrom)}\", {TranslateValue(index)}, \"{string.Join(".", members)}\")";
     }
 
     /// <summary>
@@ -1170,10 +1428,18 @@ internal sealed class PredicateTranslator
                     && EntityFrameworkMajor() >= 11:
                 return Function(extreme.Name == "Max" ? "Greatest" : "Least", pair[0].Value, pair[1].Value);
 
+            // EF.Functions.Greatest and Least of their values, written as arguments: GREATEST and LEAST, which EF Core
+            // translates from 11 on, as it does Math.Max and Math.Min.
+            case IInvocationOperation { TargetMethod: { Name: "Greatest" or "Least" } extremes, Arguments: { Length: 2 } extremeArguments }
+                when IsDbFunction(extremes) && extremeArguments[1].Value is IArrayCreationOperation { Initializer.ElementValues: { Length: > 0 } elements }
+                    && EntityFrameworkMajor() >= 11:
+                return Function(extremes.Name, [.. elements]);
+
             // The SQL Server functions of EF.Functions, as EF Core translates them.
             case IInvocationOperation { TargetMethod: var server, Arguments: var serverArguments } when IsDbFunction(server)
                 && server.Name is "DateFromParts" or "DateTimeFromParts" or "DateTime2FromParts" or "DateTimeOffsetFromParts" or "SmallDateTimeFromParts"
-                    or "TimeFromParts" or "DataLength" or "IsDate" or "IsNumeric" or "Collate" or "Random" or "AtTimeZone" or "Contains" or "FreeText":
+                    or "TimeFromParts" or "DataLength" or "IsDate" or "IsNumeric" or "Collate" or "Random" or "AtTimeZone" or "Contains" or "FreeText"
+                    or "PatIndex":
                 return Function(server.Name == "Contains" ? "FullTextContains" : server.Name, [.. serverArguments.Skip(1).Select(static a => a.Value)]);
 
             case IInvocationOperation { Instance: null, TargetMethod: var method, Arguments: var arguments } when IsMathType(method.ContainingType):
@@ -1194,11 +1460,16 @@ internal sealed class PredicateTranslator
                     _ => null,
                 };
 
+            // EF.Functions.VectorDistance of SQL Server 2025, which EF Core translates from 10 on.
+            case IInvocationOperation { TargetMethod: { Name: "VectorDistance" } vector, Arguments: { Length: 4 } vectorArguments }
+                when IsDbFunction(vector):
+                return Function("VectorDistance", vectorArguments[1].Value, vectorArguments[2].Value, vectorArguments[3].Value);
+
             case IInvocationOperation { TargetMethod: { Name: var name } method, Arguments: { Length: 3 } diff }
                 when name.StartsWith("DateDiff", System.StringComparison.Ordinal)
                     && (method.ReducedFrom ?? method).Parameters.FirstOrDefault()?.Type.ToDisplayString() == DbFunctions
                     && name is "DateDiffYear" or "DateDiffMonth" or "DateDiffWeek" or "DateDiffDay" or "DateDiffHour" or "DateDiffMinute"
-                        or "DateDiffSecond" or "DateDiffMillisecond":
+                        or "DateDiffSecond" or "DateDiffMillisecond" or "DateDiffMicrosecond" or "DateDiffNanosecond":
                 return Function(name, diff[1].Value, diff[2].Value);
 
             default:
@@ -1504,7 +1775,7 @@ internal sealed class PredicateTranslator
         }
 
         // The element of a primitive collection, inside its condition: its value.
-        if (IsParameter(node) && _scopes.Count > 1 && _model.GetTypeInfo(node, _cancellationToken).Type is { } elementType
+        if (IsParameter(node) && (_scopes.Count > 1 || _isPrimitiveElement) && _model.GetTypeInfo(node, _cancellationToken).Type is { } elementType
             && EntityShapeBuilder.IsReadableScalar(elementType))
         {
             return new PredicateOperand(Outer(_scopes.Count - 1 - ScopeOf(node)) + PrimitiveValue, elementType);
@@ -1797,7 +2068,13 @@ internal sealed class PredicateTranslator
     // A value that reads the row, the database's clock or an EF.Functions function, which EF Core computes in SQL rather
     // than when the query is built.
     private bool ReferencesParameter(SyntaxNode node)
-        => node.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(IsParameter) || ReadsClock(node) || CallsDbFunction(node);
+        => node.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(IsParameter) || ReadsClock(node) || CallsDbFunction(node) || ReadsGroupSet(node)
+            || _rowValues is not null && node.DescendantNodesAndSelf().OfType<ExpressionSyntax>().Any(e => e is IdentifierNameSyntax or MemberAccessExpressionSyntax && _rowValues(e) is not null);
+
+    // The group of a GroupJoin is rows the database reads, not a value C# computes.
+    private bool ReadsGroupSet(SyntaxNode node)
+        => _groupSets is not null && node.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(identifier =>
+            _model.GetSymbolInfo(identifier, _cancellationToken).Symbol is IParameterSymbol parameter && _groupSets.ContainsKey(parameter));
 
     private bool CallsDbFunction(SyntaxNode node)
         => node.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>()

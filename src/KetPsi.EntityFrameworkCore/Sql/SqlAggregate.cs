@@ -1,6 +1,9 @@
 namespace KetPsi.EntityFrameworkCore.Sql;
 
-/// <summary>An aggregate function: <c>Sum</c>, <c>Average</c>, <c>Min</c> or <c>Max</c>.</summary>
+/// <summary>
+/// An aggregate function: <c>Sum</c>, <c>Average</c>, <c>Min</c> or <c>Max</c>, or a statistical one of
+/// <c>EF.Functions</c> over a group.
+/// </summary>
 public enum AggregateFunction
 {
     /// <summary><c>Sum</c>: an empty set sums to zero.</summary>
@@ -14,6 +17,18 @@ public enum AggregateFunction
 
     /// <summary><c>Max</c>.</summary>
     Max,
+
+    /// <summary><c>EF.Functions.StandardDeviationSample</c>: <c>STDEV</c>, null for fewer than two values.</summary>
+    StandardDeviationSample,
+
+    /// <summary><c>EF.Functions.StandardDeviationPopulation</c>: <c>STDEVP</c>.</summary>
+    StandardDeviationPopulation,
+
+    /// <summary><c>EF.Functions.VarianceSample</c>: <c>VAR</c>, null for fewer than two values.</summary>
+    VarianceSample,
+
+    /// <summary><c>EF.Functions.VariancePopulation</c>: <c>VARP</c>.</summary>
+    VariancePopulation,
 }
 
 /// <summary>

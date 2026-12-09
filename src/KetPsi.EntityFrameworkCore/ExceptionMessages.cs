@@ -30,7 +30,7 @@ internal static class ExceptionMessages
         "The entity type '{0}' is not mapped to a table, a view, SQL or a table-valued function, so there is nothing to query, as in EF Core.";
 
     public const string FunctionWithParameters =
-        "The entity type '{0}' is mapped to the table-valued function '{1}', which takes parameters: query it with FromExpression, which only EF Core runs, as KetPsi.EntityFrameworkCore reads parameterless functions only.";
+        "The entity type '{0}' is mapped to the table-valued function '{1}', which takes parameters: start the query at the function's method on the context, which returns FromExpression of a call to itself.";
 
     public const string QueryFilterCycle =
         "The query filters read each other through navigations without end; EF Core rejects such a cycle too. Remove the navigation from one of the filters.";
@@ -47,8 +47,11 @@ internal static class ExceptionMessages
     public const string EntityInheritanceNotSupported =
         "The entity type '{0}' is part of an inheritance hierarchy without a discriminator, which KetPsi.EntityFrameworkCore does not support.";
 
+    public const string HierarchyNestedNameAmbiguous =
+        "Types of the hierarchy of '{0}' each have a complex or owned property '{1}', which KetPsi.EntityFrameworkCore can't tell apart yet. Give them different names.";
+
     public const string HierarchyNestedNotSupported =
-        "The entity type '{0}' is part of a hierarchy mapped table-per-type or table-per-concrete-type and has complex, owned or JSON members, or a primitive collection, which KetPsi.EntityFrameworkCore does not support in such a hierarchy yet.";
+        "The entity type '{0}' is part of a hierarchy mapped table-per-type or table-per-concrete-type whose tables have JSON columns of the same name, which KetPsi.EntityFrameworkCore can't tell apart yet. Give them different names.";
 
     public const string FromSqlOnHierarchy =
         "Using '{0}' on DbSet of '{1}' is not supported since '{1}' is part of hierarchy and does not contain a discriminator property.";
@@ -64,6 +67,11 @@ internal static class ExceptionMessages
 
     public const string ComplexPropertyNotSupported =
         "The complex property '{0}.{1}' is a collection or stored as JSON, which KetPsi.EntityFrameworkCore does not support yet.";
+
+    public const string SetKeysMismatch = "A projected collection of an entity set needs as many keys of its rows as of the row they match, and at least one.";
+
+    public const string OwnedTypeInSeveralTables =
+        "The owned type '{0}' is mapped to a table of its own by several owners ({1}), which KetPsi.EntityFrameworkCore can't tell apart yet; give each owner a type of its own.";
 
     public const string OwnedNavigationNotSupported =
         "The owned navigation '{0}.{1}' is a collection, stored as JSON or in another table, which KetPsi.EntityFrameworkCore does not support yet.";
@@ -205,9 +213,18 @@ internal static class ExceptionMessages
 
     public const string IncludeFilterOnReference = "The navigation '{0}.{1}' is a reference; only a collection navigation can be filtered in an include.";
 
+    /// <summary>EF Core's message for navigations that auto-include each other in a cycle.</summary>
+    public const string AutoIncludeNavigationCycle =
+        "Cycle detected while auto-including navigations: {0}. To fix this issue, either don't configure at least one " +
+        "navigation in the cycle as auto included in `OnModelCreating` or call 'IgnoreAutoIncludes' method on the query.";
+
     public const string IncludeWithCycle =
         "The Include path '{0}->{1}' results in a cycle. Cycles are not allowed in no-tracking queries; either use a " +
         "tracking query or remove the cycle.";
+
+    /// <summary>EF Core's message for a name of a string include path that is no navigation.</summary>
+    public const string IncludeStringPathNotFound =
+        "Unable to find navigation '{0}' specified in string based include path '{1}'.";
 
     public const string ThenIncludeRequiresInclude =
         "ThenInclude continues the path of the Include or ThenInclude right before it.";
@@ -236,6 +253,9 @@ internal static class ExceptionMessages
 
     public const string FindValueTypeMismatch =
         "The key value at position {0} of the call to 'DbSet<{1}>.Find' was of type '{2}', which does not match the property type of '{3}'.";
+
+    public const string VectorMetricNotConstant =
+        "EF.Functions.VectorDistance needs the distance metric 'cosine', 'euclidean' or 'dot', as SQL Server takes it as a name rather than a value.";
 
     public const string CollationNotConstant =
         "EF.Functions.Collate needs a collation name, such as \"Latin1_General_CS_AS\", as SQL Server takes it as a name rather than a value.";
@@ -277,6 +297,12 @@ internal static class ExceptionMessages
 
     public const string LeftJoinInnerNavigation =
         "The inner query of a left join filters through a navigation of '{0}', which KetPsi.EntityFrameworkCore does not support yet. Filter on the inner entity's own properties.";
+
+    public const string JsonElementNotSupported =
+        "'{0}' is read by index, which KetPsi.EntityFrameworkCore supports for collections stored as JSON and primitive collections, read directly in a condition, an ordering or a projection.";
+
+    public const string EntityEqualityNotSupported =
+        "'{0}' is compared as a whole, but it is a navigation to an entity, which EF Core compares by key and KetPsi.EntityFrameworkCore does not support yet. Compare the keys instead.";
 
     public const string LeftJoinKeyless =
         "The entity type '{0}' has no key, so a left join can't tell whether it is missing.";

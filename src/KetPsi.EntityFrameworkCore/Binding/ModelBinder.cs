@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using KetPsi.EntityFrameworkCore.Filters;
+using KetPsi.EntityFrameworkCore.Infrastructure;
 using KetPsi.EntityFrameworkCore.Infrastructure.Templates;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -31,10 +32,15 @@ internal static class ModelBinder
     private static BoundEntity Bind(IModel model, Type clrType)
     {
         // FindEntityType(Type) carries trimming annotations that a runtime Type cannot satisfy.
-        // An owned collection's type is named after its owner's navigation; it is found by its CLR type when only one
-        // owner has it.
+        // An owned type in a table of its own is named after its owner's navigation; it is found by its CLR type when
+        // only one owner has it in a table of its own. Owned types in their owners' rows are read with them.
         var entityType = model.GetEntityTypes().FirstOrDefault(e => e.ClrType == clrType && !e.HasSharedClrType)
-            ?? (model.GetEntityTypes().Where(e => e.ClrType == clrType && e.IsOwned()).ToList() is [var owned] ? owned : null)
+            ?? (model.GetEntityTypes().Where(e => e.ClrType == clrType && e.IsOwned() && IsOwnedInOwnTable(e.FindOwnership()!.PrincipalToDependent!)).ToList() switch
+            {
+                [var owned] => owned,
+                [] => null,
+                var several => throw new NotSupportedException(Format(ExceptionMessages.OwnedTypeInSeveralTables, clrType, string.Join(", ", several.Select(static e => e.Name)))),
+            })
             ?? throw new InvalidOperationException(Format(ExceptionMessages.EntityNotInModel, clrType));
         return Bind(entityType);
     }
@@ -55,9 +61,9 @@ internal static class ModelBinder
             _ => HierarchyStrategy.Tph,
         };
 
-        // An owned type is read through its owner, as EF Core queries it: an owned collection in a table of its own is
-        // loaded with it, an owned type in the owner's row is part of the owner's.
-        if (entityType.IsOwned() && !IsOwnedCollection(entityType.FindOwnership()!.PrincipalToDependent!))
+        // An owned type is read through its owner, as EF Core queries it: an owned type in a table of its own is loaded
+        // with it, an owned type in the owner's row is part of the owner's.
+        if (entityType.IsOwned() && !IsOwnedInOwnTable(entityType.FindOwnership()!.PrincipalToDependent!))
         {
             throw new NotSupportedException(Format(ExceptionMessages.OwnedEntityNotSupported, clrType));
         }
@@ -66,6 +72,8 @@ internal static class ModelBinder
         // An entity mapped to SQL, a table-valued function or a view is read from it, as EF Core queries it.
         var byTable = strategy != HierarchyStrategy.Tph;
         var (table, schema, storeObject, source, isView) = QuerySource(entityType, byTable);
+        var functionWithParameters = entityType.GetFunctionName() is { } mappedFunction
+            && entityType.Model.FindDbFunction(mappedFunction) is { Parameters.Count: > 0 } ? mappedFunction : null;
 
         // The entity's properties, inherited ones included, then those of the types derived from it, whose columns its
         // rows can have; a property of two sibling types can have a column of its own each, such as Dog_Color. With a
@@ -90,29 +98,62 @@ internal static class ModelBinder
             });
         }
 
-        // Complex types and owned types in the entity's table are columns of its row, named with their path.
+        // Complex types and owned types in the entity's table are columns of its row, named with their path; so are
+        // those of the types derived from it, which only their rows have. With a table per type or per concrete type,
+        // they are columns of the table of the type that declares them, or of each concrete type's table.
         var nested = new List<BoundNested>();
-        foreach (var complex in entityType.GetComplexProperties().Where(static c => !c.IsCollection && !IsMappedToJson(c.ComplexType)))
+        var nestedTypes = new Dictionary<BoundNested, Type>(ReferenceEqualityComparer.Instance);
+        var nestedOwners = new Dictionary<BoundNested, IEntityType>(ReferenceEqualityComparer.Instance);
+        foreach (var type in new[] { entityType }.Concat(entityType.GetDerivedTypes()))
         {
-            nested.Add(BindComplex(complex, prefix: "", storeObject, clrType, table));
+            var complexes = type == entityType ? type.GetComplexProperties() : type.GetDeclaredComplexProperties();
+            foreach (var complex in complexes.Where(static c => !c.IsCollection && !IsMappedToJson(c.ComplexType)))
+            {
+                var owner = (IEntityType)complex.DeclaringType.ContainingEntityType;
+                var (ownerTable, ownerSchema, ownerStore) = byTable ? TableOfMember(entityType, owner) : (table, schema, storeObject);
+                AddNested(BindComplex(complex, prefix: "", ownerStore, clrType, ownerTable), type.ClrType, owner);
+            }
+
+            var navigations = type == entityType ? type.GetNavigations() : type.GetDeclaredNavigations();
+            foreach (var owned in navigations.Where(static n => n.TargetEntityType.IsOwned() && !IsOwnedInOwnTable(n) && !IsMappedToJson(n.TargetEntityType)))
+            {
+                var (ownerTable, ownerSchema, ownerStore) = byTable ? TableOfMember(entityType, owned.DeclaringEntityType) : (table, schema, storeObject);
+                AddNested(BindOwned(owned, prefix: "", ownerStore, clrType, ownerTable, ownerSchema), type.ClrType, owned.DeclaringEntityType);
+            }
         }
 
-        foreach (var owned in entityType.GetNavigations()
-            .Where(static n => n.TargetEntityType.IsOwned() && !IsOwnedCollection(n) && !IsMappedToJson(n.TargetEntityType)))
+        void AddNested(BoundNested bound, Type declaringType, IEntityType owner)
         {
-            nested.Add(BindOwned(owned, prefix: "", storeObject, clrType, table, schema));
+            // Sibling types' objects of the same name would be columns of the same names.
+            if (nested.Any(n => n.Path == bound.Path))
+            {
+                throw new NotSupportedException(Format(ExceptionMessages.HierarchyNestedNameAmbiguous, clrType, bound.Path));
+            }
+
+            // In the derived table of a table per type, each column needs a name of its own.
+            if (byTable && bound.AllProperties.Any(p => !aliases.Add(p.ColumnName)))
+            {
+                throw new NotSupportedException(Format(ExceptionMessages.HierarchyNestedNameAmbiguous, clrType, bound.Path));
+            }
+
+            nested.Add(bound);
+            nestedTypes.Add(bound, declaringType);
+            nestedOwners.Add(bound, owner);
         }
 
         // Owned types and complex types stored as JSON in a column of the row.
         var json = new List<BoundJson>();
+        var members = new List<(BoundProperty Property, IEntityType Owner)>();
         foreach (var owned in entityType.GetNavigations().Where(static n => n.TargetEntityType.IsOwned() && IsMappedToJson(n.TargetEntityType)))
         {
             json.Add(BindJsonOwned(owned, prefix: "", jsonPath: "$", container: null));
+            members.Add((json[^1].Container, owned.DeclaringEntityType));
         }
 
         foreach (var complex in entityType.GetComplexProperties().Where(static c => c.IsCollection || IsMappedToJson(c.ComplexType)))
         {
             json.Add(BindJsonComplex(complex, prefix: "", jsonPath: "$", container: null));
+            members.Add((json[^1].Container, (IEntityType)complex.DeclaringType.ContainingEntityType));
         }
 
         // A primitive collection, such as List<string>, is a JSON array of values in its column, read by the generated
@@ -149,17 +190,21 @@ internal static class ModelBinder
         BoundHierarchy? hierarchy = null;
         if (byTable)
         {
-            if (nested.Count > 0 || json.Count > 0)
+            // The columns of complex, owned and JSON members, in the tables of the types that declare them; a JSON
+            // column needs a name of its own in the derived table of a table per type.
+            if (members.Any(m => !aliases.Add(m.Property.ColumnName)))
             {
                 throw new NotSupportedException(Format(ExceptionMessages.HierarchyNestedNotSupported, clrType));
             }
 
-            hierarchy = BindTableHierarchy(entityType, strategy, bound, Alias(aliases, "Discriminator"));
+            var nestedMembers = nested.SelectMany(n => n.AllProperties.Select(p => (p, nestedOwners[n]))).ToList();
+            members.InsertRange(0, nestedMembers);
+            hierarchy = BindTableHierarchy(entityType, strategy, bound, Alias(aliases, "Discriminator"), members, nestedMembers.Count);
             properties = [.. properties, hierarchy.Discriminator];
         }
         else if (isHierarchy)
         {
-            hierarchy = BindHierarchy(entityType, bound, nested);
+            hierarchy = BindHierarchy(entityType, bound, nested, nestedTypes);
         }
 
         return new BoundEntity(
@@ -169,9 +214,10 @@ internal static class ModelBinder
             properties,
             GetPrimaryKey(entityType, properties),
             GetFilterKeys(entityType.GetRootType()),
-            [.. entityType.GetNavigations().Where(static n => !n.TargetEntityType.IsOwned() || IsOwnedCollection(n)).Select(navigation => BindNavigation(navigation, bound, derived: false)),
-                .. entityType.GetDerivedTypes().SelectMany(static t => t.GetDeclaredNavigations()).Select(navigation => BindNavigation(navigation, bound, derived: true))],
-            [.. entityType.GetSkipNavigations().Select(navigation => BindSkipNavigation(navigation, properties))],
+            [.. entityType.GetNavigations().Where(static n => !n.TargetEntityType.IsOwned() || IsOwnedInOwnTable(n)).Select(navigation => BindNavigation(navigation, bound, derived: false)),
+                .. entityType.GetDerivedTypes().SelectMany(static t => t.GetDeclaredNavigations()).Where(static n => !n.TargetEntityType.IsOwned() || IsOwnedInOwnTable(n)).Select(navigation => BindNavigation(navigation, bound, derived: true))],
+            [.. entityType.GetSkipNavigations().Select(navigation => BindSkipNavigation(navigation, properties, derived: false)),
+                .. entityType.GetDerivedTypes().SelectMany(static t => t.GetDeclaredSkipNavigations()).Select(navigation => BindSkipNavigation(navigation, properties, derived: true))],
             [.. entityType.GetForeignKeys().Concat(entityType.GetDerivedTypes().SelectMany(static t => t.GetDeclaredForeignKeys()))
                 .Where(static fk => fk.PrincipalKey.IsPrimaryKey() && (fk.DependentToPrincipal ?? fk.PrincipalToDependent) is not null)
                 .Select(fk => BindForeignKey(fk, bound))],
@@ -180,7 +226,8 @@ internal static class ModelBinder
             isOwned: entityType.IsOwned(),
             json: json,
             source: source,
-            isView: isView);
+            isView: isView,
+            functionWithParameters: functionWithParameters);
     }
 
     /// <summary>
@@ -197,15 +244,13 @@ internal static class ModelBinder
 
         if (entityType.GetFunctionName() is { } functionName)
         {
-            // A function with parameters is queried through FromExpression, which only EF Core can run.
-            var function = entityType.Model.FindDbFunction(functionName);
-            if (function is null || function.Parameters.Count > 0)
-            {
-                throw new NotSupportedException(Format(ExceptionMessages.FunctionWithParameters, entityType.ClrType, functionName));
-            }
-
+            // A function with parameters is read only from a query that starts at its method on the context, which
+            // passes its arguments; its source is never selected from.
+            var function = entityType.Model.FindDbFunction(functionName)
+                ?? throw new NotSupportedException(Format(ExceptionMessages.FunctionWithParameters, entityType.ClrType, functionName));
             var name = "[" + (function.Schema ?? "dbo").Replace("]", "]]", StringComparison.Ordinal) + "].["
-                + function.Name.Replace("]", "]]", StringComparison.Ordinal) + "]()";
+                + function.Name.Replace("]", "]]", StringComparison.Ordinal) + "]"
+                + (function.Parameters.Count == 0 ? "()" : "");
             return (function.Name, function.Schema, StoreObjectIdentifier.DbFunction(functionName), name, false);
         }
 
@@ -237,12 +282,13 @@ internal static class ModelBinder
         var location = prefix.Length == 0 ? "$" : jsonPath + "." + JsonName(owned, navigation.Name);
         var key = owned.FindPrimaryKey()!.Properties;
         var foreignKey = navigation.ForeignKey;
-        var members = owned.GetProperties()
-            .Where(static p => !p.IsPrimaryKey())
-            .Select(p => JsonMember(p, navigation.IsCollection ? p.Name : path + "." + p.Name, (navigation.IsCollection ? "$" : location) + "." + JsonName(p, p.Name), container))
-            .ToArray();
+        RegisterJsonNames(owned);
 
-        // A collection's elements are read on their own; what is nested in an element is not queried yet.
+        // A collection's elements are read on their own, the objects nested in an element as members of it named with
+        // their path, such as Device.Name; nested collections are not queried yet.
+        var members = navigation.IsCollection
+            ? ElementMembers(owned, "", "$", container).ToArray()
+            : [.. owned.GetProperties().Where(static p => !p.IsPrimaryKey()).Select(p => JsonMember(p, path + "." + p.Name, location + "." + JsonName(p, p.Name), container))];
         var children = navigation.IsCollection
             ? []
             : owned.GetNavigations().Where(static n => n.TargetEntityType.IsOwned()).Select(n => BindJsonOwned(n, path + ".", location, container)).ToArray();
@@ -257,7 +303,10 @@ internal static class ModelBinder
             members,
             children,
             [.. foreignKey.Properties.Select((p, i) => (p.Name, foreignKey.PrincipalKey.Properties[i].Name))],
-            navigation.IsCollection ? key.Single(k => !foreignKey.Properties.Contains(k)).Name : null);
+            navigation.IsCollection ? key.Single(k => !foreignKey.Properties.Contains(k)).Name : null,
+            navigation.IsCollection
+                ? [.. owned.GetNavigations().Where(static n => n.TargetEntityType.IsOwned()).Select(n => BindJsonOwned(n, "", "$", container))]
+                : null);
     }
 
     /// <summary>A complex type or complex collection stored as JSON, and the complex types nested in it.</summary>
@@ -273,9 +322,10 @@ internal static class ModelBinder
             typeof(string),
             IsShadow: false);
         var location = prefix.Length == 0 ? "$" : jsonPath + "." + JsonName(type, complex.Name);
-        var members = type.GetProperties()
-            .Select(p => JsonMember(p, complex.IsCollection ? p.Name : path + "." + p.Name, (complex.IsCollection ? "$" : location) + "." + JsonName(p, p.Name), container))
-            .ToArray();
+        RegisterJsonNames(type);
+        var members = complex.IsCollection
+            ? ElementMembers(type, "", "$", container).ToArray()
+            : [.. type.GetProperties().Select(p => JsonMember(p, path + "." + p.Name, location + "." + JsonName(p, p.Name), container))];
         var children = complex.IsCollection
             ? []
             : type.GetComplexProperties().Select(c => BindJsonComplex(c, path + ".", location, container)).ToArray();
@@ -333,13 +383,53 @@ internal static class ModelBinder
             Converter(property),
             jsonPath);
 
+    /// <summary>
+    /// The scalar properties of an element of an owned collection stored as JSON, and those of the owned objects nested
+    /// in it, named with their path in the element and read at their place in it.
+    /// </summary>
+    private static IEnumerable<BoundProperty> ElementMembers(IEntityType owned, string prefix, string jsonPath, BoundProperty container)
+        => owned.GetProperties()
+            .Where(static p => !p.IsPrimaryKey())
+            .Select(p => JsonMember(p, prefix + p.Name, jsonPath + "." + JsonName(p, p.Name), container))
+            .Concat(owned.GetNavigations()
+                .Where(static n => n is { IsCollection: false, TargetEntityType: var target } && target.IsOwned())
+                .SelectMany(n =>
+                {
+                    RegisterJsonNames(n.TargetEntityType);
+                    return ElementMembers(n.TargetEntityType, prefix + n.Name + ".", jsonPath + "." + JsonName(n.TargetEntityType, n.Name), container);
+                }));
+
+    /// <summary>The scalar properties of an element of a complex collection stored as JSON, and those of the complex objects nested in it.</summary>
+    private static IEnumerable<BoundProperty> ElementMembers(IComplexType type, string prefix, string jsonPath, BoundProperty container)
+        => type.GetProperties()
+            .Select(p => JsonMember(p, prefix + p.Name, jsonPath + "." + JsonName(p, p.Name), container))
+            .Concat(type.GetComplexProperties()
+                .Where(static c => !c.IsCollection)
+                .SelectMany(c =>
+                {
+                    RegisterJsonNames(c.ComplexType);
+                    return ElementMembers(c.ComplexType, prefix + c.Name + ".", jsonPath + "." + JsonName(c.ComplexType, c.Name), container);
+                }));
+
+    // The names an owned type's properties and nested objects have in its JSON documents, which the generated readers look up.
+    private static void RegisterJsonNames(IEntityType owned)
+        => JsonNames.Register(owned.ClrType, owned.GetProperties().Where(static p => !p.IsShadowProperty()).Select(static p => (JsonName(p, p.Name), p.Name))
+            .Concat(owned.GetNavigations().Where(static n => n.TargetEntityType.IsOwned()).Select(static n => (JsonName(n.TargetEntityType, n.Name), n.Name))));
+
+    private static void RegisterJsonNames(IComplexType type)
+        => JsonNames.Register(type.ClrType, type.GetProperties().Select(static p => (JsonName(p, p.Name), p.Name))
+            .Concat(type.GetComplexProperties().Select(static c => (JsonName(c.ComplexType, c.Name), c.Name))));
+
     // The name a property or a nested object has in the JSON document.
     private static string JsonName(Microsoft.EntityFrameworkCore.Infrastructure.IReadOnlyAnnotatable annotatable, string name)
         => annotatable.FindAnnotation(RelationalAnnotationNames.JsonPropertyName)?.Value as string ?? name;
 
-    /// <summary>An owned collection in a table of its own (<c>OwnsMany</c> without <c>ToJson</c>), which loads with its owner.</summary>
-    private static bool IsOwnedCollection(INavigation navigation)
-        => navigation is { IsCollection: true, TargetEntityType: var owned }
+    /// <summary>
+    /// An owned type in a table of its own (<c>OwnsMany</c> without <c>ToJson</c>, or <c>OwnsOne</c> with <c>ToTable</c>),
+    /// which loads with its owner, joined by the owner's key, as EF Core loads it.
+    /// </summary>
+    private static bool IsOwnedInOwnTable(INavigation navigation)
+        => navigation is { TargetEntityType: var owned }
             && owned.IsOwned()
             && !IsMappedToJson(owned)
             && (owned.GetTableName() != navigation.DeclaringEntityType.GetTableName() || owned.GetSchema() != navigation.DeclaringEntityType.GetSchema());
@@ -404,7 +494,8 @@ internal static class ModelBinder
     /// their rows: for a derived type, its own value and those of the types derived from it; for the root, only when its
     /// discriminator mapping is not complete.
     /// </summary>
-    private static BoundHierarchy BindHierarchy(IEntityType entityType, Dictionary<IProperty, BoundProperty> bound, List<BoundNested> nested)
+    private static BoundHierarchy BindHierarchy(
+        IEntityType entityType, Dictionary<IProperty, BoundProperty> bound, List<BoundNested> nested, Dictionary<BoundNested, Type> nestedTypes)
     {
         var root = entityType.GetRootType();
         var discriminator = entityType.FindDiscriminatorProperty()
@@ -414,7 +505,8 @@ internal static class ModelBinder
             .Select(t => new BoundConcreteType(
                 t.ClrType,
                 t.GetDiscriminatorValue(),
-                t.GetProperties().Select(p => bound[p]).Concat(nested.SelectMany(static n => n.AllProperties))
+                t.GetProperties().Select(p => bound[p])
+                    .Concat(nested.Where(n => nestedTypes[n].IsAssignableFrom(t.ClrType)).SelectMany(static n => n.AllProperties))
                     .ToDictionary(static p => p.Name, StringComparer.Ordinal)))
             .ToArray();
 
@@ -440,14 +532,23 @@ internal static class ModelBinder
     /// types, which a row of such a type has too. Table-per-concrete-type unions the tables of its concrete types, each
     /// with every column of its type.
     /// </remarks>
-    private static BoundHierarchy BindTableHierarchy(IEntityType entityType, HierarchyStrategy strategy, Dictionary<IProperty, BoundProperty> bound, string discriminatorColumn)
+    private static BoundHierarchy BindTableHierarchy(
+        IEntityType entityType,
+        HierarchyStrategy strategy,
+        Dictionary<IProperty, BoundProperty> bound,
+        string discriminatorColumn,
+        IReadOnlyList<(BoundProperty Property, IEntityType Owner)> members,
+        int nestedCount)
     {
+        // Each type's properties, those of its complex and owned members included, as a table-per-hierarchy type's are.
         var types = entityType.GetDerivedTypesInclusive()
             .Where(static t => !t.ClrType.IsAbstract)
             .Select(t => new BoundConcreteType(
                 t.ClrType,
                 t.GetDiscriminatorValue(),
-                t.GetProperties().Select(p => bound[p]).ToDictionary(static p => p.Name, StringComparer.Ordinal)))
+                t.GetProperties().Select(p => bound[p])
+                    .Concat(members.Take(nestedCount).Where(m => m.Owner.IsAssignableFrom(t)).Select(static m => m.Property))
+                    .ToDictionary(static p => p.Name, StringComparer.Ordinal)))
             .ToArray();
         var discriminator = new BoundProperty(
             BoundHierarchy.ComputedDiscriminatorName, discriminatorColumn, "nvarchar(max)", IsNullable: true, typeof(string), IsShadow: false);
@@ -463,7 +564,9 @@ internal static class ModelBinder
                 isRequired,
                 type.ClrType.IsAbstract ? null : type.GetDiscriminatorValue(),
                 [.. key.Select(k => k.GetColumnName(storeObject)!)],
-                [.. properties.Select(p => (bound[p], p.GetColumnName(storeObject)!))]);
+                [.. properties.Select(p => (bound[p], p.GetColumnName(storeObject)!)),
+                    .. members.Where(m => strategy == HierarchyStrategy.Tpt ? m.Owner == type : m.Owner.IsAssignableFrom(type))
+                        .Select(static m => (m.Property, m.Property.ColumnName))]);
         }
 
         IReadOnlyList<BoundTable> tables;
@@ -486,6 +589,18 @@ internal static class ModelBinder
         }
 
         return new BoundHierarchy(entityType.GetRootType().ClrType, discriminator, types, Filter: null, strategy, tables);
+    }
+
+    /// <summary>
+    /// The table of a complex or owned member that <paramref name="owner"/> declares: its own table for table-per-type,
+    /// or the first concrete type's with it for table-per-concrete-type, whose tables all name its columns alike.
+    /// </summary>
+    private static (string Table, string? Schema, StoreObjectIdentifier StoreObject) TableOfMember(IEntityType entityType, IEntityType owner)
+    {
+        var type = owner.GetTableName() is not null
+            ? owner
+            : entityType.GetDerivedTypesInclusive().First(t => t.GetTableName() is not null && owner.IsAssignableFrom(t));
+        return (type.GetTableName()!, type.GetSchema(), StoreObjectIdentifier.Table(type.GetTableName()!, type.GetSchema()));
     }
 
     // The type whose table has the property's column: for table-per-type the type that declares it, for
@@ -539,10 +654,11 @@ internal static class ModelBinder
             [.. sourceKey.Select(key => bound[key])],
             [.. targetKey.Select(static key => key.Name)],
             DeclaringClrType: derived ? navigation.DeclaringEntityType.ClrType : null,
-            IsOwned: navigation.TargetEntityType.IsOwned());
+            IsOwned: navigation.TargetEntityType.IsOwned(),
+            IsAutoIncluded: navigation.IsEagerLoaded && !foreignKey.IsOwnership);
     }
 
-    private static BoundSkipNavigation BindSkipNavigation(ISkipNavigation navigation, BoundProperty[] properties)
+    private static BoundSkipNavigation BindSkipNavigation(ISkipNavigation navigation, BoundProperty[] properties, bool derived)
     {
         // The join entity's foreign key to this entity, and its other one, to the target.
         var toSource = navigation.ForeignKey;
@@ -557,7 +673,9 @@ internal static class ModelBinder
             [.. toTarget.PrincipalKey.Properties.Select(static key => key.Name)],
             Bind(navigation.JoinEntityType),
             navigation.JoinEntityType.Name,
-            navigation.Inverse?.Name);
+            navigation.Inverse?.Name,
+            derived ? navigation.DeclaringEntityType.ClrType : null,
+            navigation.IsEagerLoaded);
     }
 
     // In key order, which is the order EF Core's identity map expects key values in. Keyless types have none.

@@ -275,7 +275,7 @@ internal static class QueryRunner
         var context = query.Context;
         var bind = Binder(context);
         var entity = RootEntity(bind, query.Root);
-        if (IncludeTree.FromChain(entity, query.Tail, bind) is not { } includes)
+        if (IncludeTree.FromChain(entity, query.Tail, bind, InvalidPathReporter(query.Context), autoIncludes: true) is not { } includes)
         {
             return null;
         }
@@ -340,7 +340,7 @@ internal static class QueryRunner
         var entity = RootEntity(bind, RootOf(tail));
         var dialect = SqlDialects.Resolve(context.Database.ProviderName);
         var statement = SqlBuilder.BuildDelete(
-            entity, tail, dialect, IncludeTree.FromChain(entity, tail, bind), FiltersFor(context, tail), bind, deletedPath);
+            entity, tail, dialect, IncludeTree.FromChain(entity, tail, bind, InvalidPathReporter(context)), FiltersFor(context, tail), bind, deletedPath);
         return (dialect, statement);
     }
 
@@ -355,7 +355,7 @@ internal static class QueryRunner
         var entity = RootEntity(bind, RootOf(tail));
         var dialect = SqlDialects.Resolve(context.Database.ProviderName);
         var statement = SqlBuilder.BuildUpdate(
-            entity, tail, dialect, IncludeTree.FromChain(entity, tail, bind), FiltersFor(context, tail), setters, bind);
+            entity, tail, dialect, IncludeTree.FromChain(entity, tail, bind, InvalidPathReporter(context)), FiltersFor(context, tail), setters, bind);
         return (dialect, statement);
     }
 
@@ -375,6 +375,13 @@ internal static class QueryRunner
             context.GetService<IDiagnosticsLogger<DbLoggerCategory.Query>>().NavigationBaseIncludeIgnored(found);
         }
     };
+
+    /// <summary>
+    /// Reports a name of a string include path that is no navigation through EF Core's own logger, as EF Core reports it:
+    /// its <c>InvalidIncludePathError</c> warning, which throws unless the context configures it otherwise.
+    /// </summary>
+    internal static Action<string, string> InvalidPathReporter(DbContext context) => (path, name) =>
+        context.GetService<IDiagnosticsLogger<DbLoggerCategory.Query>>().InvalidIncludePathError(path, name);
 
     /// <summary>The root's entity: bound against the model, or the result columns of <c>Database.SqlQuery</c>.</summary>
     internal static BoundEntity RootEntity(Func<Type, BoundEntity> bind, RootNode root) => root.Unmapped ?? bind(root.EntityType);

@@ -42,7 +42,8 @@ var page = await db.Blogs
 - `Where`, `WhereIf`, `OrderBy`, `OrderByDescending`, `ThenBy`, `ThenByDescending`, `Skip`, `Take`.
 - `AsTracking()`, `AsTracking(behavior)`, `AsNoTracking()`, `AsNoTrackingWithIdentityResolution()`,
   `IgnoreQueryFilters()` (EF Core 10 and later also `IgnoreQueryFilters(["name"])`).
-- `Include(x => x.Navigation)`, `ThenInclude(x => x.Navigation)`, `AsSplitQuery()`, `AsSingleQuery()` (see Include below).
+- `Include(x => x.Navigation)`, `ThenInclude(x => x.Navigation)`, `AsSplitQuery()`, `AsSingleQuery()`,
+  `IgnoreAutoIncludes()` (see Include below).
 - `Select(x => ...)`, then `Skip`, `Take`, `Distinct`, aggregates and the terminals below, with a predicate when it
   reads the projection's entity and column members (see Projections below).
 - `FromSql($"...")`, `FromSqlInterpolated($"...")` and `FromSqlRaw("...", args)` on a `DbSet`, with any operator after
@@ -93,12 +94,18 @@ var page = await db.Blogs
   read the query in reverse order and take the first row (`TOP(1) ... ORDER BY ... DESC`). Without an ordering they
   throw EF Core's `InvalidOperationException` ("must have a deterministic sort order") when they run; an ordering before
   `Distinct` doesn't count, because distinct rows have no order.
+- `ElementAt(n)`, `ElementAtOrDefault(n)` and their `Async` versions, on the entities or after a `Select`, read the row
+  at an index as EF Core does: the first row after `Skip(n)`, with `OFFSET` and `FETCH NEXT`. `ElementAt` past the end
+  throws `InvalidOperationException`, and `ElementAtOrDefault` returns the default.
 - Aggregates: `Sum`, `Average`, `Min`, `Max` and their `Async` versions, with a selector that reads one property
   (`Sum(o => o.Total)`, `Max(p => p.Blog.Name)`) or after a `Select` of one property (`Select(o => o.Total).Sum()`).
   The SQL and the empty-set behavior are EF Core's: `Sum` of no rows is 0, a nullable or reference result is null, and
   `Min`, `Max` or `Average` of no rows into a non-nullable value type throws.
 
-**Not supported yet** (build error): `TagWith`, `AsAsyncEnumerable`.
+- Tags: `TagWith("text")` and `TagWithCallSite()`, anywhere in the query (after a `Select` too), write `-- text`
+  comment lines before the statement, once each and in order, as EF Core does; they tag `ExecuteUpdate` and
+  `ExecuteDelete` statements too.
+- `AsAsyncEnumerable()` on a set, a query or a projection streams the rows for `await foreach`, as EF Core does.
 
 Other `System.Linq.Enumerable` methods (`AsEnumerable`, `ToDictionary`, `ToHashSet`, ...) are rejected directly
 on a `DbSet`, but after any KetPsi operator they run the query and finish in memory:
@@ -146,7 +153,10 @@ on a `DbSet`, but after any KetPsi operator they run the query and finish in mem
     (`OrderByDescending(b => b.Posts.Count)`, `OrderBy(b => b.Posts.Any())`), with paging too.
   - Many-to-many navigations (`p.Tags`) join the join entity to the target, with both their query filters, whether
     the join entity is a class of the model (`UsingEntity<PostTag>(...)`) or the `Dictionary<string, object>` EF Core
-    maps without one.
+    maps without one. A derived type's many-to-many navigation works through a cast (`v is Car ? ((Car)v).Drivers.Count : 0`).
+  - A set of the context works the same way, with a condition that relates it to the row:
+    `db.Posts.Count(p => p.BlogId == b.Id)`, `db.Posts.Any(p => p.BlogId == b.Id && p.Title == t)`,
+    `db.Posts.Where(p => ...).Max(p => (int?)p.Rating)`, through `AsNoTracking()` too. The set's query filters apply.
 - `list.Contains(b.Property)` for arrays and lists (one JSON parameter, `OPENJSON` on SQL Server).
 - A value that doesn't read the row is computed in C# when the query runs and sent as one parameter, as EF Core
   does: `p.Quantity > min + 1`, `p.Sku == new Sku(12)`, `p.CreatedAt > day.AddDays(1)`, `p.Id == ids[0]`,
@@ -175,7 +185,7 @@ on a `DbSet`, but after any KetPsi operator they run the query and finish in mem
     truncated to a whole number, as EF Core's `DATEADD` does: `AddDays(1.5)` adds one day.
   - `DateTime.Now`, `UtcNow` and `Today` are the database's clock (`GETDATE()`), as in EF Core, not the app's.
   - `EF.Functions.DateDiffYear`, `DateDiffMonth`, `DateDiffWeek`, `DateDiffDay`, `DateDiffHour`, `DateDiffMinute`,
-    `DateDiffSecond` and `DateDiffMillisecond`.
+    `DateDiffSecond`, `DateDiffMillisecond`, `DateDiffMicrosecond` and `DateDiffNanosecond`.
   - `Math.Abs`, `Round(x)` and `Round(x, decimals)` (halves away from zero, as SQL rounds them), `Truncate`, `Floor`,
     `Ceiling`, `Pow`, `Sqrt`, `Log`, `Log10`, `Exp`, `Sign`, `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan` and
     `Atan2`, and `decimal.Round`, `Floor`, `Ceiling` and `Truncate`.
@@ -184,20 +194,25 @@ on a `DbSet`, but after any KetPsi operator they run the query and finish in mem
   - The SQL Server functions of `EF.Functions`: `DateFromParts`, `DateTimeFromParts`, `DateTime2FromParts`,
     `DateTimeOffsetFromParts`, `SmallDateTimeFromParts`, `TimeFromParts` (the precision written as a constant, as SQL
     Server takes it), `DataLength`, `IsDate`, `IsNumeric`, `Collate(value, "Latin1_General_CS_AS")` (a constant
-    collation name), `Random()`, `AtTimeZone`, and the full-text `Contains` and `FreeText`, with a language term or not
-    (they need a full-text index, as in EF Core).
+    collation name), `Random()`, `AtTimeZone`, `PatIndex(pattern, value)`, and the full-text `Contains` and
+    `FreeText`, with a language term or not (they need a full-text index, as in EF Core).
+  - `EF.Functions.VectorDistance("cosine", x.Embedding, probe)` (EF Core 10 and later, SQL Server 2025) of a
+    `SqlVector<float>` property mapped to a `vector(n)` column, in filters, orderings and projections:
+    `VECTOR_DISTANCE(N'cosine', ...)`, the metric (`cosine`, `euclidean` or `dot`) written as a constant, as EF
+    Core writes it. The vector property is read like any column.
+  - `EF.Functions.Greatest(a, b, ...)` and `Least(...)` are `GREATEST` and `LEAST` with EF Core 11, which translates
+    them; EF Core 9 and 10 throw for them, and KetPsi reports KP2004 there.
   - Not translated, as in EF Core (KP2003): `DayOfWeek`, `Ticks`, `AddTicks`, `new DateTime(...)` of the row's values,
     subtracting dates, `Math.Log(x, base)`, `MidpointRounding` overloads and `MathF`. A `new DateTime(2026, 1, 3)` that
     reads no column is a value, as anywhere else.
-- Not translatable: comparing a navigation with anything but `null` (KP2002); `StringComparison` overloads,
+- Not translatable: comparing a navigation with another navigation (KP2002), or with a value as a whole (`p.Blog == blog`,
+  `NotSupportedException` when the query runs; compare the keys); `StringComparison` overloads,
   `ToUpperInvariant`, `Trim(chars)`, `PadLeft`, the indexer `Name[0]`, `ToString()` of enums, dates and decimals, and
-  other methods (KP2003); the other `EF.Functions`, such as `DateDiffMicrosecond` (KP2004); other collection queries, such as
+  other methods (KP2003); the other `EF.Functions` (KP2004); other collection queries, such as
   `Distinct()`, `First()`, `Take()` or `Contains(entity)` on a collection, an aggregate of a subquery
-  (`b.Posts.Sum(p => p.Comments.Count())`), and collections after a `Select`, a `Join` or `GroupBy`, in query
-  filters, or of an outer row inside a collection's condition (KP2005); `<<` and `>>`, and concatenating anything but strings and integers, which C# formats
+  (`b.Posts.Sum(p => p.Comments.Count())`), and collections after a `Select`, a `Join` or `GroupBy`, or of an outer
+  row inside a collection's condition (KP2005); `<<` and `>>`, and concatenating anything but strings and integers, which C# formats
   differently from SQL (KP2001).
-- Navigations are not supported yet inside the expressions on groups' count predicates (KP2002), such as
-  `g.Count(p => p.Blog.IsActive)`.
 - Null semantics follow C#: `!(b.Views > 10)` keeps rows with null `Views`; two nullable properties are equal when
   both are null; arithmetic with a null is null; a null string concatenates as an empty one. SQL Server's own rules
   still apply where EF Core has them too: string comparisons follow the column's collation (usually case-insensitive),
@@ -262,9 +277,20 @@ var blogs = await db.Blogs
   apply per parent, and the children come in the filter's order. With tracking, children the context already tracks
   stay in the collection, as EF Core's fix-up leaves them. The same filter on one navigation twice is fine; two
   different ones throw EF Core's "Only one unique filter per navigation is allowed".
-- Not supported (KP1002): other operators in an include (`Distinct`, `Where` after `Take`), chains in one lambda
-  (`Include(p => p.Blog.Owner)`, use `ThenInclude`), and string paths (`Include("Posts")`).
+- Chains in one lambda include every navigation on the way, as EF Core does: `Include(c => c.Post.Blog.Author)`,
+  through casts (`Include(c => ((Dog)c.Pet).Shelter)`), ending in a collection, filtered at its end
+  (`Include(c => c.Post.Blog.Posts.Where(...))`), and followed by `ThenInclude` from the last navigation.
+- String paths (`Include("Posts.Comments")`, constant or a variable) are resolved when the query runs, navigations of
+  derived types by name too (`Include("Toy")`). A name that is no navigation is EF Core's
+  `InvalidIncludePathError` warning, an error by default, configurable in `ConfigureWarnings`.
+- Not supported (KP1002): other operators in a filtered include (`Distinct`, `Where` after `Take`), and member access
+  after a collection (`Include(b => b.Posts.Select(p => p.Comments))`, which EF Core rejects too).
 - `Where` and `OrderBy` through a navigation share the join with an included reference on the same path.
+- Navigations configured with `AutoInclude()` in the model are included by every query of the entity, wherever it is
+  read: the queried entity, `Find`, an included entity and an entity a projection reads (`Select(m => m.Club)`).
+  `IgnoreAutoIncludes()` on the query turns them off; `ExecuteDelete` and `ExecuteUpdate` include none. Navigations
+  that auto-include each other in a cycle throw EF Core's "Cycle detected while auto-including navigations", unless
+  the query calls `IgnoreAutoIncludes()`.
 
 ## Projections
 
@@ -314,6 +340,8 @@ var rows = await db.Posts
     related rows gets an empty one. `b.Posts` of an `ICollection<T>` navigation is a `HashSet<T>`, as in EF Core.
   - Projected entities and elements are tracked or identity-resolved as the query asks: a tracked
     `new { b, b.Posts }` also fills `b.Posts`.
+  - A set of the context is a collection too when its first `Where` matches its keys with the queried entity's,
+    loaded by them as a navigation is: `db.Posts.Where(p => p.BlogId == b.Id).OrderBy(p => p.Title).Select(p => p.Title).ToList()`.
   - Not supported yet (KP2009): `Skip`, `Take`, `Distinct`, `First` and other operators inside the collection,
     lambdas that read the projected row (`b.Posts.Where(p => p.Rating > b.MinRating)`), collections inside a
     collection's `Select`, and an ordered collection without `ToList()` or `ToArray()`. Many-to-many navigations work
@@ -432,7 +460,7 @@ var rows = await db.Blogs
 - `GroupJoin`'s result selector pairs the outer row with its group (`(b, posts) => new { b, posts }`); `SelectMany`'s
   result selector is a projection of the row and the joined entity, which is null for an outer row without a match.
 - A missing row reads as EF Core reads it: `(int?)p!.Id` and `p!.Title` are null, `p == null` tests its key, and a
-  non-nullable member (`p!.Views`) throws "Nullable object must have a value".
+  non-nullable member (`p!.Views`) throws what `Nullable<T>.Value` throws.
 - After it: `Where` (`x.p == null` finds the outer rows without a match), orderings (`ThenBy(x => x.Post)` of a
   `(int?)` member too), further joins, paging, aggregates and terminals.
 - .NET 10's `LeftJoin(inner, outerKey, innerKey, (b, p) => ...)` is the same left join, on EF Core 10 and later.
@@ -441,9 +469,15 @@ var rows = await db.Blogs
   filters apply before the join, so they only decide which outer rows match. EF Core 10 applies the outer query's
   filters after the join, which drops the inner rows without a match; KetPsi doesn't. The outer query must be a
   filtered `DbSet` (`Where`, `WhereIf`, the tracking operators, `IgnoreQueryFilters`), else KP2012.
-- Not supported: a `GroupJoin` whose groups are used directly (`Select(x => x.posts.Count())`), `SelectMany` reading
-  anything but the group (`x.posts.Where(...)`), and an inner `Where` through a navigation (KP2012 at build time, or
-  `NotSupportedException`).
+- A `GroupJoin` of the queried entity whose result selector reads its group through counts, aggregates, tests or
+  collections is a `Select`, as in EF Core: `(b, posts) => new { b.Id, Count = posts.Count(), Any = posts.Any(),
+  Max = posts.Max(p => (int?)p.Id), Titles = posts.Select(p => p.Title).ToList(), Posts = posts.ToList() }`. The
+  group is the inner query's rows whose keys match the row's (a correlated subquery, or a collection loaded by key);
+  the inner query's `Where` applies to aggregates, and a collection of the group needs a whole set. Operators after
+  it read the projection's columns, as after a `Select`.
+- Not supported: `SelectMany` reading anything but the group (`x.posts.Where(...)`), a `GroupJoin` after a
+  projection or a join that uses its groups directly, and an inner `Where` through a navigation (KP2012 at build
+  time, or `NotSupportedException`).
 
 ### SelectMany
 
@@ -466,8 +500,11 @@ var grid = await db.Blogs.SelectMany(b => db.Tags, (b, t) => new { b.Id, Tag = t
   that order, then optionally `DefaultIfEmpty()`, on a navigation (many-to-many ones too) or a set. Each outer row gets
   its own first rows, as with EF Core's `ROW_NUMBER()` partitions; KetPsi applies a derived table to each outer row
   (`CROSS APPLY`, `OUTER APPLY` with `DefaultIfEmpty()`).
-- Not supported (KP2012): a correlated `Where` when the row is not the queried entity itself (after a `Select` or a
-  join), other operators on the collection or out of order (`Take(2).OrderBy(...)`), a collection that is not a
+- After a `Select` or a join, a correlated `Where` reads the row's columns and entities:
+  `db.Blogs.Select(b => new { b.Id, b.Name }).SelectMany(x => db.Posts.Where(p => p.BlogId == x.Id), ...)` and
+  `...Join(...).SelectMany(x => db.Comments.Where(c => c.PostId == x.p.Id), ...)`, with orderings after it.
+- Not supported (KP2012): a correlated `Where` that reads a computed member of the row, other operators on the
+  collection or out of order (`Take(2).OrderBy(...)`), a collection that is not a
   navigation or a set (`new[] { ... }`), and the indexed overload. Over a many-to-many navigation (`p => p.Tags`) it
   joins the join table and then the targets; with `DefaultIfEmpty()` and no paging it throws `NotSupportedException`.
 
@@ -491,20 +528,35 @@ var stats = await db.Posts
   computed key read into a non-nullable type throws, as in EF Core. A type test (`a => a is Cat`) is a key too. A
   constant key (`o => 1`, or a captured variable) and one that reads a collection (`b => b.Posts.Count()`,
   `x => x.Tags.Count`), which SQL Server can't group by itself, are computed in a derived table first and grouped by
-  its column, as EF Core does. Enum or converted computed keys and entity keys are KP2010, and so are
-  `ValueTuple.Create` keys, which EF Core cannot translate either. The groups of a computed key can be returned too: each
-  row reads its key as it is grouped by.
+  its column, as EF Core does. A computed key can be an enum (`b => b.Rating > 3 ? Status.Published : Status.Draft`),
+  and one that selects a converted column stores its constants as the column does
+  (`t => t.IsOpen ? t.Priority : Priority.Low`). `ValueTuple.Create` keys are KP2010, as EF Core cannot translate them
+  either. The groups of a computed key can be returned too: each row reads its key as it is grouped by.
+- An entity through reference navigations (`p => p.Blog`) or a complex type (`c => c.Balance`, `c => c.Home.Country`)
+  is a key too, grouped by each of its columns as EF Core groups it: read its members (`g.Key.Name`,
+  `g.Key.Currency`), not the key as a whole (KP2011). The groups themselves can be returned
+  (`db.Posts.GroupBy(p => p.Blog).ToList()`): each row reads the key as a projection reads the entity or the complex
+  value, tracked and identity-resolved as EF Core tracks it, and a group starts where its columns change.
 - `GroupBy` right after a `Select` of the entity query groups the entities with the `Select` as their element selector,
   as EF Core does: `Select(o => new { o.CategoryId, o.Price }).GroupBy(x => x.CategoryId).Select(g => new { g.Key,
   Max = g.Max(x => x.Price) })`. The key reads the members the `Select` selects as properties (or computes from them);
-  the aggregates read those members. An element selector on such a `GroupBy` is KP2010 (select the elements in the
-  `Select`), and an operator between the `Select` and the `GroupBy` is KP1007.
+  the aggregates read those members. `Where` and orderings between the `Select` and the `GroupBy` read its members
+  too: the conditions filter the entities first, and the orderings are dropped, as in EF Core. An element selector on
+  such a `GroupBy` reads those members (`Select(p => new { p.BlogId, p.Id }).GroupBy(x => x.BlogId, x => x.Id)`); one
+  that computes from them is KP2010.
 - Group values: `g.Key` and its members, `g.Count()`, `g.LongCount()`, `g.Count(predicate)` and
-  `g.Where(predicate).Count()` (`COUNT(CASE WHEN ...)`), `g.Sum/Average/Min/Max(x => x.Property)` and of a value
+  `g.Where(predicate).Count()` (`COUNT(CASE WHEN ...)`, whose predicate can read through references and compare with
+  the key, computed keys too (`GroupBy(b => b.Rating % 3)` then `g.Count(b => b.Rating - 1 == g.Key)`, the key's
+  expression computed for the row), unless the key captures a variable: `g.Count(p => p.Blog.IsActive)`,
+  `g.Count(p => p.Id > g.Key * 100)`), `g.Sum/Average/Min/Max(x => x.Property)` and of a value
   computed from the element (`g.Sum(x => x.Price * x.Quantity)`, `g.Max(x => x.Name.Length)`) or read through its
   references (`g.Max(p => p.Blog.Rating)`, joined with `LEFT JOIN` so the group keeps rows without one, as EF Core's
-  correlated subquery does), and
-  `g.Select(x => x.Property).Distinct().Count()` (`COUNT(DISTINCT ...)`). With an element selector that reads one
+  correlated subquery does) or a collection of it (`g.Sum(p => p.Comments.Count)`, computed in a derived table first,
+  which SQL Server needs to aggregate it, as EF Core does), and
+  `g.Select(x => x.Property).Distinct().Count()` (`COUNT(DISTINCT ...)`), and the statistics of `EF.Functions`:
+  `StandardDeviationSample`, `StandardDeviationPopulation`, `VarianceSample` and `VariancePopulation` of `g` with an
+  element selector or of `g.Select(x => x.Price)` (`STDEV`, `STDEVP`, `VAR`, `VARP`, a `double?`, as EF Core reads
+  them). With an element selector that reads one
   property, `g.Sum()`, `g.Max()` and the rest work without a selector. The SQL is EF Core's.
 - A `Select` on the groups can compute in C# from those values (`g.Key + "!"`, `g.Count() * 2`), as projections do.
   EF Core 10 computes some of these in SQL instead: `g.Key + "!"` on an enum key gives `"0!"` there and `"Draft!"`
@@ -520,14 +572,23 @@ var stats = await db.Posts
   the groups, they can only be selected from (KP1008). As in EF Core, a null in a nullable value-type key (`int?`)
   throws what `Nullable<T>.Value` throws when the groups are returned directly; a `Select` on the groups reads
   the null key.
-- A `Select` on the groups can read their rows: `g.ToList()`, `g.ToArray()`, `g.First()`, `g.FirstOrDefault()`, after
-  `Where`, `OrderBy`/`ThenBy` and one `Select` on the group (`g.OrderBy(x => x.Price).Select(x => x.Name).First()`).
-  They load with one more statement over the grouped rows, matched to the groups by key, as EF Core joins them: the
-  rows come in the given order, then the entity's key; `First` reads only the first row of each group, so only it is
-  tracked; and the group of a null key gets no rows, as EF Core's join gives it none. Not with an element selector.
-- Not supported yet (KP2011): other uses of the group's rows (`g.Last()`, `g.Skip(1)`), and count predicates that
-  compare with the key. An aggregate of a collection of the element
-  (`g.Sum(b => b.Posts.Count())`) is KP2003. Operators other than the ones above on the groups are KP1008.
+- A `Select` on the groups can read their rows: `g.ToList()`, `g.ToArray()`, `g.First()`, `g.FirstOrDefault()`,
+  `g.Last()`, `g.LastOrDefault()`, `g.ElementAt(n)` and `g.ElementAtOrDefault(n)`, after `Where`, `OrderBy`/`ThenBy`,
+  one `Select`, `Skip` and `Take` on the group (`g.OrderBy(x => x.Price).Select(x => x.Name).Last()`,
+  `g.OrderBy(x => x.Id).Skip(1).Take(2).ToList()`). They load with one more statement over the grouped rows, matched
+  to the groups by key, as EF Core joins them: the rows come in the given order, then the entity's key; only the rows
+  the paging keeps are read and tracked; `Last` needs an ordering, which it reverses; and the group of a null key gets
+  no rows, as EF Core's join gives it none. With an element selector, the rows are its elements, filtered, ordered
+  and selected by the element or its members, as `Where` and `Select` after a `Select` read a projection's members
+  (`GroupBy(p => p.BlogId, p => p.Title)...g.Where(t => t != "x").OrderBy(t => t).ToList()`,
+  `GroupBy(p => p.BlogId, p => new { p.Id, p.Title })...g.OrderBy(x => x.Id).Select(x => x.Title).ToList()`). An
+  element selector that computes a value is ordered and paged, not filtered or selected (KP2009).
+- A member of the row `First`, `Last` or `ElementAt` reads, `g.OrderBy(p => p.Id).First().Title` or
+  `g.First().Blog.Name`, is read as that column alone, as EF Core reads it: the entity is neither loaded nor tracked.
+  When the row isn't there (`FirstOrDefault` after a `Where`), a reference-type or nullable member is null, and a
+  non-nullable value-type member throws what `Nullable<T>.Value` throws, as EF Core does.
+- Not supported yet (KP2011): a count predicate that compares with a computed key that captures a variable
+  (`GroupBy(b => b.Rating + offset)`). Operators other than the ones above on the groups are KP1008.
 
 ## Tracking
 
@@ -581,13 +642,21 @@ use(count.Value, posts.Value, blog.Value);
 ## Entities and model
 
 - Supported property types: `bool`, `byte`, `short`, `int`, `long`, `float`, `double`, `decimal`, `string`,
-  `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`, `Guid`, `byte[]`, enums, and their nullable forms.
+  `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`, `Guid`, `byte[]`, enums, and their nullable forms;
+  `Uri`, `IPAddress` and `PhysicalAddress`, which EF Core converts by itself; and any struct or class with a
+  converter.
 - Value converters work as in EF Core, under Native AOT too: `HasConversion` on a property, `HaveConversion` in
   `ConfigureConventions`, built-in converters such as `HasConversion<string>()` on an enum, and custom ones. Values
   sent to SQL are converted (a converted enum compares as `[State] = @p0` with `'Closed'`, a bool stored as `'Y'`/`'N'`
   as `= 'Y'`), and columns are converted back when read. Structs of your own, such as strongly typed keys
   (`readonly record struct BlogId(int Value)`), need a converter, as EF Core requires; they work as keys, foreign
   keys, in `Include`, `Find`, `Join`, `GroupBy`, `Contains` and projections.
+- A class with a converter (`Property(x => x.Contact).HasConversion(e => e.Address, v => new Email(v))` or
+  `Properties<Email>().HaveConversion<EmailConverter>()`) is a column, not a navigation: it is read, compared
+  (`t.Contact == email`), ordered and projected like a converted struct. The generator finds the converter in the
+  project's model configuration; a model in a referenced project names its converted classes for the projects that
+  query it (the generator writes `[assembly: KetPsiConvertedType(typeof(Email))]` there, so that project needs the
+  KetPsi package too).
 - Comparisons and ordering on a converted column use the stored values, as in EF Core: an enum stored as a string
   orders by name, and `Score > 9` on an `int` stored as text compares text. Members of a converted value
   (`b.Id.Value == 1`) can't be translated, as in EF Core (KP2003); compare the whole value (`b.Id == id`).
@@ -603,8 +672,11 @@ use(count.Value, posts.Value, blog.Value);
   table-per-hierarchy for every query, type tests included: KetPsi reads them through a derived table with a computed
   discriminator. Writes follow EF Core: `ExecuteUpdate` may set properties of one table only (TPT: the entity's or a
   base type's table; TPC: a leaf type), `ExecuteDelete` works only on a TPC leaf type, and `FromSql` on such a
-  hierarchy throws. Complex, owned and JSON members and primitive collections in these hierarchies throw
-  `NotSupportedException` when first queried.
+  hierarchy throws. Complex types, owned types in the row and primitive collections work in these hierarchies too,
+  on the base or on a derived type, as columns of the table of the type that declares them (each concrete type's
+  table, for table-per-concrete-type), loaded, filtered, ordered, projected and tracked as in a table-per-hierarchy
+  mapping. EF Core 11 queries them; EF Core 9 and 10 throw for them. JSON columns can't be in such a hierarchy, as EF
+  Core rejects them there.
 - Type tests read the discriminator, as in EF Core: `a is Cat`, `!(a is Cat)`, `a.GetType() == typeof(Dog)` (that type
   only), `OfType<Cat>()` on a query or on a collection navigation (`k.Animals.OfType<Cat>().Any(...)`), and
   `EF.Property<string>(a, "Discriminator")` (`EF.Property` works for any property, shadow ones included, in predicates
@@ -630,6 +702,11 @@ use(count.Value, posts.Value, blog.Value);
   EF Core's "owned entities cannot be tracked without their owner"; use `AsNoTracking()`.
   - A tracking query of complex members (`Select(c => c.Home)`) tracks nothing, as on EF Core 10 and later; EF Core 9
     tracks the whole owner.
+- An owned object in a table of its own (`OwnsOne(...).ToTable(...)`) loads with its owner as EF Core loads it,
+  joined with `LEFT JOIN` on the owner's key in the same statement, without an `Include`. Filter, order, project and
+  `ExecuteUpdate` through it (`s.Office!.Floor > 1`, `SetProperty(s => s.Office!.Floor, 7)`); it is missing when it
+  has no row (`s.Office == null`). One type owned by several owners works when at most one of them maps it to a table
+  of its own; several such owners throw `NotSupportedException`.
 - Owned collections in a table of their own (`OwnsMany` without `ToJson`) load with their owner wherever it is read,
   as in EF Core, without an `Include`: one more statement per query by the owners' keys, ordered by key. In
   conditions (`c.Phones.Any(...)`, `Count`), projections (`c.Phones.Where(...).Select(p => p.Number).ToList()`) and
@@ -644,26 +721,53 @@ use(count.Value, posts.Value, blog.Value);
   Tracking queries track owned JSON objects and elements as EF Core does (keyed by the owner, elements numbered from
   1). A JSON object projected on its own works without tracking (`Select(c => c.Prefs)`); with tracking an owned one
   throws EF Core 10's message (EF Core 9 words it differently).
+  - An element is read by index as EF Core reads it, with `JSON_VALUE` and the index in the path:
+    `c.Visits[0].Pages > 3`, `c.Visits[i].Pages` (a captured index), `c.Visits.ElementAt(0).Pages`,
+    `c.Prefs!.Alerts[0].On`, in conditions, orderings and projections. A missing element is null: a projection of a
+    non-nullable value then throws, as in EF Core; cast it (`(int?)c.Visits[0].Pages`). The index must not read the
+    row.
+  - A JSON collection is projected filtered, ordered and selected as EF Core reads it
+    (`c.Visits.Where(v => v.Pages > 1).OrderBy(v => v.At).Select(v => v.Pages).ToList()`, the elements themselves
+    without tracking): its elements load with one more statement over `OPENJSON`, matched to their owners by key,
+    in their stored order unless ordered.
+  - Objects nested in collection elements (`OwnsOne` inside a `ToJson()` `OwnsMany`, complex types inside a complex
+    collection) are read, tracked and queried: `c.Visits.Any(v => v.Device!.Name == "phone")`,
+    `c.Visits[0].Device!.Name`. Collections nested in collection elements are read, not queried.
+  - Names given with `HasJsonPropertyName` are read and queried as the model names them.
 - Primitive collections (`List<string>`, `int[]`), which EF Core stores as JSON arrays, are read by generated code
   and queried with `OPENJSON` as in EF Core: `c.Tags.Contains(tag)`, `c.Scores.Any(s => s > 5)`,
   `c.Tags.Any(t => list.Contains(t))`, `c.Tags.Count`, `c.Scores.Length`, `Count(predicate)`, and `Sum`, `Average`,
-  `Min`, `Max` of the values (`c.Scores.Max()`, `c.Scores.Where(s => s > 3).Sum()`). Not supported yet: indexing
-  (`c.Scores[0]`) and projecting a filtered primitive collection.
+  `Min`, `Max` of the values (`c.Scores.Max()`, `c.Scores.Where(s => s > 3).Sum()`), indexing (`c.Scores[0]`,
+  `c.Labels[i]`), and filtered or ordered projections (`c.Labels.Where(l => l != tag).ToList()`,
+  `c.Scores.OrderBy(s => s).ToArray()`), as EF Core translates them.
   - `ExecuteUpdate` sets a member of a complex type stored as JSON with `JSON_MODIFY` (EF Core 10 and later), the
     members of one document in one assignment; a member of an owned type stored as JSON throws, as EF Core can't
     update it either.
-  - Not supported yet: indexing a JSON collection (`c.Visits[0]`), projecting a filtered JSON collection
-    (`c.Visits.Where(...).Select(...).ToList()`), querying objects nested in JSON collection elements, and custom
-    JSON property names (`HasJsonPropertyName`) when reading.
-  - Not supported yet: a whole complex struct as a projected value (`Select(c => c.Balance)`; select its members),
-    aggregates of complex members inside `GroupBy` (`g.Sum(c => c.Balance.Amount)`, KP2011), complex equality
-    (`c.Home == address`, KP2002), and complex types of derived types of a hierarchy.
+  - A whole complex value is projected as EF Core reads it, structs too (`Select(c => c.Balance)`,
+    `new { c.Id, c.Balance }`); a mutable struct stored in one column through a value converter is still read from
+    its column.
+  - Complex equality compares every column, as EF Core does: `c.Home == home`, `c.Home.Country == new Country { ... }`,
+    `c.Balance.Equals(money)` are true when every member is equal; `!=` when one differs. The value must not read the
+    row (a captured variable or a `new` with an object initializer). Comparing a navigation to an entity as a whole
+    throws `NotSupportedException`; compare its key.
+  - Aggregates of complex members inside `GroupBy` work (`g.Sum(c => c.Balance.Amount)`).
+  - Complex and owned types of derived types in a table-per-hierarchy mapping (`Car.Engine` on `Vehicle`) are columns
+    of the hierarchy's table, read for the rows of that type and queried through the derived set (`db.Cars`) or a cast
+    (`((Car)v).Engine.Power`). Two sibling types with a complex or owned property of the same name throw
+    `NotSupportedException`.
 - Entities not mapped to a table are read as EF Core reads them: from the view of `ToView` (keyless or not; it wins
   over a table mapped too), the SQL of `ToSqlQuery` (a derived table), and the parameterless table-valued function of
-  `ToFunction` (`[dbo].[Fn]()`); a function with parameters, queried through `FromExpression`, is not supported.
+  `ToFunction` (`[dbo].[Fn]()`).
+- A table-valued function with parameters is queried through its method on the context, as EF Core maps it with
+  `HasDbFunction`: `public IQueryable<Gadget> GadgetsOver(int min) => FromExpression(() => GadgetsOver(min));`, then
+  `db.GadgetsOver(5).Where(...)`. The call becomes `SELECT * FROM [dbo].[GadgetsOver](@p0)` in a derived table, each
+  argument a parameter, and any operator, tracking and the entity's query filters compose over it, as over `FromSql`.
+  A method of a context in another assembly, whose body the generator can't read, is intercepted when it returns
+  `IQueryable<T>`, and runs as it is when the model maps no function to it. An entity mapped only to such a function
+  can't be read any other way: a set of it throws `NotSupportedException`, as EF Core can't query it either.
   `ExecuteUpdate` and `ExecuteDelete` can't write SQL or a function, as EF Core can't, nor a view from EF Core 10 on,
   as EF Core 10 rejects it (EF Core 9 writes through it, and so does KetPsi there).
-- Not supported yet: converters on class types other than `string` and `byte[]`, on a non-generic
+- Not supported yet: converters on collection types (a `List<string>` stored as one string), on a non-generic
   `Property("Name")`, and in `DefaultTypeMapping` for `SqlQuery` (KP3002). `SqlQuery<T>` applies no
   converters, so a result or property only a converter can store is KP1004.
 - Query filters (`HasQueryFilter`) are translated at build time with the same predicate rules (KP3005 otherwise) and
@@ -671,6 +775,8 @@ use(count.Value, posts.Value, blog.Value);
   are fine. A filter can read through reference navigations (`p => !p.Blog.IsDeleted`, `a => a.Category == null ||
   a.Category.Name != "x"`), as EF Core expands them: the related row, with its own filters, is read by key, so a
   missing or filtered-out optional one reads null, and a required one drops the row, as EF Core's inner join does.
+  A filter can read a collection too (`c => c.Members.Any(m => m.IsActive)`, `b => b.Posts.Count > 0`), as a
+  correlated subquery, with the related entity's own filters.
   Collections in a filter (`b => b.Posts.Any()`) are not supported yet (KP2005); filters that read each other through
   navigations without end throw, as EF Core rejects the cycle.
 
@@ -707,11 +813,11 @@ use(count.Value, posts.Value, blog.Value);
 | KP0011 | Write the query as one expression from the `DbSet` to its terminal so EF Core can run it, or make it translatable |
 | KP0012 | Remove `KetPsiEfCoreFallback` from a Native AOT project, or don't publish it with `PublishAot` |
 | KP1001 | Rewrite without the operator, or load and finish in memory after `ToList()` |
-| KP1002 | Include one navigation per lambda, chain with `ThenInclude`; filter with `Where`, then `OrderBy`/`ThenBy`, then `Skip`/`Take` |
+| KP1002 | Chain references with `.` and continue after a collection with `ThenInclude`; filter with `Where`, then `OrderBy`/`ThenBy`, then `Skip`/`Take` |
 | KP1004 | Make the `SqlQuery<T>` result a scalar, or a class or record of column properties without navigations, constructible by generated code |
 | KP1005 | Write the lambda inline at the call |
 | KP1006 | Use the plain overload (no comparer, no index, no default value) |
-| KP1007 | Filter and order before `Select`; after it use `Skip`, `Take`, `Distinct` (no computed members), aggregates of one property, and terminals, plus `Where`, `OrderBy`, `Select`, `Join`, `ExecuteUpdate`, `ExecuteDelete` (of a projected entity) and terminals with a predicate that read its entity and column members before any paging (after a `Select` on groups, `Where` and `OrderBy` on keys and aggregates); `GroupBy` right after the `Select` |
+| KP1007 | Filter and order before `Select`; after it use `Skip`, `Take`, `Distinct` (no computed members), aggregates of one property, and terminals, plus `Where`, `OrderBy`, `Select`, `Join`, `ExecuteUpdate`, `ExecuteDelete` (of a projected entity) and terminals with a predicate that read its entity and column members before any paging (after a `Select` on groups, `Where` and `OrderBy` on keys and aggregates); `GroupBy` after the `Select`, or after `Where` and orderings on its members |
 | KP1008 | On groups use `Where`, `OrderBy`/`ThenBy`, `Select`, `Count`, `LongCount`, `Any`, `ToList`, `ToArray`; select the key and aggregates to page or take the first |
 | KP1009 | Rewrite the query expression with methods: `where` is `Where`, `orderby` is `OrderBy`/`ThenBy`, `select` is `Select` |
 | KP2001–KP2005 | Simplify the predicate to comparisons, arithmetic and the supported string methods on properties (or ones through reference navigations) and values; use `EF.Functions.Like` for patterns; query related collections with `Any`, `All`, counts and aggregates on the entity query |
@@ -719,9 +825,9 @@ use(count.Value, posts.Value, blog.Value);
 | KP2007 | Move the value into a local variable before the query, or make what it calls accessible to the assembly |
 | KP2008 | Order by a property, or a value computed from properties with operators, `?:` and `??` |
 | KP2009 | Keep projected collections to `Where`, `OrderBy`/`ThenBy` and one `Select`, ending in `ToList()` or `ToArray()`, without reading the projected row; avoid instance methods in projections; aggregate one property; make projected types accessible |
-| KP2010 | Group by properties, ones through reference navigations, values, constants or type tests computed from the row, values that read a collection, or an anonymous type of them |
-| KP2011 | Read groups through `g.Key`, aggregates of values of the grouped entity, and their rows with `Where`, `OrderBy`, `Select`, then `ToList`, `ToArray`, `First` or `FirstOrDefault` |
+| KP2010 | Group by properties, ones through reference navigations, entities, complex types, values, constants or type tests computed from the row, values that read a collection, or an anonymous type of them |
+| KP2011 | Read groups through `g.Key` and its members, aggregates of values of the grouped entity, and their rows with `Where`, `OrderBy`, `Select`, `Skip`, `Take`, then `ToList`, `ToArray`, `First`, `Last`, `ElementAt` or their `OrDefault` forms |
 | KP2012 | Join a filtered `DbSet` on properties: properties or navigations on the outer side, the inner entity's own properties on the inner side; `RightJoin` on a filtered `DbSet`; a collection with `Where`, `OrderBy`, `ThenBy`, `Skip`, `Take` in that order |
 | KP2013 | Set a mapped property of the updated entity or of an entity it references in `ExecuteUpdate` (`p => p.Title`, `p => p.Blog.Name`; after `Select`, `x => x.p.Title`), with a value the database can compute |
-| KP3001–KP3004 | Change the mapping to a supported type and shape; for KP3002, convert a struct, `string` or `byte[]` property, configured with the generic `Property(x => x.Name)` or `Properties<T>()` |
+| KP3001–KP3004 | Change the mapping to a supported type and shape; for KP3002, convert a property of anything but a collection, configured with the generic `Property(x => x.Name)` or `Properties<T>()` |
 | KP3005 | Make the query filter a translatable predicate |

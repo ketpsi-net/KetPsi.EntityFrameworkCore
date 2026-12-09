@@ -53,6 +53,9 @@ internal sealed class SqlBuilder
     // The builder of the statement a subquery belongs to, which owns the aliases and parameters.
     private readonly SqlBuilder? _outer;
     private readonly List<QueryParameter> _parameters = [];
+
+    // The query's tags, written before the statement.
+    private readonly List<string> _tags = [];
     private readonly List<EntitySegment> _segments = [];
     private readonly List<CollectionLoad> _collections = [];
     private readonly List<int> _roots = [];
@@ -73,6 +76,13 @@ internal sealed class SqlBuilder
 
     // While an aggregate of a group is rendered, navigations are joined with LEFT JOIN, required ones included.
     private bool _leftJoinsOnly;
+
+    // The nodes of the chain being applied, which a GroupBy looks ahead in for the aggregates of its groups.
+    private List<QueryNode>? _chain;
+
+    // The aggregates whose selector reads a subquery, which SQL Server can't aggregate: each selector's column in the
+    // derived table the rows are grouped from, as EF Core computes it, and its type.
+    private Dictionary<GroupValue, (SqlColumn Column, Type ClrType)>? _precomputed;
 
     // How deep the filters read through navigations, which filters that read each other would make endless.
     private const int MaxThroughDepth = 16;
@@ -160,10 +170,10 @@ internal sealed class SqlBuilder
         {
             var byName = builder._readsFirstColumn ? null : entity.Properties.Select(static p => p.ColumnName).ToList();
             var converted = builder._readsFirstColumn ? null : Converted(entity.Properties.Select(static p => p.Converter is null ? null : p));
-            return new SqlStatement(builder._rootSql!, builder._parameters, byName, converted);
+            return new SqlStatement(builder.Tagged(builder._rootSql!), builder._parameters, byName, converted);
         }
 
-        var commandText = builder.Finish(terminal, rowLimit, aggregate);
+        var commandText = builder.Tagged(builder.Finish(terminal, rowLimit, aggregate));
         return new SqlStatement(commandText, builder._parameters, ConvertedColumns: builder._converted);
     }
 
@@ -203,7 +213,7 @@ internal sealed class SqlBuilder
         var builder = new SqlBuilder(entity, dialect, filtersFor(entity), filtersFor, bindEntity, includes);
         builder.ApplyChain(tail);
 
-        var commandText = builder.FinishRows(rowLimit);
+        var commandText = builder.Tagged(builder.FinishRows(rowLimit));
         return builder.ToIncludeStatement(commandText);
     }
 
@@ -322,7 +332,7 @@ internal sealed class SqlBuilder
         var builder = new SqlBuilder(entity, dialect, filtersFor(entity), filtersFor, bindEntity, includes);
         builder.ApplyChain(tail);
 
-        return new SqlStatement(builder.FinishUpdate(setters), builder._parameters);
+        return new SqlStatement(builder.Tagged(builder.FinishUpdate(setters)), builder._parameters);
     }
 
     /// <summary>
@@ -361,10 +371,43 @@ internal sealed class SqlBuilder
         var builder = new SqlBuilder(entity, dialect, filtersFor(entity), filtersFor, bindEntity, includes);
         builder.ApplyChain(tail);
 
-        return new SqlStatement(builder.FinishDelete(deletedPath), builder._parameters);
+        return new SqlStatement(builder.Tagged(builder.FinishDelete(deletedPath)), builder._parameters);
     }
 
     private static IReadOnlyList<ResolvedQueryFilter> NoFilters(BoundEntity entity) => [];
+
+    // Each tag once, in the order the query added them, as EF Core keeps them.
+    private void AddTag(string tag)
+    {
+        if (!Statement._tags.Contains(tag))
+        {
+            Statement._tags.Add(tag);
+        }
+    }
+
+    /// <summary>
+    /// The statement after the query's tags, as EF Core writes them: each line of each tag as a <c>--</c> comment, then
+    /// an empty line.
+    /// </summary>
+    private string Tagged(string commandText)
+    {
+        if (_tags.Count == 0)
+        {
+            return commandText;
+        }
+
+        var text = new StringBuilder();
+        foreach (var tag in _tags)
+        {
+            using var reader = new StringReader(tag);
+            while (reader.ReadLine() is { } line)
+            {
+                text.Append("-- ").Append(line).Append('\n');
+            }
+        }
+
+        return text.Append('\n').Append(commandText).ToString();
+    }
 
     /// <summary>
     /// Applies the chain's nodes, after reserving the names of the DbParameters that FromSql was given anywhere in it,
@@ -378,9 +421,18 @@ internal sealed class SqlBuilder
             _givenParameterNames.Add(name.TrimStart('@'));
         }
 
-        foreach (var node in nodes)
+        var chain = _chain;
+        _chain = nodes;
+        try
         {
-            Apply(node);
+            foreach (var node in nodes)
+            {
+                Apply(node);
+            }
+        }
+        finally
+        {
+            _chain = chain;
         }
 
         // A query filter composes over the SQL too, as in EF Core.
@@ -458,7 +510,7 @@ internal sealed class SqlBuilder
 
     private void Apply(QueryNode node)
     {
-        _composed |= node is not (RootNode or TrackingNode or IgnoreQueryFiltersNode or ProjectionNode { ReadsTheSqlColumns: true });
+        _composed |= node is not (RootNode or TrackingNode or IgnoreQueryFiltersNode or IgnoreAutoIncludesNode or TagNode or ProjectionNode { ReadsTheSqlColumns: true });
         switch (node)
         {
             case RootNode root:
@@ -537,11 +589,14 @@ internal sealed class SqlBuilder
                     ? ComputedKey(computed, group.KeySlots)
                     : ResolveKey(path)).ToList();
 
-                // SQL Server can't group by a constant or a subquery, such as a collection's count: EF Core computes the
-                // keys in a derived table first, and groups by its columns.
-                if (group.KeyValues?.Any(static v => v is not null && !ReadsTheRow(v)) == true || groupKeys.Exists(static k => IsSubquery(k.Column)))
+                // SQL Server can't group by a constant or a subquery, such as a collection's count, nor aggregate a
+                // subquery: EF Core computes the keys and the aggregated values in a derived table first, and groups by
+                // its columns.
+                var aggregated = SubqueryAggregates(group);
+                if (group.KeyValues?.Any(static v => v is not null && !ReadsTheRow(v)) == true || groupKeys.Exists(static k => IsSubquery(k.Column))
+                    || aggregated.Count > 0)
                 {
-                    groupKeys = KeysOfDerivedTable(groupKeys);
+                    groupKeys = KeysOfDerivedTable(groupKeys, aggregated);
                 }
 
                 State.Keys = groupKeys;
@@ -582,9 +637,12 @@ internal sealed class SqlBuilder
                 }
 
                 break;
-            case TrackingNode or IgnoreQueryFiltersNode or IncludeNode:
+            case TrackingNode or IgnoreQueryFiltersNode or IgnoreAutoIncludesNode or IncludeNode:
                 // Tracking doesn't change the SQL, ignored filters were already left out of the resolved filters, and
                 // includes are applied when the rows are read; scalar terminals ignore them, as in EF Core.
+                break;
+            case TagNode tag:
+                AddTag(tag.Tag);
                 break;
             default:
                 throw new UnreachableException(node.GetType().ToString());
@@ -680,7 +738,7 @@ internal sealed class SqlBuilder
         }
 
         var filters = _filtersFor(inner)
-            .Select(filter => RenderPredicate(BindFilter(inner, filter), filter.Values, negated: false, alias))
+            .Select(filter => RenderFilter(inner, filter, alias))
             .ToList();
         if (join.Kind == JoinKind.Cross)
         {
@@ -715,7 +773,10 @@ internal sealed class SqlBuilder
                 case WhereNode where:
                     innerPredicates.Add(RenderEntityPredicate(Outward(Prefixed(where.Predicate, path)), where.Values));
                     break;
-                case TrackingNode or IgnoreQueryFiltersNode:
+                case TrackingNode or IgnoreQueryFiltersNode or IgnoreAutoIncludesNode:
+                    break;
+                case TagNode tag:
+                    AddTag(tag.Tag);
                     break;
                 default:
                     throw new UnreachableException("The inner query of a Join only filters its entity: " + node.GetType());
@@ -780,7 +841,10 @@ internal sealed class SqlBuilder
                 case TakeNode take:
                     limit = AddParameter(take.Count, property: null);
                     break;
-                case TrackingNode or IgnoreQueryFiltersNode:
+                case TrackingNode or IgnoreQueryFiltersNode or IgnoreAutoIncludesNode:
+                    break;
+                case TagNode tag:
+                    AddTag(tag.Tag);
                     break;
                 default:
                     throw new UnreachableException("The inner query of a SelectMany only filters, orders and pages its entity: " + node.GetType());
@@ -809,7 +873,7 @@ internal sealed class SqlBuilder
 
         foreach (var filter in _filtersFor(inner))
         {
-            predicates.Add(RenderPredicate(BindFilter(inner, filter), filter.Values, negated: false, alias));
+            predicates.Add(RenderFilter(inner, filter, alias));
         }
 
         if (predicates.Count > 0)
@@ -874,6 +938,8 @@ internal sealed class SqlBuilder
         NullCheckTemplate nullCheck => new NullCheckTemplate(rename(nullCheck.PropertyName, depth), nullCheck.IsNull),
         InListTemplate inList => new InListTemplate(rename(inList.PropertyName, depth), inList.ValueIndex),
         NotTemplate not => new NotTemplate(Renamed(not.Operand, rename, depth)),
+        ComplexEqualityTemplate complex => new ComplexEqualityTemplate(
+            rename(complex.Path, depth), Renamed(complex.Members, rename, depth), complex.Whole is null ? null : Renamed(complex.Whole, rename, depth)),
         AndTemplate and => new AndTemplate(Renamed(and.Left, rename, depth), Renamed(and.Right, rename, depth)),
         OrTemplate or => new OrTemplate(Renamed(or.Left, rename, depth), Renamed(or.Right, rename, depth)),
         ValueComparisonTemplate comparison => new ValueComparisonTemplate(
@@ -902,6 +968,7 @@ internal sealed class SqlBuilder
         PredicateValueTemplate predicate => new PredicateValueTemplate(Renamed(predicate.Predicate, rename, depth)),
         FunctionValueTemplate function => new FunctionValueTemplate(function.Function, [.. function.Arguments.Select(a => Renamed(a, rename, depth))]),
         CountValueTemplate count => new CountValueTemplate(Renamed(count.Collection, rename, depth), count.IsLong),
+        JsonElementValueTemplate element => new JsonElementValueTemplate(rename(element.CollectionPath, depth), Renamed(element.Index, rename, depth), element.MemberPath),
         CollectionAggregateTemplate aggregate => new CollectionAggregateTemplate(
             Renamed(aggregate.Collection, rename, depth), aggregate.Function, Renamed(aggregate.Selector, rename, depth + 1), aggregate.ValueType),
         _ => throw new UnreachableException(template.GetType().ToString()),
@@ -909,7 +976,9 @@ internal sealed class SqlBuilder
 
     // A collection's path names the row it starts from; its own names are one level in.
     private static CollectionTemplate Renamed(CollectionTemplate collection, Func<string, int, string> rename, int depth)
-        => new(rename(collection.NavigationPath, depth), collection.Predicate is null ? null : Renamed(collection.Predicate, rename, depth + 1));
+        => collection.EntityType is { } set
+            ? new(set, collection.Predicate is null ? null : Renamed(collection.Predicate, rename, depth + 1))
+            : new(rename(collection.NavigationPath, depth), collection.Predicate is null ? null : Renamed(collection.Predicate, rename, depth + 1));
 
     private void EnsureRootComposable()
     {
@@ -942,7 +1011,13 @@ internal sealed class SqlBuilder
     // Server allows; EF Core selects it in a derived table first, which groups the same rows.
     private GroupKey ComputedKey(ValueTemplate template, IReadOnlyList<object?> values)
     {
+        // A value of a converted column is read, and compared, through its converter.
         var value = RenderEntityValue(template, values);
+        if (value.Converted is { } converted)
+        {
+            return new GroupKey(Computed(value.Sql) with { Converted = converted }, converted with { IsNullable = value.IsNullable || value.IsNull });
+        }
+
         var type = value.ClrType ?? typeof(object);
         return new GroupKey(Computed(value.Sql), new BoundProperty(GroupValueName, GroupValueName, StoreTypeOf(type), value.IsNullable || value.IsNull, type, IsShadow: false));
     }
@@ -981,21 +1056,81 @@ internal sealed class SqlBuilder
     /// Selects the rows' columns and the keys in a derived table, which the query then reads from, and returns the
     /// keys as its columns: the grouping of EF Core for keys SQL Server can't group by themselves.
     /// </summary>
-    private List<GroupKey> KeysOfDerivedTable(List<GroupKey> keys)
+    private List<GroupKey> KeysOfDerivedTable(List<GroupKey> keys, List<(GroupValue Value, SqlValue Selector)> aggregated)
     {
         var inner = State;
         List<SqlColumn> selected = [.. _entity.Properties.Select(p => RootColumn(p, inner.Alias))];
         var first = selected.Count;
         selected.AddRange(keys.Select(static k => k.Column with { Name = "Key" }));
+        selected.AddRange(aggregated.Select(static a => new SqlColumn(a.Selector.Sql, "Value", IsComputed: true)));
         var names = UniqueNames(selected);
         var selectList = string.Join(
             ", ", selected.Select((c, i) => names[i] == c.Name && !c.IsComputed && i < first ? c.Sql : c.Sql + " AS " + _dialect.QuoteIdentifier(names[i])));
         var source = "(" + RenderSelect(inner, selectList, includeOrdering: false) + ")";
         _state = new SelectState(source, NextAlias(), isDerived: true);
-        return [.. keys.Select((k, i) => k with
+        SqlColumn Outer(int index, BoundProperty? converted = null)
+            => new(State.Alias + "." + _dialect.QuoteIdentifier(names[index]), names[index], Converted: converted);
+
+        if (aggregated.Count > 0)
         {
-            Column = new SqlColumn(State.Alias + "." + _dialect.QuoteIdentifier(names[first + i]), names[first + i], Converted: k.Column.Converted),
-        })];
+            _precomputed ??= new Dictionary<GroupValue, (SqlColumn, Type)>(ReferenceEqualityComparer.Instance);
+            for (var i = 0; i < aggregated.Count; i++)
+            {
+                _precomputed[aggregated[i].Value] = (Outer(first + keys.Count + i), aggregated[i].Selector.ClrType ?? typeof(object));
+            }
+        }
+
+        return [.. keys.Select((k, i) => k with { Column = Outer(first + i, k.Column.Converted) })];
+    }
+
+    /// <summary>
+    /// The aggregates of the groups that the operators after <paramref name="group"/> read whose selector reads a
+    /// subquery, such as <c>g.Sum(p =&gt; p.Comments.Count)</c>, with the selector's SQL over the grouped rows.
+    /// </summary>
+    private List<(GroupValue Value, SqlValue Selector)> SubqueryAggregates(GroupByNode group)
+    {
+        var aggregated = new List<(GroupValue, SqlValue)>();
+        if (_chain is null)
+        {
+            return aggregated;
+        }
+
+        foreach (var node in _chain.Skip(_chain.IndexOf(group) + 1).TakeWhile(static n => n is not GroupByNode))
+        {
+            IEnumerable<(GroupValue Value, IReadOnlyList<object?> Values)> read = node switch
+            {
+                GroupSelectNode select => select.Values.Select(v => (v, select.PredicateValues)),
+                HavingNode having => having.Operands.Select(v => (v, having.Values)),
+                GroupOrderNode order => [(order.Value, order.Values)],
+                _ => [],
+            };
+
+            foreach (var (value, values) in read)
+            {
+                if (value is not { Kind: GroupValueKind.Aggregate, Selector: { } selector })
+                {
+                    continue;
+                }
+
+                _leftJoinsOnly = true;
+                SqlValue rendered;
+                try
+                {
+                    rendered = RenderEntityValue(selector, values);
+                }
+                finally
+                {
+                    _leftJoinsOnly = false;
+                }
+
+                if (rendered.Sql.Contains("SELECT ", StringComparison.Ordinal))
+                {
+                    aggregated.Add((value, rendered));
+                }
+            }
+        }
+
+        return aggregated;
     }
 
     private GroupKey ResolveKey(string path)
@@ -1029,15 +1164,36 @@ internal sealed class SqlBuilder
 
             case GroupValueKind.Count or GroupValueKind.LongCount:
                 var isLong = value.Kind == GroupValueKind.LongCount;
-                var sql = value.Predicate is { } predicate
-                    ? _dialect.ConditionalCount(RenderPredicate(_entity.BindPredicate(predicate), values, negated: false, State.Alias), isLong)
-                    : _dialect.Count(isLong);
-                return (Computed(sql), CountValue(isLong));
+                if (value.Predicate is not { } predicate)
+                {
+                    return (Computed(_dialect.Count(isLong)), CountValue(isLong));
+                }
+
+                // A navigation the predicate reads through is joined so the group keeps rows without its target.
+                _leftJoinsOnly = true;
+                string condition;
+                try
+                {
+                    condition = RenderEntityPredicate(predicate, values);
+                }
+                finally
+                {
+                    _leftJoinsOnly = false;
+                }
+
+                return (Computed(_dialect.ConditionalCount(condition, isLong)), CountValue(isLong));
 
             case GroupValueKind.DistinctCount:
                 var distinctLong = value.ValueType == AggregateValueType.Int64;
                 var distinct = _dialect.DistinctCount(Column(_entity.GetProperty(value.PropertyName!), State.Alias), distinctLong);
                 return (Computed(distinct), CountValue(distinctLong));
+
+            case GroupValueKind.Aggregate when _precomputed is not null && _precomputed.TryGetValue(value, out var precomputed):
+            {
+                var computedType = precomputed.ClrType;
+                var computed = new BoundProperty(GroupValueName, GroupValueName, StoreTypeOf(computedType), IsNullable: true, computedType, IsShadow: false);
+                return (Computed(_dialect.Aggregate(value.Function, precomputed.Column.Sql, value.ValueType)), AggregateValue(value, computed));
+            }
 
             case GroupValueKind.Aggregate when value.Selector is { } selector:
                 // A navigation an aggregate reads through is joined so the group keeps rows without its target, as the
@@ -1082,6 +1238,7 @@ internal sealed class SqlBuilder
         (string StoreType, Type ClrType) result = (value.Function, value.ValueType) switch
         {
             (AggregateFunction.Min or AggregateFunction.Max, _) => (property.StoreType, property.ClrType),
+            (>= AggregateFunction.StandardDeviationSample, _) => ("float", typeof(double)),
             (AggregateFunction.Average, AggregateValueType.Int32 or AggregateValueType.Int64 or AggregateValueType.Double) => ("float", typeof(double)),
             (_, AggregateValueType.Int32) => ("int", typeof(int)),
             (_, AggregateValueType.Int64) => ("bigint", typeof(long)),
@@ -1091,7 +1248,8 @@ internal sealed class SqlBuilder
             _ => throw new ArgumentOutOfRangeException(nameof(value), value.ValueType, ExceptionMessages.GroupAggregateNeedsNumericType),
         };
 
-        var nullable = value.Function != AggregateFunction.Sum && property.IsNullable;
+        // A statistic of one value is null, of a sample, as SQL Server computes it.
+        var nullable = value.Function >= AggregateFunction.StandardDeviationSample || value.Function != AggregateFunction.Sum && property.IsNullable;
         return new BoundProperty(GroupValueName, GroupValueName, result.StoreType, nullable, result.ClrType, IsShadow: false);
     }
 
@@ -1146,8 +1304,7 @@ internal sealed class SqlBuilder
         // Query filters restrict the entity set itself, so they apply before any operator, like in EF Core.
         foreach (var filter in _filters)
         {
-            var predicate = BindFilter(_entity, filter);
-            _state.Predicates.Add(RenderPredicate(predicate, filter.Values, negated: false, _state.Alias));
+            _state.Predicates.Add(RenderFilter(_entity, filter, _state.Alias));
         }
     }
 
@@ -1611,12 +1768,23 @@ internal sealed class SqlBuilder
             AddEntity(Append(path, branch.Navigation.PathName), branch.Target, segment, branch.Navigation, columns, offsets);
         }
 
-        // Owned collections load with their owner, as EF Core loads them, unless an include already loads them.
+        // Owned types in tables of their own load with their owner, as EF Core loads them, unless an include already
+        // loads them: a reference joined in the same statement, a collection with one of its own.
         foreach (var owned in target.Entity.Navigations)
         {
-            if (owned.IsOwned && owned.IsCollection && !(includes?.Branches.Any(b => ReferenceEquals(b.Navigation, owned)) ?? false))
+            if (!owned.IsOwned || (includes?.Branches.Any(b => ReferenceEquals(b.Navigation, owned)) ?? false))
             {
-                _collections.Add(new CollectionLoad(segment, new IncludeBranch(owned, new IncludeTree(Bind(owned.TargetClrType)))));
+                continue;
+            }
+
+            var ownedTree = new IncludeTree(Bind(owned.TargetClrType));
+            if (owned.IsCollection)
+            {
+                _collections.Add(new CollectionLoad(segment, new IncludeBranch(owned, ownedTree)));
+            }
+            else
+            {
+                AddEntity(Append(path, owned.PathName), ownedTree, segment, owned, columns, offsets);
             }
         }
 
@@ -1696,6 +1864,7 @@ internal sealed class SqlBuilder
         NullCheckTemplate nullCheck => [nullCheck.PropertyName],
         InListTemplate inList => [inList.PropertyName],
         NotTemplate not => TemplateNames(not.Operand),
+        ComplexEqualityTemplate complex => TemplateNames(complex.Members),
         AndTemplate and => TemplateNames(and.Left).Concat(TemplateNames(and.Right)),
         OrTemplate or => TemplateNames(or.Left).Concat(TemplateNames(or.Right)),
         ValueComparisonTemplate comparison => ValueNames(comparison.Left).Concat(ValueNames(comparison.Right)),
@@ -1703,7 +1872,7 @@ internal sealed class SqlBuilder
         StringMatchTemplate match => ValueNames(match.Value).Concat(ValueNames(match.Part)),
         LikeTemplate like => ValueNames(like.Value).Concat(ValueNames(like.Pattern)).Concat(like.Escape is null ? [] : ValueNames(like.Escape)),
         NullOrEmptyTemplate empty => ValueNames(empty.Value),
-        ExistsTemplate exists => [exists.Collection.NavigationPath],
+        ExistsTemplate exists => CollectionNames(exists.Collection),
         DiscriminatorTemplate test => test.PropertyName is null ? [] : [test.PropertyName],
         _ => throw new UnreachableException(template.GetType().ToString()),
     };
@@ -1720,10 +1889,16 @@ internal sealed class SqlBuilder
             .Concat(ValueNames(conditional.WhenTrue)).Concat(ValueNames(conditional.WhenFalse)),
         PredicateValueTemplate predicate => TemplateNames(predicate.Predicate),
         FunctionValueTemplate function => function.Arguments.SelectMany(ValueNames),
-        CountValueTemplate count => [count.Collection.NavigationPath],
-        CollectionAggregateTemplate aggregate => [aggregate.Collection.NavigationPath],
+        CountValueTemplate count => CollectionNames(count.Collection),
+        JsonElementValueTemplate element => ValueNames(element.Index).Append(element.ContainerName ?? element.CollectionPath),
+        CollectionAggregateTemplate aggregate => CollectionNames(aggregate.Collection),
         _ => throw new UnreachableException(template.GetType().ToString()),
     };
+
+    // A collection is read through its navigation path; the rows of a set name no column of the row, so they are
+    // rendered as a subquery too.
+    private static IEnumerable<string> CollectionNames(CollectionTemplate collection)
+        => [collection.EntityType is null ? collection.NavigationPath : CollectionProjection.SetPath];
 
     /// <summary>
     /// Replaces each null check of a reference navigation (<c>x.Blog == null</c>) with null checks of the target's key
@@ -1756,6 +1931,18 @@ internal sealed class SqlBuilder
                     .Select(key => nullCheck.PropertyName + "." + key)
                     .Select(PredicateTemplate (key) => new NullCheckTemplate(key, nullCheck.IsNull))
                     .Aggregate((left, right) => nullCheck.IsNull ? new OrTemplate(left, right) : new AndTemplate(left, right));
+            case ComplexEqualityTemplate complex:
+                // A complex value is its members' columns; an entity would be compared by key.
+                if (NestedAt(complex.Path) is not null || JsonAt(complex.Path) is (_, { IsCollection: false }))
+                {
+                    return ExpandNavigationChecks(complex.Members);
+                }
+
+                // A struct a value converter stores in one column is compared whole.
+                return complex.Whole is { } whole && NavigationAt(complex.Path) is null
+                    ? whole
+                    : throw new NotSupportedException(string.Format(
+                        CultureInfo.InvariantCulture, ExceptionMessages.EntityEqualityNotSupported, complex.Path));
             case NotTemplate not:
                 var operand = ExpandNavigationChecks(not.Operand);
                 return ReferenceEquals(operand, not.Operand) ? not : new NotTemplate(operand);
@@ -1809,9 +1996,35 @@ internal sealed class SqlBuilder
             case PredicateValueTemplate predicate:
                 var expanded = ExpandNavigationChecks(predicate.Predicate);
                 return ReferenceEquals(expanded, predicate.Predicate) ? predicate : new PredicateValueTemplate(expanded);
+            case FunctionValueTemplate function:
+                var arguments = function.Arguments.Select(ExpandNavigationChecks).ToArray();
+                return arguments.Where((a, i) => !ReferenceEquals(a, function.Arguments[i])).Any()
+                    ? new FunctionValueTemplate(function.Function, arguments)
+                    : function;
+            case JsonElementValueTemplate { ContainerName: null } element:
+                return ResolveJsonElement(element);
             default:
                 return template;
         }
+    }
+
+    /// <summary>
+    /// An element of a collection stored as JSON read by index, resolved against the model: the column of its document,
+    /// the collection's place in it, and the member's place in the element.
+    /// </summary>
+    private JsonElementValueTemplate ResolveJsonElement(JsonElementValueTemplate element)
+    {
+        if (JsonAt(element.CollectionPath) is not (var owner, { IsCollection: true } json))
+        {
+            throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.JsonElementNotSupported, element.CollectionPath));
+        }
+
+        var memberName = element.MemberPath.Length == 0 ? BoundJson.ValueName : element.MemberPath;
+        var member = json.Members.FirstOrDefault(m => m.Name == memberName)
+            ?? throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.JsonElementNotSupported, element.CollectionPath));
+        var container = (owner.Length == 0 ? "" : owner + ".") + json.Container.Name;
+        return new JsonElementValueTemplate(
+            element.CollectionPath, ExpandNavigationChecks(element.Index), element.MemberPath, container, json.JsonPath, member.JsonPath![1..], member.StoreType, member.ClrType);
     }
 
     /// <summary>
@@ -1840,7 +2053,7 @@ internal sealed class SqlBuilder
                 return (string.Join(".", names[..i]), nested);
             }
 
-            if (entity.FindNested(names[i]) is not null || entity.HasProperty(names[i]))
+            if (entity.FindNested(names[i]) is not null || entity.HasProperty(names[i]) || entity.HasProperty(string.Join(".", names[i..])))
             {
                 return null;
             }
@@ -1893,7 +2106,8 @@ internal sealed class SqlBuilder
             return OuterBuilder(path).NavigationAt(path[1..]);
         }
 
-        if (JoinNode.IsJoinPath(path))
+        // A property named with its path, such as Device.Name of an element of a collection stored as JSON, is no navigation.
+        if (JoinNode.IsJoinPath(path) || _entity.HasProperty(path))
         {
             return null;
         }
@@ -2018,6 +2232,14 @@ internal sealed class SqlBuilder
             return view;
         }
 
+        // A struct a value converter stores in one column, projected whole, is read by its reader from that column.
+        if (parent.Entity.HasProperty(name) && parent.Entity.GetProperty(name) is { ClrType.IsValueType: true } value)
+        {
+            var column = new JoinTarget(parent.Alias, parent.Entity.ValueView(value), parent.AlwaysExists);
+            State.Targets.Add(path, column);
+            return column;
+        }
+
         var navigation = parent.Entity.GetNavigation(name);
         if (navigation.IsCollection)
         {
@@ -2040,7 +2262,7 @@ internal sealed class SqlBuilder
         // Filtering the joined rows in ON is the same as joining a filtered table, as EF Core does.
         foreach (var filter in _filtersFor(targetEntity))
         {
-            conditions.Add(RenderPredicate(BindFilter(targetEntity, filter), filter.Values, negated: false, alias));
+            conditions.Add(RenderFilter(targetEntity, filter, alias));
         }
 
         State.Joins.Add(
@@ -2553,6 +2775,14 @@ internal sealed class SqlBuilder
                     ? text
                     : throw new InvalidOperationException(ExceptionMessages.CollationNotConstant);
                 return new SqlValue(sql[0] + " COLLATE " + collation, arguments[0].IsNullable, arguments[0].ClrType, readsRow, IsCompound: true);
+            case ValueFunction.VectorDistance:
+                // The metric is written as a constant, as EF Core writes it; SQL Server takes only a name it knows.
+                var metric = function.Arguments[0] is BoundSlotValue metricSlot && values[metricSlot.ValueIndex] is string metricName
+                    && metricName.ToLowerInvariant() is "cosine" or "euclidean" or "dot"
+                    ? metricName
+                    : throw new InvalidOperationException(ExceptionMessages.VectorMetricNotConstant);
+                return new SqlValue(
+                    "VECTOR_DISTANCE(N'" + metric + "', " + sql[1] + ", " + sql[2] + ")", arguments[1].IsNullable || arguments[2].IsNullable, typeof(double), readsRow);
             default:
                 return null;
         }
@@ -2636,6 +2866,13 @@ internal sealed class SqlBuilder
                 return Date(SqlDateFunction.DiffSeconds, typeof(int), sql[0], sql[1]);
             case ValueFunction.DateDiffMillisecond:
                 return Date(SqlDateFunction.DiffMilliseconds, typeof(int), sql[0], sql[1]);
+            case ValueFunction.DateDiffMicrosecond:
+                return Date(SqlDateFunction.DiffMicroseconds, typeof(int), sql[0], sql[1]);
+            case ValueFunction.DateDiffNanosecond:
+                return Date(SqlDateFunction.DiffNanoseconds, typeof(int), sql[0], sql[1]);
+            case ValueFunction.PatIndex:
+                // PATINDEX of a max-length string is a bigint; the method returns an int.
+                return new SqlValue("CAST(PATINDEX(" + sql[0] + ", " + sql[1] + ") AS int)", isNullable, typeof(int), readsRow);
             case ValueFunction.Now:
                 return Date(SqlDateFunction.Now, typeof(DateTime));
             case ValueFunction.UtcNow:
@@ -2800,6 +3037,25 @@ internal sealed class SqlBuilder
             throw new NotSupportedException(ExceptionMessages.CollectionQueryNotSupportedHere);
         }
 
+        if (collection.EntityType is { } setType)
+        {
+            // The rows of an entity set, with its query filters, which only the condition relates to the outer row.
+            var setTarget = Bind(setType);
+            var setBuilder = new SqlBuilder(this, setTarget);
+            var setState = setBuilder._state = new SelectState(TableSource(setTarget), NextAlias());
+            foreach (var filter in _filtersFor(setTarget))
+            {
+                setState.Predicates.Add(setBuilder.RenderFilter(setTarget, filter, setState.Alias));
+            }
+
+            if (collection.Predicate is { } setPredicate)
+            {
+                setState.Predicates.Add(setBuilder.RenderEntityPredicate(setPredicate, values));
+            }
+
+            return "SELECT " + projection(setBuilder) + " FROM " + RenderFrom(setState);
+        }
+
         var path = collection.NavigationPath;
         if (JsonAt(path) is var (ownerPath, json) && json.IsCollection)
         {
@@ -2822,7 +3078,7 @@ internal sealed class SqlBuilder
         var state = inner._state = new SelectState(TableSource(target), NextAlias());
         foreach (var filter in _filtersFor(target))
         {
-            state.Predicates.Add(inner.RenderPredicate(BindFilter(target, filter), filter.Values, negated: false, state.Alias));
+            state.Predicates.Add(inner.RenderFilter(target, filter, state.Alias));
         }
 
         if (skip is not null)
@@ -2839,7 +3095,7 @@ internal sealed class SqlBuilder
 
             foreach (var filter in _filtersFor(join))
             {
-                conditions.Add(RenderPredicate(BindFilter(join, filter), filter.Values, negated: false, joinAlias));
+                conditions.Add(RenderFilter(join, filter, joinAlias));
             }
 
             state.Joins.Add("INNER JOIN " + _dialect.QualifyTable(join.Table, join.Schema) + " AS " + joinAlias + " ON " + string.Join(" AND ", conditions));
@@ -2912,7 +3168,9 @@ internal sealed class SqlBuilder
                 return (string.Join(".", names[..i]), json);
             }
 
-            if (entity.FindJson(names[i]) is not null || entity.FindNested(names[i]) is not null || entity.HasProperty(names[i]))
+            // A property named with a path, such as Device.Name of an element of a collection stored as JSON, is no navigation.
+            if (entity.FindJson(names[i]) is not null || entity.FindNested(names[i]) is not null || entity.HasProperty(names[i])
+                || entity.HasProperty(string.Join(".", names[i..])))
             {
                 return null;
             }
@@ -2961,7 +3219,8 @@ internal sealed class SqlBuilder
         switch (value)
         {
             case BoundPropertyValue { Property: var property }:
-                return new SqlValue(column(property), property.IsNullable, Underlying(property.ClrType), ReadsRow: true);
+                return new SqlValue(
+                    column(property), property.IsNullable, Underlying(property.ClrType), ReadsRow: true, Converted: property.Converter is null ? null : property);
             case BoundSlotValue slot:
                 // A character is a string of one in SQL, as EF Core sends it.
                 return values[slot.ValueIndex] is { } slotValue
@@ -3019,18 +3278,32 @@ internal sealed class SqlBuilder
 
             case BoundConditionalValue conditional:
             {
+                // A branch that is a converted column stores the other's value as it does, as EF Core converts it.
                 var test = RenderPredicate(conditional.Test, values, negated: false, column);
-                var whenTrue = RenderValue(conditional.WhenTrue, values, column, PlainMapping(conditional.WhenFalse) ?? hint);
-                var whenFalse = RenderValue(conditional.WhenFalse, values, column, PlainMapping(conditional.WhenTrue) ?? hint);
+                var whenTrue = RenderValue(conditional.WhenTrue, values, column, DirectMapping(conditional.WhenFalse) ?? hint);
+                var whenFalse = RenderValue(conditional.WhenFalse, values, column, DirectMapping(conditional.WhenTrue) ?? hint);
                 return new SqlValue(
                     "CASE WHEN " + test + " THEN " + whenTrue.Sql + " ELSE " + whenFalse.Sql + " END",
                     whenTrue.IsNull || whenTrue.IsNullable || whenFalse.IsNull || whenFalse.IsNullable,
                     whenTrue.ClrType ?? whenFalse.ClrType,
-                    ReadsRow: true);
+                    ReadsRow: true,
+                    Converted: whenTrue.Converted ?? whenFalse.Converted);
             }
 
             case BoundFunctionValue function:
                 return RenderFunction(function, values, column);
+
+            case BoundJsonElementValue element:
+            {
+                var index = RenderValue(element.Index, values, column, hint: null);
+                if (index.IsNull)
+                {
+                    return SqlValue.Null;
+                }
+
+                var sql = _dialect.JsonElementValue(column(element.Container), element.Prefix, index.Sql, element.Suffix, element.StoreType);
+                return new SqlValue(sql, IsNullable: true, Underlying(element.ClrType), ReadsRow: true);
+            }
 
             case BoundCountValue count:
                 return new SqlValue(
@@ -3306,7 +3579,9 @@ internal sealed class SqlBuilder
     /// hierarchy, a derived table with the columns of every type and a discriminator, as one table would have them.
     /// </summary>
     private string TableSource(BoundEntity entity)
-        => entity.Source
+        => entity.FunctionWithParameters is { } function
+            ? throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.FunctionWithParameters, entity.ClrType, function))
+            : entity.Source
             ?? (entity.Hierarchy is { Tables: { } tables } hierarchy
                 ? "(" + HierarchySource(entity, hierarchy, tables) + ")"
                 : _dialect.QualifyTable(entity.Table, entity.Schema));
@@ -3405,6 +3680,21 @@ internal sealed class SqlBuilder
         => _bindEntity is { } bind ? entity.BindFilter(filter.Predicate, bind) : entity.BindPredicate(filter.Predicate);
 
     /// <summary>
+    /// A query filter of <paramref name="entity"/>, whose rows are at <paramref name="alias"/>: a collection it reads is
+    /// a subquery correlated with those rows, as EF Core writes it.
+    /// </summary>
+    private string RenderFilter(BoundEntity entity, ResolvedQueryFilter filter, string alias)
+    {
+        var builder = new SqlBuilder(this, entity)
+        {
+            _state = new SelectState(TableSource(entity), alias),
+            _readsCollections = true,
+            _throughDepth = _throughDepth,
+        };
+        return builder.RenderPredicate(BindFilter(entity, filter), filter.Values, negated: false, alias);
+    }
+
+    /// <summary>
     /// A column a query filter reads through a reference navigation, as EF Core expands it: the target's row of the
     /// filtered row's key, which the target's own query filters apply to, so a missing or filtered target reads null.
     /// </summary>
@@ -3427,7 +3717,7 @@ internal sealed class SqlBuilder
 
             foreach (var filter in _filtersFor(target))
             {
-                conditions.Add(RenderPredicate(BindFilter(target, filter), filter.Values, negated: false, source));
+                conditions.Add(RenderFilter(target, filter, source));
             }
 
             return "(SELECT " + Column(read, source) + " FROM " + TableSource(target) + " AS " + source + " WHERE " + string.Join(" AND ", conditions) + ")";
@@ -3473,8 +3763,9 @@ internal sealed class SqlBuilder
     /// <param name="ReadsRow">Whether the value reads a column, rather than only slots.</param>
     /// <param name="IsCompound">Whether the SQL is an operator expression, which an operand position must parenthesize.</param>
     /// <param name="IsNull">Whether the value is the null literal: a null slot, or an operator lifted to null.</param>
+    /// <param name="Converted">For a converted column, or a conditional that selects one, the property whose converter reads the value.</param>
     private readonly record struct SqlValue(
-        string Sql, bool IsNullable, Type? ClrType, bool ReadsRow, bool IsCompound = false, bool IsNull = false)
+        string Sql, bool IsNullable, Type? ClrType, bool ReadsRow, bool IsCompound = false, bool IsNull = false, BoundProperty? Converted = null)
     {
         public static SqlValue Null { get; } = new("NULL", IsNullable: true, ClrType: null, ReadsRow: false, IsNull: true);
     }

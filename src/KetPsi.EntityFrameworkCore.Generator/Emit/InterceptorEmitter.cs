@@ -106,13 +106,23 @@ internal static class InterceptorEmitter
                 .Line()
                 .Line($"private static {CollectionProjection}<T> {ProjectionTranslator.CollectionHelper}<T>(")
                 .Line($"    string navigationPath, {PredicateTemplate}? predicate, object?[] slotValues, {CollectionOrdering}[] orderings,")
-                .Line($"    string[] propertyNames, string[] entityPaths, {ProjectionReader}<T> reader)")
-                .Line("    => new(navigationPath, predicate, slotValues, orderings, propertyNames, entityPaths, reader);")
+                .Line($"    string[] propertyNames, string[] entityPaths, {ProjectionReader}<T> reader, int skip = 0, int? take = null)")
+                .Line("    => new(navigationPath, predicate, slotValues, orderings, propertyNames, entityPaths, reader) { Skip = skip, Take = take };")
+                .Line()
+                .Line($"private static {CollectionProjection}<T> {ProjectionTranslator.SetCollectionHelper}<T>(")
+                .Line($"    global::System.Type setType, string[] outerKeys, string[] innerKeys, {PredicateTemplate}? predicate, object?[] slotValues,")
+                .Line($"    {CollectionOrdering}[] orderings, string[] propertyNames, string[] entityPaths, {ProjectionReader}<T> reader)")
+                .Line("    => new(setType, outerKeys, innerKeys, predicate, slotValues, orderings, propertyNames, entityPaths, reader);")
                 .Line()
                 .Line($"private static global::System.Collections.Generic.List<T> {ProjectionTranslator.ItemsHelper}<T>(object? items, {CollectionProjection}<T> collection)")
                 .Line("    => (global::System.Collections.Generic.List<T>)items!;")
                 .Line()
-                .Line($"private static global::System.Func<T> {ProjectionTranslator.BuildHelper}<T>(global::System.Func<T> build) => build;");
+                .Line($"private static global::System.Func<T> {ProjectionTranslator.BuildHelper}<T>(global::System.Func<T> build) => build;")
+                .Line()
+                .Line("// The Value of a null, which throws as Nullable<T>.Value does on this runtime, with its own message.")
+                .Line("#pragma warning disable CS8629")
+                .Line($"private static T {ProjectionTranslator.NoValueHelper}<T>() where T : struct => ((T?)null).Value;")
+                .Line("#pragma warning restore CS8629");
         }
 
         return writer.Close().Close().ToString();
@@ -232,6 +242,18 @@ internal static class InterceptorEmitter
             return;
         }
 
+        if (site.Operator == OperatorKind.FromFunction)
+        {
+            // The function's method on the context, whose arguments are the function's; a method the model maps no
+            // function to runs as it is.
+            var values = string.Join(", ", parameters.Skip(1).Select(static p => p.Name));
+            writer
+                .Line($"return {SqlQuery}.FromFunction<{site.ElementType}>({source}, \"{signature.Name}\", new object?[] {{ {values} }})")
+                .Line($"    ?? {source}.{signature.Name}({values});")
+                .Close();
+            return;
+        }
+
         if (site.Operator is OperatorKind.FromSql or OperatorKind.FromSqlRaw)
         {
             // FromSql is an extension of the set, which is always a KetPsi query's root.
@@ -251,9 +273,9 @@ internal static class InterceptorEmitter
             return;
         }
 
-        if (site.Operator == OperatorKind.Find)
+        if (site.Operator == OperatorKind.Find || site.Operator == OperatorKind.AsAsyncEnumerable && signature.Parameters[0].Name == "set")
         {
-            // Find is a method of the set, so there is no other source to fall back for.
+            // Find and DbSet.AsAsyncEnumerable are methods of the set, so there is no other source to fall back for.
             writer.Line($"return {SqlQuery}.{signature.Name}({arguments});").Close();
             return;
         }
@@ -317,7 +339,8 @@ internal static class InterceptorEmitter
         if (projection.CaptureCount > 0)
         {
             // Captured values are read once per query, in source order, from the lambda the caller built.
-            writer.Line($"var {ProjectionTranslator.Captures} = {CapturedValues}.ReadAll({signature.Parameters[1].Name});");
+            // The selector is the last parameter: a Select's, or the result selector of a GroupJoin that selects.
+            writer.Line($"var {ProjectionTranslator.Captures} = {CapturedValues}.ReadAll({signature.Parameters[signature.Parameters.Count - 1].Name});");
         }
 
         for (var i = 0; i < projection.Collections.Count; i++)
@@ -750,7 +773,8 @@ internal static class InterceptorEmitter
 
         var call = site.Operator switch
         {
-            OperatorKind.Skip or OperatorKind.Take => $"{SqlProjection}.{site.Operator}(query, {parameters[1].Name})",
+            OperatorKind.Skip or OperatorKind.Take or OperatorKind.TagWith => $"{SqlProjection}.{site.Operator}(query, {parameters[1].Name})",
+            OperatorKind.TagWithCallSite => $"{SqlProjection}.TagWithCallSite(query, {parameters[1].Name}, {parameters[2].Name})",
             OperatorKind.OrderBy or OperatorKind.OrderByDescending or OperatorKind.ThenBy or OperatorKind.ThenByDescending
                 => $"{SqlProjection}.{site.Operator}(query, \"{site.OrderProperty}\")",
             _ when site.Aggregate is { } aggregate => Aggregate(
@@ -760,6 +784,7 @@ internal static class InterceptorEmitter
                 "query",
                 propertyPath: null,
                 aggregate),
+            OperatorKind.ElementAt or OperatorKind.ElementAtOrDefault => ElementAt(SqlProjection, site, "query"),
             _ when site.IsAsync => $"{SqlProjection}.{site.Operator}{AsyncSuffix}(query, {parameters[parameters.Count - 1].Name})",
             _ => $"{SqlProjection}.{site.Operator}(query)",
         };
@@ -904,7 +929,14 @@ internal static class InterceptorEmitter
             .Line($"    ({ProjectionReader}<{key}>)(object){ReaderHelper}({groupBy.KeyReaderCode}),")
             .Line($"    {elementPaths},")
             .Line($"    {elementEntityPaths},")
-            .Line($"    {elementReader});");
+            .Line(groupBy.KeyEntityPaths.Count > 0
+                ? $"    {elementReader},"
+                : $"    {elementReader});");
+        if (groupBy.KeyEntityPaths.Count > 0)
+        {
+            // A key that is an entity or a complex value, read whole at its path.
+            writer.Line($"    keyEntityPaths: {Strings(groupBy.KeyEntityPaths)});");
+        }
 
         if (result is null)
         {
@@ -995,10 +1027,16 @@ internal static class InterceptorEmitter
                 return site.OrderKey is { } key
                     ? $"{SqlQuery}.{site.Operator}({source}, {template}, {Values(key)})"
                     : $"{SqlQuery}.{site.Operator}({source}, \"{site.OrderProperty}\")";
-            case OperatorKind.Skip or OperatorKind.Take:
+            case OperatorKind.Skip or OperatorKind.Take or OperatorKind.TagWith:
                 return $"{SqlQuery}.{site.Operator}({source}, {parameters[1].Name})";
+            case OperatorKind.TagWithCallSite:
+                return $"{SqlQuery}.TagWithCallSite({source}, {parameters[1].Name}, {parameters[2].Name})";
+            case OperatorKind.AsAsyncEnumerable:
+                return $"{SqlQuery}.AsAsyncEnumerable({source})";
             case OperatorKind.AsNoTracking or OperatorKind.AsNoTrackingWithIdentityResolution:
                 return $"{SqlQuery}.{site.Operator}({source})";
+            case OperatorKind.Include when site.Include!.IsStringPath:
+                return $"{SqlQuery}.Include<{site.ElementType}>({source}, {parameters[1].Name})";
             case OperatorKind.Include or OperatorKind.ThenInclude:
                 var include = site.Include!;
                 return $"{SqlQuery}.{site.Operator}<{site.ElementType}, {include.PropertyTypeName}>({source}, \"{include.Navigation}\")";
@@ -1013,10 +1051,14 @@ internal static class InterceptorEmitter
                 return parameters.Count > 1
                     ? $"{SqlQuery}.AsTracking({source}, {parameters[1].Name})"
                     : $"{SqlQuery}.AsTracking({source})";
+            case OperatorKind.IgnoreAutoIncludes:
+                return $"{SqlQuery}.IgnoreAutoIncludes({source})";
             case OperatorKind.IgnoreQueryFilters:
                 return parameters.Count > 1
                     ? $"{SqlQuery}.IgnoreQueryFilters({source}, {parameters[1].Name})"
                     : $"{SqlQuery}.IgnoreQueryFilters({source})";
+            case OperatorKind.ElementAt or OperatorKind.ElementAtOrDefault:
+                return ElementAt(SqlQuery, site, source);
             default:
                 // Terminals; a predicate becomes a Where before the terminal.
                 var query = site.HasPredicate ? $"{SqlQuery}.Where({source}, {template}, {values})" : source;
@@ -1024,6 +1066,18 @@ internal static class InterceptorEmitter
                     ? $"{SqlQuery}.{site.Operator}{AsyncSuffix}({query}, {parameters[parameters.Count - 1].Name})"
                     : $"{SqlQuery}.{site.Operator}({query})";
         }
+    }
+
+    // ElementAt(n) is the first row after Skip(n), as EF Core translates it.
+    private static string ElementAt(string type, CallSite site, string source)
+    {
+        var parameters = site.Signature!.Parameters;
+        var first = site.Operator == OperatorKind.ElementAt ? "First" : "FirstOrDefault";
+        var skipped = $"{type}.Skip({source}, {parameters[1].Name})";
+        // EF Core 9 declares ElementAtOrDefaultAsync as Task<TSource>, without the nullable annotation of FirstOrDefaultAsync.
+        return site.IsAsync
+            ? $"{type}.{first}{AsyncSuffix}({skipped}, {parameters[parameters.Count - 1].Name}){(site.Operator == OperatorKind.ElementAt ? "" : "!")}"
+            : $"{type}.{first}({skipped})";
     }
 
     private static string Values(PredicateModel predicate)

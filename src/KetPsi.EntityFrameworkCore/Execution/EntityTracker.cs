@@ -112,6 +112,10 @@ internal static class EntityTracker
             if (owner.Context.Entry(item) is { State: EntityState.Detached } element)
             {
                 Attach(owner, element, json, ordinal);
+                foreach (var child in json.ElementChildren ?? [])
+                {
+                    AttachOwned(element, child);
+                }
             }
         }
     }
@@ -138,7 +142,8 @@ internal static class EntityTracker
     /// </summary>
     private static void AttachOwned(Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry owner, BoundNested nested)
     {
-        if (!nested.IsOwned)
+        // A derived type's owned object is only on the rows of that type.
+        if (!nested.IsOwned || owner.Metadata.FindNavigation(nested.Name) is null)
         {
             return;
         }

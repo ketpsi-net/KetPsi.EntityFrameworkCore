@@ -17,7 +17,7 @@ namespace AotSample.CompiledModel
     public partial class ShopDbModel
     {
         private ShopDbModel()
-            : base(skipDetectChanges: false, modelId: new Guid("f9bf1d96-bffb-4867-8413-8eb7de976716"), entityTypeCount: 20)
+            : base(skipDetectChanges: false, modelId: new Guid("43de2255-f114-4b78-86a2-91ebed6244e4"), entityTypeCount: 20)
         {
         }
 
@@ -324,8 +324,18 @@ namespace AotSample.CompiledModel
             aotSampleCouponTableBase.Columns.Add("Id", idColumnBase3);
             var isActiveColumnBase = new ColumnBase<ColumnMappingBase>("IsActive", "nvarchar(1)", aotSampleCouponTableBase);
             aotSampleCouponTableBase.Columns.Add("IsActive", isActiveColumnBase);
+            var noteColumnBase = new ColumnBase<ColumnMappingBase>("Note", "nvarchar(30)", aotSampleCouponTableBase)
+            {
+                IsNullable = true
+            };
+            aotSampleCouponTableBase.Columns.Add("Note", noteColumnBase);
             var productIdColumnBase = new ColumnBase<ColumnMappingBase>("ProductId", "int", aotSampleCouponTableBase);
             aotSampleCouponTableBase.Columns.Add("ProductId", productIdColumnBase);
+            var termsColumnBase = new ColumnBase<ColumnMappingBase>("Terms", "nvarchar(50)", aotSampleCouponTableBase)
+            {
+                IsNullable = true
+            };
+            aotSampleCouponTableBase.Columns.Add("Terms", termsColumnBase);
             relationalModel.DefaultTables.Add("AotSample.Coupon", aotSampleCouponTableBase);
             var aotSampleCouponMappingBase = new TableMappingBase<ColumnMappingBase>(coupon, aotSampleCouponTableBase, null);
             aotSampleCouponTableBase.AddTypeMapping(aotSampleCouponMappingBase, false);
@@ -334,7 +344,9 @@ namespace AotSample.CompiledModel
             RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)codeColumnBase, coupon.FindProperty("Code")!, aotSampleCouponMappingBase);
             RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)discountColumnBase, coupon.FindProperty("Discount")!, aotSampleCouponMappingBase);
             RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)isActiveColumnBase, coupon.FindProperty("IsActive")!, aotSampleCouponMappingBase);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)noteColumnBase, coupon.FindProperty("Note")!, aotSampleCouponMappingBase);
             RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)productIdColumnBase, coupon.FindProperty("ProductId")!, aotSampleCouponMappingBase);
+            RelationalModel.CreateColumnMapping((ColumnBase<ColumnMappingBase>)termsColumnBase, coupon.FindProperty("Terms")!, aotSampleCouponMappingBase);
 
             var tableMappings2 = new List<TableMapping>();
             coupon.SetRuntimeAnnotation("Relational:TableMappings", tableMappings2);
@@ -351,9 +363,21 @@ namespace AotSample.CompiledModel
             var isActiveColumn = new Column("IsActive", "nvarchar(1)", couponsTable);
             couponsTable.Columns.Add("IsActive", isActiveColumn);
             isActiveColumn.Accessors = ColumnAccessorsFactory.CreateGeneric<string>(isActiveColumn);
+            var noteColumn = new Column("Note", "nvarchar(30)", couponsTable)
+            {
+                IsNullable = true
+            };
+            couponsTable.Columns.Add("Note", noteColumn);
+            noteColumn.Accessors = ColumnAccessorsFactory.CreateGeneric<string>(noteColumn);
             var productIdColumn = new Column("ProductId", "int", couponsTable);
             couponsTable.Columns.Add("ProductId", productIdColumn);
             productIdColumn.Accessors = ColumnAccessorsFactory.CreateGeneric<int>(productIdColumn);
+            var termsColumn = new Column("Terms", "nvarchar(50)", couponsTable)
+            {
+                IsNullable = true
+            };
+            couponsTable.Columns.Add("Terms", termsColumn);
+            termsColumn.Accessors = ColumnAccessorsFactory.CreateGeneric<string>(termsColumn);
             relationalModel.Tables.Add(("Coupons", "shop"), couponsTable);
             var couponsTableMapping = new TableMapping(coupon, couponsTable, null);
             couponsTable.AddTypeMapping(couponsTableMapping, false);
@@ -362,7 +386,9 @@ namespace AotSample.CompiledModel
             RelationalModel.CreateColumnMapping(codeColumn, coupon.FindProperty("Code")!, couponsTableMapping);
             RelationalModel.CreateColumnMapping(discountColumn, coupon.FindProperty("Discount")!, couponsTableMapping);
             RelationalModel.CreateColumnMapping(isActiveColumn, coupon.FindProperty("IsActive")!, couponsTableMapping);
+            RelationalModel.CreateColumnMapping(noteColumn, coupon.FindProperty("Note")!, couponsTableMapping);
             RelationalModel.CreateColumnMapping(productIdColumn, coupon.FindProperty("ProductId")!, couponsTableMapping);
+            RelationalModel.CreateColumnMapping(termsColumn, coupon.FindProperty("Terms")!, couponsTableMapping);
             var pK_Coupons = new UniqueConstraint("PK_Coupons", couponsTable, new[] { idColumn3 });
             couponsTable.PrimaryKey = pK_Coupons;
             pK_Coupons.SetRowKeyValueFactory(new SimpleRowKeyValueFactory<int>(pK_Coupons));

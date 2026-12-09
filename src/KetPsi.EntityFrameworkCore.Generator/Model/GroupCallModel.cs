@@ -56,7 +56,7 @@ internal enum GroupCallKind
 /// <param name="ElementEntityPaths">The navigation paths of the entities the element reader uses.</param>
 /// <param name="ElementReaderCode">The reader lambda that builds the element.</param>
 /// <param name="ElementCaptureCount">How many captured values the element reader reads from <c>captures</c>.</param>
-/// <param name="Entities">The entities the element reads, which need a reader and navigation accessors.</param>
+/// <param name="Entities">The entities the element and the key read, which need a reader and navigation accessors.</param>
 /// <param name="Result">For a result selector, the values and reader of the <c>Select</c> it stands for.</param>
 /// <param name="ElementParameter">For an element selector, the interceptor parameter whose tree holds its captured values.</param>
 /// <param name="KeyValues">
@@ -65,6 +65,9 @@ internal enum GroupCallKind
 /// </param>
 /// <param name="KeySlots">C# that computes each value slot of <paramref name="KeyValues"/> from <c>keyCaptures</c>.</param>
 /// <param name="KeyParameter">The interceptor parameter whose expression tree holds the key's captured values.</param>
+/// <param name="KeyEntityPaths">
+/// For a key that is an entity or a complex value, the path the key reader reads it at; empty for any other key.
+/// </param>
 internal sealed record GroupByModel(
     string EntityType,
     EquatableArray<string> KeyPaths,
@@ -78,4 +81,5 @@ internal sealed record GroupByModel(
     string? ElementParameter = null,
     EquatableArray<string> KeyValues = default,
     EquatableArray<string> KeySlots = default,
-    string? KeyParameter = null);
+    string? KeyParameter = null,
+    EquatableArray<string> KeyEntityPaths = default);

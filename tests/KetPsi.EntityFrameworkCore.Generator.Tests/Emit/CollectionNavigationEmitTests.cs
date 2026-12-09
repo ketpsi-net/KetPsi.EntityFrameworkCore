@@ -112,7 +112,7 @@ public sealed class CollectionNavigationEmitTests
     [InlineData("var r = db.Blogs.Select(b => b.Posts.Distinct().Count()).ToList();", "KP2005")]
     [InlineData("var r = db.Blogs.Select(b => new { b.Id, C = b.Posts.Count() }).Where(x => x.C > 1).ToList();", "KP2001")]
     [InlineData("var r = db.Blogs.Join(db.Posts, b => b.Id, p => p.BlogId, (b, p) => new { b.Id, C = b.Posts.Count() }).ToList();", "KP2009")]
-    [InlineData("var r = db.Blogs.GroupBy(b => b.Rating).Select(g => g.Sum(b => b.Posts.Count())).ToList();", "KP2003")]
+    [InlineData("var r = db.Blogs.GroupBy(b => b.Rating).Select(g => g.Sum(b => b.Posts.Distinct().Count())).ToList();", "KP2005")]
     public void UnsupportedCollectionValuesInProjections_AreReported(string body, string id)
     {
         var run = GeneratorHost.Run(TestSources.WithBody(body));

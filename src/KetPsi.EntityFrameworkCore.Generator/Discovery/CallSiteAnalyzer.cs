@@ -91,8 +91,9 @@ internal static partial class CallSiteAnalyzer
     }
 
     public static bool IsCandidate(SyntaxNode node, CancellationToken cancellationToken)
-        => node is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax memberAccess }
-            && OperatorNames.Contains(memberAccess.Name.Identifier.ValueText);
+        => node is InvocationExpressionSyntax invocation
+            && (invocation.Expression is MemberAccessExpressionSyntax memberAccess && OperatorNames.Contains(memberAccess.Name.Identifier.ValueText)
+                || IsFunctionCandidate(invocation));
 
     public static CallSite? Analyze(GeneratorSyntaxContext context, CancellationToken cancellationToken)
         => Analyze((InvocationExpressionSyntax)context.Node, context.SemanticModel, cancellationToken);
@@ -100,6 +101,7 @@ internal static partial class CallSiteAnalyzer
     /// <summary>Classifies one call; <see langword="null"/> when it is not an operator on a query.</summary>
     public static CallSite? Analyze(InvocationExpressionSyntax invocation, SemanticModel semanticModel, CancellationToken cancellationToken)
     {
+        using var converted = ConvertedTypes.Enter(semanticModel.Compilation);
         try
         {
             return Classify(invocation, semanticModel, cancellationToken) is { } site
@@ -235,7 +237,7 @@ internal static partial class CallSiteAnalyzer
         var family = GetFamily(method.ContainingType);
         if (family == Family.None)
         {
-            return null;
+            return ClassifyFunction(operation, invocation, semanticModel, cancellationToken);
         }
 
         // A call inside an expression tree, such as the set of a SelectMany's collection selector, is never run: the
@@ -302,7 +304,7 @@ internal static partial class CallSiteAnalyzer
             {
                 "Find" => site.Find(isAsync: false),
                 "FindAsync" => site.Find(isAsync: true),
-                "AsAsyncEnumerable" => site.Unsupported(),
+                "AsAsyncEnumerable" => site.OfSet(OperatorKind.AsAsyncEnumerable, isAsync: false),
                 _ => null,
             },
             _ => null,
@@ -355,6 +357,11 @@ internal static partial class CallSiteAnalyzer
                 return parameters.Length == 2 && IsPredicate(parameters[1].Type)
                     ? site.Supported(TerminalKind(method.Name), lambdaOrdinal: 1, hasPredicate: true)
                     : site.Overload(ReasonDefaultValue);
+            case "ElementAt" or "ElementAtOrDefault":
+                // The row at an index, as EF Core reads it: the first after Skip(n).
+                return parameters[1].Type.SpecialType == SpecialType.System_Int32
+                    ? site.Supported(ElementAtKind(method.Name))
+                    : site.Overload(ReasonRangeCount);
             default:
                 return site.Unsupported();
         }
@@ -373,13 +380,21 @@ internal static partial class CallSiteAnalyzer
                 return site.Supported(OperatorKind.AsTracking);
             case "IgnoreQueryFilters":
                 return site.Supported(OperatorKind.IgnoreQueryFilters);
+            case "IgnoreAutoIncludes":
+                return site.Supported(OperatorKind.IgnoreAutoIncludes);
             case "Include" or "ThenInclude":
                 var include = method.Name == "Include" ? OperatorKind.Include : OperatorKind.ThenInclude;
                 return parameters[1].Type.SpecialType == SpecialType.System_String
-                    ? site.RejectArgument(DiagnosticDescriptors.IncludePathNotSupported, ordinal: 1, IncludePathTranslator.ReasonStringPath)
+                    ? site.StringInclude()
                     : site.Supported(include, lambdaOrdinal: 1);
             case "ToListAsync" or "ToArrayAsync":
                 return site.Supported(method.Name == "ToListAsync" ? OperatorKind.ToList : OperatorKind.ToArray, isAsync: true);
+            case "TagWith" when parameters.Length == 2:
+                return site.Supported(OperatorKind.TagWith);
+            case "TagWithCallSite":
+                return site.Supported(OperatorKind.TagWithCallSite);
+            case "AsAsyncEnumerable":
+                return site.Supported(OperatorKind.AsAsyncEnumerable);
             case "ExecuteDelete":
                 return site.Supported(OperatorKind.ExecuteDelete);
             case "ExecuteDeleteAsync":
@@ -394,6 +409,8 @@ internal static partial class CallSiteAnalyzer
                 return parameters.Length == 3 && IsPredicate(parameters[1].Type)
                     ? site.Supported(kind, lambdaOrdinal: 1, hasPredicate: true, isAsync: true)
                     : site.Supported(kind, isAsync: true);
+            case "ElementAtAsync" or "ElementAtOrDefaultAsync":
+                return site.Supported(ElementAtKind(method.Name.Substring(0, method.Name.Length - "Async".Length)), isAsync: true);
             default:
                 return site.Unsupported();
         }
@@ -509,8 +526,18 @@ internal static partial class CallSiteAnalyzer
                 && method.Name is "First" or "FirstOrDefault" or "Last" or "LastOrDefault" or "Single" or "SingleOrDefault" or "Any"
                     or "Count" or "LongCount":
                 return site.SupportedAfterSelect(TerminalKind(method.Name));
+            case Family.Queryable when method.Name is "ElementAt" or "ElementAtOrDefault" && parameters[1].Type.SpecialType == SpecialType.System_Int32:
+                return site.SupportedAfterSelect(ElementAtKind(method.Name));
+            case Family.EntityFramework when method.Name is "ElementAtAsync" or "ElementAtOrDefaultAsync":
+                return site.SupportedAfterSelect(ElementAtKind(method.Name.Substring(0, method.Name.Length - "Async".Length)), isAsync: true);
             case Family.EntityFramework when method.Name is "ToListAsync" or "ToArrayAsync":
                 return site.SupportedAfterSelect(method.Name == "ToListAsync" ? OperatorKind.ToList : OperatorKind.ToArray, isAsync: true);
+            case Family.EntityFramework when method.Name == "TagWith" && parameters.Length == 2:
+                return site.SupportedAfterSelect(OperatorKind.TagWith);
+            case Family.EntityFramework when method.Name == "TagWithCallSite":
+                return site.SupportedAfterSelect(OperatorKind.TagWithCallSite);
+            case Family.EntityFramework when method.Name == "AsAsyncEnumerable":
+                return site.SupportedAfterSelect(OperatorKind.AsAsyncEnumerable);
             case Family.EntityFramework when parameters.Length == 2
                 && method.Name is "FirstAsync" or "FirstOrDefaultAsync" or "LastAsync" or "LastOrDefaultAsync" or "SingleAsync"
                     or "SingleOrDefaultAsync" or "AnyAsync" or "CountAsync" or "LongCountAsync":
@@ -654,6 +681,7 @@ internal static partial class CallSiteAnalyzer
                         IReadOnlyList<Alias> outer;
                         int index;
                         string entityType;
+                        INamedTypeSymbol? outerEntity = null;
                         if (ProjectedFrom(outerSource, semanticModel, queryableInterface, location, cancellationToken) is { } projectedOuter)
                         {
                             if (projectedOuter.Aliases is not { Count: > 0 } outerAliases || projectedOuter.IsPaged)
@@ -665,7 +693,7 @@ internal static partial class CallSiteAnalyzer
                         }
                         else if (outerSource?.Type is { } outerType && GetElementType(outerType, queryableInterface) is { } outerElement)
                         {
-                            (outer, index, entityType) = (Alias.At("", outerElement), 0, EntityDiscovery.TypeName(outerElement));
+                            (outer, index, entityType, outerEntity) = (Alias.At("", outerElement), 0, EntityDiscovery.TypeName(outerElement), outerElement);
                         }
                         else
                         {
@@ -675,6 +703,12 @@ internal static partial class CallSiteAnalyzer
                         if (name == "GroupJoin")
                         {
                             var (groupJoin, _) = TranslateGroupJoin(invocation, outer, index, semanticModel, cancellationToken);
+                            if (groupJoin is null && outerEntity is not null
+                                && TranslateGroupJoinSelect(invocation, outerEntity, semanticModel, location, cancellationToken) is var (selected, selectedAliases, _))
+                            {
+                                return new ProjectionSource(entityType, selected, isPaged, selectedAliases);
+                            }
+
                             return new ProjectionSource(entityType, null, isPaged, groupJoin?.Aliases, index + 1, IsGroupJoin: true);
                         }
 
@@ -782,13 +816,20 @@ internal static partial class CallSiteAnalyzer
     }
 
     /// <summary>
-    /// For a <c>GroupBy</c> right after a <c>Select</c> of the entity query, that <c>Select</c>'s lambda and the entity;
-    /// otherwise <see langword="null"/>.
+    /// For a <c>GroupBy</c> after a <c>Select</c> of the entity query, and the <c>Where</c> and orderings on its members
+    /// between them, that <c>Select</c>'s lambda and the entity; otherwise <see langword="null"/>.
     /// </summary>
     private static (LambdaExpressionSyntax Select, INamedTypeSymbol Entity)? SelectBefore(
         IInvocationOperation groupBy, SemanticModel semanticModel, INamedTypeSymbol queryableInterface, LocationInfo location, CancellationToken cancellationToken)
     {
-        if (GetSource(groupBy) is not IInvocationOperation { TargetMethod.Name: "Select" } select
+        var before = GetSource(groupBy);
+        while (before is IInvocationOperation { TargetMethod: { Name: "Where" or "OrderBy" or "OrderByDescending" or "ThenBy" or "ThenByDescending", Parameters.Length: 2 } filter } between
+            && GetFamily(filter.ContainingType) == Family.Queryable)
+        {
+            before = GetSource(between);
+        }
+
+        if (before is not IInvocationOperation { TargetMethod.Name: "Select" } select
             || GetFamily(select.TargetMethod.ContainingType) != Family.Queryable
             || !IsSelector(select.TargetMethod.Parameters[1].Type)
             || GetSource(select) is not { Type: { } sourceType } selectSource
@@ -1017,6 +1058,9 @@ internal static partial class CallSiteAnalyzer
                 : null;
     }
 
+    private static OperatorKind ElementAtKind(string name)
+        => name == "ElementAt" ? OperatorKind.ElementAt : OperatorKind.ElementAtOrDefault;
+
     private static OperatorKind TerminalKind(string name) => name switch
     {
         "First" => OperatorKind.First,
@@ -1131,7 +1175,39 @@ internal static partial class CallSiteAnalyzer
         /// <c>Find</c> or <c>FindAsync</c>, which are methods of the set itself: the interceptor takes the set as its
         /// <see langword="this"/> parameter, followed by the method's parameters.
         /// </summary>
-        public CallSite Find(bool isAsync)
+        public CallSite Find(bool isAsync) => OfSet(OperatorKind.Find, isAsync);
+
+        /// <summary>
+        /// <c>Include("Posts.Comments")</c>: the runtime finds the path's names in the model, so the entities it can reach
+        /// through navigations, those of derived types included, get readers.
+        /// </summary>
+        public CallSite StringInclude()
+        {
+            var compilation = semanticModel.Compilation;
+            var reachable = IncludePathTranslator.Reachable(elementSymbol, compilation, cancellationToken)
+                .Select(t => EntityShapeBuilder.Build(t, compilation, location))
+                .ToEquatableArray();
+            var source = EntityShapeBuilder.Build(elementSymbol, compilation, location);
+            var include = new IncludeModel(
+                "", _elementType, source, source, Filter: null, Between: reachable, IsStringPath: true);
+            return new CallSite(
+                _elementType,
+                location,
+                OperatorKind.Include,
+                IsAsync: false,
+                HasPredicate: false,
+                Diagnostic: null,
+                source,
+                semanticModel.GetInterceptableLocation(invocation, cancellationToken)?.GetInterceptsLocationAttributeSyntax(),
+                Signature: GetSignature(operation.TargetMethod),
+                Include: include);
+        }
+
+        /// <summary>
+        /// A method of the set itself, such as <c>Find</c> or <c>AsAsyncEnumerable</c>: the interceptor takes the set as its
+        /// <see langword="this"/> parameter, followed by the method's parameters.
+        /// </summary>
+        public CallSite OfSet(OperatorKind kind, bool isAsync)
         {
             var method = operation.TargetMethod;
             var set = new ParameterSignature(method.ContainingType.ToDisplayString(SignatureFormat), "set");
@@ -1141,7 +1217,7 @@ internal static partial class CallSiteAnalyzer
             return new(
                 _elementType,
                 location,
-                OperatorKind.Find,
+                kind,
                 isAsync,
                 HasPredicate: false,
                 Diagnostic: null,
@@ -1239,7 +1315,8 @@ internal static partial class CallSiteAnalyzer
                         operation.TargetMethod.TypeArguments[operation.TargetMethod.TypeArguments.Length - 1].ToDisplayString(SignatureFormat),
                         EntityShapeBuilder.Build(path.Source, compilation, location),
                         EntityShapeBuilder.Build(path.Target, compilation, location),
-                        path.Filter);
+                        path.Filter,
+                        (path.Between ?? []).Select(t => EntityShapeBuilder.Build(t, compilation, location)).ToEquatableArray());
 
                     // A filter's condition is a template of its own, read once like a Where's.
                     predicate = path.Filter?.Predicate;

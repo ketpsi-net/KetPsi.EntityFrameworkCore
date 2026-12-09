@@ -240,7 +240,8 @@ internal static class ProjectionRunner
         var context = query.Context;
         var bind = QueryRunner.Binder(context);
         var entity = QueryRunner.RootEntity(bind, QueryRunner.RootOf(query.Tail));
-        var includes = IncludeTree.FromChain(entity, query.Tail, bind);
+        var includes = IncludeTree.FromChain(
+            entity, query.Tail, bind, QueryRunner.InvalidPathReporter(query.Context), autoIncludes: true, projection.EntityPaths);
         var dialect = SqlDialects.Resolve(context.Database.ProviderName);
         var filtersFor = QueryRunner.FiltersFor(context, query.Tail);
 
@@ -416,8 +417,10 @@ internal static class ProjectionRunner
             .Select(position => position >= 0 ? ordinals[rows.PropertyNames.Count + position] : ordinals[propertyNames.Count - 1 - position])
             .ToArray();
 
-        // The first row of each group is the only one read for First, so the others are never tracked.
-        var taken = rows.NavigationPath == CollectionProjection.GroupFirstPath ? new HashSet<object?[]>(KeyReader.Comparer) : null;
+        // Only the rows of each group the paging keeps are read, one for First, so the others are never tracked.
+        var skip = Math.Max(rows.Skip, 0);
+        var take = rows.NavigationPath == CollectionProjection.GroupFirstPath ? 1 : rows.Take is { } count ? Math.Max(count, 0) : (int?)null;
+        var positions = skip > 0 || take is not null ? new Dictionary<object?[], int>(KeyReader.Comparer) : null;
         List<IList>? current = null;
         var loader = new IncludeLoader(context, dialect, tracking, filtersFor, bind);
         await loader.LoadAsync(statement, (row, roots) =>
@@ -433,9 +436,16 @@ internal static class ProjectionRunner
         {
             // EF Core joins the rows by key equality, which a null key part never matches, so a null key's group has none.
             object?[] key = [.. keyOrdinals.Select(o => GroupKeyValue(row.GetValue(o)))];
-            if (key.Contains(null) || !byKey.TryGetValue(key, out current) || taken is not null && !taken.Add(key))
+            if (key.Contains(null) || !byKey.TryGetValue(key, out current))
             {
                 return false;
+            }
+
+            if (positions is not null)
+            {
+                positions.TryGetValue(key, out var position);
+                positions[key] = position + 1;
+                return position >= skip && (take is not { } limit || position < skip + limit);
             }
 
             return true;
@@ -462,7 +472,13 @@ internal static class ProjectionRunner
         var context = query.Context;
         var bind = QueryRunner.Binder(context);
         var entity = QueryRunner.RootEntity(bind, QueryRunner.RootOf(query.Tail));
-        var includes = IncludeTree.FromChain(entity, query.Tail, bind);
+        var includes = IncludeTree.FromChain(
+            entity,
+            query.Tail,
+            bind,
+            QueryRunner.InvalidPathReporter(query.Context),
+            autoIncludes: true,
+            [.. projection.EntityPaths, .. projection.Collections.Where(static c => c.Projection.EntityPaths.Contains("")).Select(static c => c.Projection.NavigationPath)]);
         var dialect = SqlDialects.Resolve(context.Database.ProviderName);
         var filtersFor = QueryRunner.FiltersFor(context, query.Tail);
         var tracking = QueryRunner.ResolveTracking(query.Tail, context.ChangeTracker.QueryTrackingBehavior);
@@ -487,8 +503,8 @@ internal static class ProjectionRunner
         for (var i = 0; i < collections.Count; i++)
         {
             var collection = collections[i];
-            parentKeys[i] = new KeyReader([.. collection.KeyPaths.Select((path, k) =>
-                (IndexOf(projection.Columns, path), collection.Navigation.SourceKey[k].ClrType))]);
+            var keyTypes = collection.KeyTypes.ToArray();
+            parentKeys[i] = new KeyReader([.. collection.KeyPaths.Select((path, k) => (IndexOf(projection.Columns, path), keyTypes[k]))]);
         }
 
         var plan = new CollectionPlan<T>(statement, loader, includes, dialect, filtersFor, bind, ordinals, reader, collections, parentKeys);
@@ -543,7 +559,8 @@ internal static class ProjectionRunner
         CancellationToken cancellationToken)
     {
         // Owned entities can't be tracked without their owner, as EF Core says.
-        if (loader.IsTracking && collection.Projection.EntityPaths.Contains("") && bind(collection.Navigation.TargetClrType).IsOwned)
+        if (loader.IsTracking && collection.Projection.EntityPaths.Contains("")
+            && (collection.Json?.IsOwned ?? bind(collection.Navigation!.TargetClrType).IsOwned))
         {
             throw new InvalidOperationException(ExceptionMessages.OwnedProjectedWhenTracking);
         }
@@ -572,16 +589,19 @@ internal static class ProjectionRunner
 
         var navigation = collection.Navigation;
         var projected = collection.Projection;
-        var target = bind(navigation.TargetClrType);
+
+        // The elements of a collection stored as JSON are the rows OPENJSON reads from the owners' rows, as EF Core reads them.
+        var target = collection.Json is { } json ? JsonElements(collection.Owner!, json, dialect) : bind(navigation!.TargetClrType);
+        var targetKey = navigation?.TargetKey ?? [.. collection.Owner!.PrimaryKey!.Select(ProjectedCollection.OwnerKeyName)];
 
         // A many-to-many navigation's elements are matched through its join entity.
-        QueryNode root = new RootNode(target.ClrType);
-        if (navigation.Skip is { } skip)
+        QueryNode root = collection.Json is null ? new RootNode(target.ClrType) : new RootNode(target.ClrType, unmapped: target);
+        if (navigation?.Skip is { } skip)
         {
             root = JoinNode.ToJoinEntity(root, skip);
         }
 
-        QueryNode chain = new ParentKeysNode(root, navigation.TargetKey, [.. keys.Keys]);
+        QueryNode chain = new ParentKeysNode(root, targetKey, [.. keys.Keys]);
         if (projected.Predicate is { } predicate)
         {
             chain = new WhereNode(chain, predicate, projected.SlotValues);
@@ -604,11 +624,11 @@ internal static class ProjectionRunner
         }
 
         // The element reader reads its own paths; the foreign key that matches the parents follows them.
-        var element = new ProjectionNode(chain, [.. projected.PropertyNames, .. navigation.TargetKey], projected.EntityPaths);
+        var element = new ProjectionNode(chain, [.. projected.PropertyNames, .. targetKey], projected.EntityPaths);
         var statement = SqlBuilder.BuildRows(target, element, dialect, includes, filtersFor, rowLimit: null, bind);
         var ordinals = Ordinals(element);
-        var foreignKey = new KeyReader([.. navigation.TargetKey.Select((name, k) =>
-            (ordinals[projected.PropertyNames.Count + k], KeyType(target, navigation, name)))]);
+        var foreignKey = new KeyReader([.. targetKey.Select((name, k) =>
+            (ordinals[projected.PropertyNames.Count + k], navigation is null ? target.GetProperty(name).ClrType : KeyType(target, navigation, name)))]);
 
         await loader.LoadAsync(statement, (row, roots) =>
         {
@@ -624,6 +644,42 @@ internal static class ProjectionRunner
 
             return true;
         }, isAsync, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The elements of a collection stored as JSON as an entity of their own: the rows <c>OPENJSON</c> reads from the
+    /// owners' documents, with the owner's key, the element's index, which orders them as stored, and a column for each
+    /// property of the element, read with <c>JSON_VALUE</c> and cast to its store type, as EF Core reads them.
+    /// </summary>
+    private static BoundEntity JsonElements(BoundEntity owner, BoundJson json, ISqlDialect dialect)
+    {
+        const string ownerAlias = "o";
+        const string rowAlias = "j";
+        string Quote(string name) => dialect.QuoteIdentifier(name);
+        string Cast(string value, string storeType)
+            => storeType.Contains("char", StringComparison.OrdinalIgnoreCase) ? value : "CAST(" + value + " AS " + storeType + ")";
+
+        var keys = owner.PrimaryKey!;
+        var value = Quote(rowAlias) + "." + Quote("value");
+
+        // An object element is read whole from its document, which its reader parses, nested objects included.
+        var isObject = !json.Members.Any(static m => m.Name == BoundJson.ValueName);
+        var columns = keys.Select(k => Quote(ownerAlias) + "." + Quote(k.ColumnName) + " AS " + Quote(ProjectedCollection.OwnerKeyName(k)))
+            .Append("CAST(" + Quote(rowAlias) + "." + Quote("key") + " AS int) AS " + Quote(ProjectedCollection.IndexName))
+            .Concat(isObject ? [value + " AS " + Quote(BoundJson.JsonName)] : [])
+            .Concat(json.Members.Select(m => (m.JsonPath == "$" ? Cast(value, m.StoreType)
+                : Cast("JSON_VALUE(" + value + ", '" + m.JsonPath!.Replace("'", "''", StringComparison.Ordinal) + "')", m.StoreType))
+                + " AS " + Quote(BoundJson.ElementColumn(m))));
+        var table = owner.Source ?? dialect.QualifyTable(owner.Table, owner.Schema);
+        var source = "(SELECT " + string.Join(", ", columns) + " FROM " + table + " AS " + Quote(ownerAlias)
+            + " CROSS APPLY OPENJSON(" + Quote(ownerAlias) + "." + Quote(json.Container.ColumnName) + ", '"
+            + json.JsonPath.Replace("'", "''", StringComparison.Ordinal) + "') AS " + Quote(rowAlias) + ")";
+
+        var ownerKeys = keys.Select(static k => k with { Name = ProjectedCollection.OwnerKeyName(k), ColumnName = ProjectedCollection.OwnerKeyName(k) }).ToList();
+        var index = new BoundProperty(ProjectedCollection.IndexName, ProjectedCollection.IndexName, "int", IsNullable: false, typeof(int), IsShadow: false);
+        var members = json.Members.Select(static m => m with { ColumnName = BoundJson.ElementColumn(m), JsonPath = null });
+        BoundProperty[] document = isObject ? [new BoundProperty(BoundJson.JsonName, BoundJson.JsonName, "nvarchar(max)", IsNullable: true, typeof(string), IsShadow: false)] : [];
+        return new BoundEntity(json.ClrType, owner.Table, owner.Schema, [.. members, .. ownerKeys, index, .. document], [.. ownerKeys, index], filterKeys: [], source: source);
     }
 
     // The type of a collection's foreign key part: the target's property, or the join entity's for a many-to-many one.

@@ -17,8 +17,9 @@ internal static class QueryChains
     {
         var top = Climb(node, model, cancellationToken);
 
-        // A query in a lambda of another query, such as an ExecuteUpdate setter, belongs to that query when it is one.
-        while (top.FirstAncestorOrSelf<LambdaExpressionSyntax>() is { Parent: ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax outer } } }
+        // A query in a lambda of another query, such as an ExecuteUpdate setter, or passed to one of its operators, such
+        // as the inner sequence of a Join or Concat, belongs to that query when it is one: EF Core runs them together.
+        while (OuterCall(top) is { } outer
             && Climb(outer, model, cancellationToken) is var outerTop
             && IsRooted(outerTop, model, cancellationToken))
         {
@@ -27,6 +28,14 @@ internal static class QueryChains
 
         return new QueryChain(LocationInfo.From(top.GetLocation()), IsRooted(top, model, cancellationToken));
     }
+
+    // The call whose argument the query is, directly or through the lambda it is in.
+    private static InvocationExpressionSyntax? OuterCall(ExpressionSyntax top)
+        => top.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax direct } }
+            ? direct
+            : top.FirstAncestorOrSelf<LambdaExpressionSyntax>() is { Parent: ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax outer } } }
+                ? outer
+                : null;
 
     // The outermost expression the calls after node make: node.Where(...).ToList(), through parentheses and operators
     // called as static methods, such as Queryable.Reverse(node).
@@ -65,6 +74,13 @@ internal static class QueryChains
 
             if (model.GetTypeInfo(expression, cancellationToken).Type is INamedTypeSymbol type
                 && (IsType(type.OriginalDefinition, KnownTypes.DbSet) || IsType(type, DatabaseFacade)))
+            {
+                return true;
+            }
+
+            // A table-valued function's method of the context, which EF Core runs through FromExpression.
+            if (expression is InvocationExpressionSyntax && model.GetSymbolInfo(expression, cancellationToken).Symbol is IMethodSymbol method
+                && CallSiteAnalyzer.IsTableValuedFunction(method, cancellationToken))
             {
                 return true;
             }

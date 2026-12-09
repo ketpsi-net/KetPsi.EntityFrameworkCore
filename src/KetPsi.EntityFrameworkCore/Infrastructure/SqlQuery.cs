@@ -133,7 +133,22 @@ public static class SqlQuery
         ArgumentException.ThrowIfNullOrEmpty(navigationName);
 
         var query = ToSqlQueryable(source);
-        return new IncludableSqlQueryable<T, TProperty>(query.Context, new IncludeNode(query.Tail, [navigationName]));
+        return new IncludableSqlQueryable<T, TProperty>(query.Context, new IncludeNode(query.Tail, navigationName.Split('.')));
+    }
+
+    /// <summary>
+    /// Appends <c>Include("Posts.Comments")</c>: the related entities along the path are loaded with the query's entities.
+    /// The names are found in the model when the query runs, as EF Core finds them.
+    /// </summary>
+    /// <param name="source">The query.</param>
+    /// <param name="navigationPropertyPath">The navigation names, separated by dots.</param>
+    public static IQueryable<T> Include<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source, string navigationPropertyPath)
+        where T : class
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(navigationPropertyPath);
+
+        var query = ToSqlQueryable(source);
+        return query.WithTail(new IncludeNode(query.Tail, navigationPropertyPath.Split('.'), isStringPath: true));
     }
 
     /// <summary>Appends <c>Include</c> of a collection navigation with a filter, such as <c>b =&gt; b.Posts.Where(...).Take(3)</c>.</summary>
@@ -148,7 +163,7 @@ public static class SqlQuery
         ArgumentNullException.ThrowIfNull(filter);
 
         var query = ToSqlQueryable(source);
-        return new IncludableSqlQueryable<T, TProperty>(query.Context, new IncludeNode(query.Tail, [navigationName], filter));
+        return new IncludableSqlQueryable<T, TProperty>(query.Context, new IncludeNode(query.Tail, navigationName.Split('.'), filter));
     }
 
     /// <summary>Appends <c>ThenInclude</c>: continues the path of the <c>Include</c> or <c>ThenInclude</c> before it.</summary>
@@ -185,7 +200,7 @@ public static class SqlQuery
             throw new InvalidOperationException(ExceptionMessages.ThenIncludeRequiresInclude);
         }
 
-        return new IncludableSqlQueryable<T, TProperty>(query.Context, new IncludeNode(query.Tail, [.. include.Path, navigationName], filter));
+        return new IncludableSqlQueryable<T, TProperty>(query.Context, new IncludeNode(query.Tail, [.. include.Path, .. navigationName.Split('.')], filter));
     }
 
     /// <summary>
@@ -203,6 +218,41 @@ public static class SqlQuery
         return query.Tail is RootNode { Sql: null, Unmapped: null }
             ? new SqlQueryable<TResult>(query.Context, new RootNode(typeof(TResult)))
             : new SqlQueryable<TResult>(query.Context, new WhereNode(query.Tail, new TypeTestTemplate("", typeof(TResult), exact: false), []));
+    }
+
+    /// <summary>Appends <c>TagWith</c>: the tag is written as SQL comments before the statement, as in EF Core.</summary>
+    public static IQueryable<T> TagWith<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source, string tag)
+        where T : class
+    {
+        ArgumentException.ThrowIfNullOrEmpty(tag);
+
+        var query = ToSqlQueryable(source);
+        return query.WithTail(new TagNode(query.Tail, tag));
+    }
+
+    /// <summary>Appends <c>TagWithCallSite</c>: the tag names the file and line of the call, as in EF Core.</summary>
+    public static IQueryable<T> TagWithCallSite<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source, string? filePath, int lineNumber)
+        where T : class
+        => TagWith(source, CallSiteTag(filePath, lineNumber));
+
+    /// <summary>Returns the query as an <see cref="IAsyncEnumerable{T}"/>, which runs it when enumerated: <c>AsAsyncEnumerable</c>.</summary>
+    public static IAsyncEnumerable<T> AsAsyncEnumerable<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source)
+        where T : class
+        => ToSqlQueryable(source);
+
+    /// <summary>The tag of <c>TagWithCallSite</c>, as EF Core writes it.</summary>
+    internal static string CallSiteTag(string? filePath, int lineNumber)
+        => "File: " + filePath + ":" + lineNumber.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Appends <c>IgnoreAutoIncludes()</c>, which includes none of the navigations the model configures with
+    /// <c>AutoInclude()</c>.
+    /// </summary>
+    public static IQueryable<T> IgnoreAutoIncludes<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source)
+        where T : class
+    {
+        var query = ToSqlQueryable(source);
+        return query.WithTail(new IgnoreAutoIncludesNode(query.Tail));
     }
 
     /// <summary>Appends <c>IgnoreQueryFilters()</c>, which disables every model query filter.</summary>
@@ -409,10 +459,32 @@ public static class SqlQuery
     // The collection navigation at the end of a path's references, and the parent key its foreign key matches.
     private static ProjectedCollection Bind(BoundEntity root, CollectionProjection collection, Func<Type, BoundEntity> bind)
     {
+        // The rows of an entity set matched by key, as through a navigation from the row's keys to theirs.
+        if (collection.SetType is { } setType)
+        {
+            var set = new BoundNavigation(
+                CollectionProjection.SetPath,
+                setType,
+                setType,
+                IsCollection: true,
+                IsOnDependent: false,
+                IsRequired: false,
+                InverseName: null,
+                [.. collection.OuterKeys.Select(root.GetProperty)],
+                collection.InnerKeys);
+            return new ProjectedCollection(collection, set, collection.OuterKeys);
+        }
+
         var names = collection.NavigationPath.Split('.');
         var entity = root;
         for (var i = 0; i < names.Length - 1; i++)
         {
+            // A collection stored as JSON, such as Visits or Prefs.Alerts: its elements are matched by the owner's key.
+            if (JsonCollection(entity, names, i, collection) is { } json)
+            {
+                return json;
+            }
+
             var reference = entity.GetNavigation(names[i]);
             if (reference.IsCollection)
             {
@@ -421,6 +493,11 @@ public static class SqlQuery
             }
 
             entity = bind(reference.TargetClrType);
+        }
+
+        if (JsonCollection(entity, names, names.Length - 1, collection) is { } lastJson)
+        {
+            return lastJson;
         }
 
         var navigation = entity.GetNavigation(names[^1]);
@@ -435,6 +512,18 @@ public static class SqlQuery
             collection,
             navigation,
             [.. navigation.SourceKey.Select(key => prefix.Length == 0 ? key.Name : prefix + "." + key.Name)]);
+    }
+
+    // The collection stored as JSON the names from index on are the path of in the entity, or null.
+    private static ProjectedCollection? JsonCollection(BoundEntity entity, string[] names, int index, CollectionProjection collection)
+    {
+        if (entity.FindJson(string.Join(".", names[index..])) is not { IsCollection: true } json || entity.PrimaryKey is not { Count: > 0 } key)
+        {
+            return null;
+        }
+
+        var prefix = string.Join(".", names[..index]);
+        return new ProjectedCollection(collection, Navigation: null, [.. key.Select(k => prefix.Length == 0 ? k.Name : prefix + "." + k.Name)], entity, json);
     }
 
     /// <summary>Appends <c>Join</c> with its result selector, which is a projection of both entities.</summary>
@@ -828,6 +917,8 @@ public static class SqlQuery
                 WhereNode => root,
                 TrackingNode tracking => new TrackingNode(root, tracking.Behavior),
                 IgnoreQueryFiltersNode ignore => new IgnoreQueryFiltersNode(root, ignore.FilterKeys),
+                IgnoreAutoIncludesNode => new IgnoreAutoIncludesNode(root),
+                TagNode tag => new TagNode(root, tag.Tag),
                 _ => throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture, ExceptionMessages.RightJoinOuter, node.GetType().Name)),
             };
         }
@@ -1009,6 +1100,34 @@ public static class SqlQuery
         ArgumentException.ThrowIfNullOrEmpty(sql);
 
         return new SqlQueryable<T>(set.GetService<ICurrentDbContext>().Context, new RootNode(typeof(T), new RawSql(sql, parameters ?? [], alwaysFormat: false)));
+    }
+
+    /// <summary>
+    /// Starts a query at a table-valued function: the method of the context, named <paramref name="methodName"/>, that
+    /// EF Core maps with <c>HasDbFunction</c> and runs through <c>FromExpression</c>. Each argument becomes a parameter.
+    /// <see langword="null"/> when the model maps no function to the method, which then runs as it is.
+    /// </summary>
+    public static IQueryable<T>? FromFunction<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(DbContext context, string methodName, object?[] arguments)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentException.ThrowIfNullOrEmpty(methodName);
+        ArgumentNullException.ThrowIfNull(arguments);
+
+        var contextType = context.GetType();
+        var function = context.Model.GetDbFunctions().FirstOrDefault(f => !f.IsScalar && f.Parameters.Count == arguments.Length
+                && f.MethodInfo is { } method && method.Name == methodName && method.DeclaringType?.IsAssignableFrom(contextType) == true);
+        if (function is null)
+        {
+            return null;
+        }
+
+        // The function's name is part of the format, so its braces are escaped; each argument is a placeholder.
+        var name = "[" + (function.Schema ?? "dbo").Replace("]", "]]", StringComparison.Ordinal) + "].["
+            + function.Name.Replace("]", "]]", StringComparison.Ordinal) + "]";
+        name = name.Replace("{", "{{", StringComparison.Ordinal).Replace("}", "}}", StringComparison.Ordinal);
+        var placeholders = string.Join(", ", Enumerable.Range(0, arguments.Length).Select(static i => "{" + i.ToString(CultureInfo.InvariantCulture) + "}"));
+        return new SqlQueryable<T>(context, new RootNode(typeof(T), new RawSql("SELECT * FROM " + name + "(" + placeholders + ")", arguments, alwaysFormat: true)));
     }
 
     /// <summary>Deletes the rows the query selects and returns how many were deleted: <c>ExecuteDelete</c>.</summary>

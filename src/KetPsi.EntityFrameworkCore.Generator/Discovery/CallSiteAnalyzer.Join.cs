@@ -20,12 +20,14 @@ internal static partial class CallSiteAnalyzer
     private const string ReasonAliasAfterPaging = "filter, order, project and join before Skip, Take and Distinct";
     private const string ReasonGroupJoinResult =
         "the result selector of a GroupJoin must make an anonymous type of the outer row and its group, such as (b, posts) => new { b, posts }";
+    private const string ReasonGroupJoinInnerVariables =
+        "the inner query of a GroupJoin whose group is aggregated or listed can't read variables yet; filter the group in the result selector, such as posts.Where(p => p.Id > id).Count()";
     private const string ReasonGroupJoinFollowedBy =
         "a GroupJoin must be followed by SelectMany over its group, such as SelectMany(x => x.posts.DefaultIfEmpty(), (x, p) => ...)";
     private const string ReasonSelectManyRow =
         "the collection selector must be a collection navigation, such as b => b.Posts, or another set of the context, optionally with Where and DefaultIfEmpty()";
     private const string ReasonSelectManyCorrelated =
-        "a Where on the collection can read the row only when the row is the queried entity itself; select the collection before projecting";
+        "a Where on the collection can read the row's columns and entities, not its computed members";
     private const string ReasonSelectManyOperators =
         "the collection takes Where, then OrderBy and ThenBy, then Skip and Take, then DefaultIfEmpty(), such as b => b.Posts.Where(p => p.IsPublic).OrderBy(p => p.Title).Take(3)";
     private const string ReasonSelectManyOrdering = "an ordering of the collection must read a property of its entity, or a path through its references";
@@ -201,6 +203,91 @@ internal static partial class CallSiteAnalyzer
         }
 
         return (new GroupJoinTranslation(new JoinModel(outerKeys.ToEquatableArray(), innerKeys.ToEquatableArray(), EntityDiscovery.TypeName(inner)), aliases), null);
+    }
+
+    /// <summary>
+    /// A <c>GroupJoin</c> of the entity query whose result selector reads its group through counts, aggregates, tests
+    /// or collections of it, such as <c>(b, posts) =&gt; new { b.Id, Count = posts.Count() }</c>: a <c>Select</c> of
+    /// the outer entity, with the group as the rows of the inner query whose key matches the row's, as EF Core
+    /// translates it. Null when its keys or inner query don't translate.
+    /// </summary>
+    private static (ProjectionModel? Projection, IReadOnlyList<Alias>? Aliases, DiagnosticInfo? Diagnostic)? TranslateGroupJoinSelect(
+        IInvocationOperation groupJoin, INamedTypeSymbol outer, SemanticModel model, LocationInfo location, CancellationToken cancellationToken)
+    {
+        const string Templates = "global::KetPsi.EntityFrameworkCore.Infrastructure.Templates";
+        var innerArgument = groupJoin.Arguments.First(static a => a.Parameter?.Ordinal == 1).Value;
+        if (groupJoin.TargetMethod.TypeArguments[1] is not INamedTypeSymbol { TypeKind: TypeKind.Class } inner
+            || innerArgument.Syntax is not ExpressionSyntax innerSyntax
+            || !IsFilteredSet(innerArgument, model, cancellationToken)
+            || LambdaAt(groupJoin, 2) is not { } outerKey || LambdaAt(groupJoin, 3) is not { } innerKey || LambdaAt(groupJoin, 4) is not { } result
+            || KeyPaths(outerKey, Alias.At("", outer), innerSide: false, model, cancellationToken) is not { } outerKeys
+            || KeyPaths(innerKey, Alias.At("", inner), innerSide: true, model, cancellationToken) is not { } innerKeys
+            || outerKeys.Count != innerKeys.Count)
+        {
+            return null;
+        }
+
+        // The result selector's variables are the only ones the interceptor reads; the inner query's conditions can't read others.
+        if (ReadsVariables(innerSyntax, model, cancellationToken))
+        {
+            return (null, null, JoinDiagnostic(innerSyntax, ReasonGroupJoinInnerVariables));
+        }
+
+        // Each inner key equals the outer row's, which the inner rows' condition reads one level out.
+        var correlation = outerKeys
+            .Select((outerPath, i) => $"new {Templates}.ValueComparisonTemplate(new {Templates}.PropertyValueTemplate(\"{innerKeys[i]}\"), " +
+                $"{Templates}.ComparisonOperator.Equal, new {Templates}.PropertyValueTemplate(\"^{outerPath}\"))")
+            .Aggregate((left, right) => $"new {Templates}.AndTemplate({left}, {right})");
+        var group = new Alias("", JoinPathPrefix + "0", inner, IsGroup: true, Set: new GroupSet(innerSyntax, correlation, outerKeys, innerKeys));
+        return ProjectionTranslator.Translate(result, [Alias.At("", outer), [group]], model, location, cancellationToken);
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex OuterName = new(
+        "\"\\^(?!\\^)([^\"]*)\"", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// A correlated condition over a projected row, whose names of the row are its member paths, such as <c>"^b.Name"</c>,
+    /// with each renamed to the query path its alias stands for, such as <c>"^$0.Name"</c>; null when a member stands
+    /// for no column or entity.
+    /// </summary>
+    private static string? OuterNamesThrough(string template, IReadOnlyList<Alias> aliases)
+    {
+        var failed = false;
+        var renamed = OuterName.Replace(template, match =>
+        {
+            var member = match.Groups[1].Value;
+            foreach (var alias in aliases.OrderByDescending(static a => a.MemberPath.Length))
+            {
+                var isPrefix = alias.MemberPath.Length == 0 || member.StartsWith(alias.MemberPath + ".", StringComparison.Ordinal);
+                if (alias.IsEntity && (member == alias.MemberPath || isPrefix))
+                {
+                    var rest = member == alias.MemberPath ? "" : alias.MemberPath.Length == 0 ? member : member.Substring(alias.MemberPath.Length + 1);
+                    return "\"^" + Alias.Combine(alias.Path, rest.Length == 0 ? [] : [rest]) + "\"";
+                }
+
+                if (!alias.IsEntity && !alias.IsGroup && member == alias.MemberPath)
+                {
+                    return "\"^" + alias.Path + "\"";
+                }
+            }
+
+            failed = true;
+            return match.Value;
+        });
+        return failed ? null : renamed;
+    }
+
+    // Whether an inner query reads a local or a parameter of the enclosing method, other than the context it starts from.
+    private static bool ReadsVariables(ExpressionSyntax inner, SemanticModel model, CancellationToken cancellationToken)
+    {
+        var lambdas = inner.DescendantNodes().OfType<LambdaExpressionSyntax>().ToList();
+        return lambdas.SelectMany(static l => l.DescendantNodes().OfType<IdentifierNameSyntax>()).Any(identifier =>
+            model.GetSymbolInfo(identifier, cancellationToken).Symbol switch
+            {
+                ILocalSymbol => true,
+                IParameterSymbol parameter => !lambdas.Any(l => parameter.DeclaringSyntaxReferences.Any(r => l.Span.Contains(r.Span))),
+                _ => false,
+            });
     }
 
     // The members of a GroupJoin's result: the outer row, members of it, and the group; null for anything else.
@@ -431,10 +518,6 @@ internal static partial class CallSiteAnalyzer
         if (conditions.Count > 0)
         {
             var correlated = conditions.Any(c => ReadsParameter(c, parameter, model, cancellationToken));
-            if (correlated && !IsQueriedEntity(aliases))
-            {
-                return (null, null, JoinDiagnostic(collection.Body, ReasonSelectManyCorrelated));
-            }
 
             var slots = new List<string>();
             string? template = null;
@@ -445,6 +528,18 @@ internal static partial class CallSiteAnalyzer
                     var translated = correlated
                         ? PredicateTranslator.TranslateCorrelatedPredicate(condition, parameter, model, slots, cancellationToken)
                         : PredicateTranslator.TranslateElementPredicate(condition, model, slots, cancellationToken);
+
+                    // The row's members are named by what they stand for, such as "^$0.Name" for x.b.Name of a pair.
+                    if (correlated && !IsQueriedEntity(aliases))
+                    {
+                        if (OuterNamesThrough(translated, aliases) is not { } renamed)
+                        {
+                            return (null, null, JoinDiagnostic(collection.Body, ReasonSelectManyCorrelated));
+                        }
+
+                        translated = renamed;
+                    }
+
                     template = template is null ? translated : $"new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.AndTemplate({template}, {translated})";
                 }
             }
@@ -735,6 +830,25 @@ internal static partial class CallSiteAnalyzer
             var (translation, diagnostic) = TranslateGroupJoin(operation, outer, index, semanticModel, cancellationToken);
             if (translation is not { } groupJoin)
             {
+                // A result selector that reads the group's rows rather than the group selects from the outer entity.
+                if (index == 0 && projectedFrom is null
+                    && TranslateGroupJoinSelect(operation, elementSymbol, semanticModel, location, cancellationToken) is var (selected, _, selectDiagnostic))
+                {
+                    return selected is null
+                        ? Failed(selectDiagnostic ?? diagnostic!)
+                        : new CallSite(
+                            _elementType,
+                            location,
+                            OperatorKind.Select,
+                            IsAsync: false,
+                            HasPredicate: false,
+                            Diagnostic: null,
+                            Entity: elementSymbol.TypeKind == TypeKind.Class ? EntityShapeBuilder.Build(elementSymbol, semanticModel.Compilation, location) : null,
+                            Interception: semanticModel.GetInterceptableLocation(invocation, cancellationToken)?.GetInterceptsLocationAttributeSyntax(),
+                            Signature: GetGenericSignature(operation.TargetMethod),
+                            Projection: selected);
+                }
+
                 return diagnostic is null ? Unsupported() : Failed(diagnostic);
             }
 

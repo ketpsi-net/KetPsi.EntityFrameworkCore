@@ -18,8 +18,18 @@ namespace KetPsi.EntityFrameworkCore.Generator.Discovery;
 /// Whether it is the group of a <c>GroupJoin</c>, the inner entities at its join path, which only the <c>SelectMany</c>
 /// after it reads.
 /// </param>
+/// <param name="Set">
+/// For the group of a <c>GroupJoin</c> its result selector reads, the rows it stands for: a correlated set the
+/// projection counts, aggregates or tests.
+/// </param>
 internal sealed record Alias(
-    string MemberPath, string Path, INamedTypeSymbol Entity, IPropertySymbol? Property = null, ITypeSymbol? ScalarType = null, bool IsGroup = false)
+    string MemberPath,
+    string Path,
+    INamedTypeSymbol Entity,
+    IPropertySymbol? Property = null,
+    ITypeSymbol? ScalarType = null,
+    bool IsGroup = false,
+    GroupSet? Set = null)
 {
     public bool IsEntity => Property is null && ScalarType is null && !IsGroup;
 
@@ -34,7 +44,7 @@ internal sealed record Alias(
     public static AliasedPath? Resolve(IOperation operation, IReadOnlyDictionary<IParameterSymbol, IReadOnlyList<Alias>> parameters)
     {
         var chain = new List<IPropertySymbol>();
-        while (operation is IPropertyReferenceOperation { Instance: { } instance, Property: var property })
+        while (operation is IPropertyReferenceOperation { Instance: { } instance, Property: { IsIndexer: false } property })
         {
             chain.Insert(0, property);
             operation = instance;
@@ -85,6 +95,16 @@ internal sealed record Alias(
     public static string Combine(string prefix, IEnumerable<string> names)
         => string.Join(".", new[] { prefix }.Concat(names).Where(static n => n.Length > 0));
 }
+
+/// <summary>
+/// The rows the group of a <c>GroupJoin</c> stands for: those of its inner query whose key matches the outer row's.
+/// </summary>
+/// <param name="Inner">The inner query, such as <c>db.Posts</c>.</param>
+/// <param name="Correlation">The condition template that matches the inner key with the outer row's, whose names start with <c>^</c>.</param>
+/// <param name="OuterKeys">The outer row's key paths.</param>
+/// <param name="InnerKeys">The inner rows' key properties, in the order of <paramref name="OuterKeys"/>.</param>
+internal sealed record GroupSet(
+    Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax Inner, string Correlation, IReadOnlyList<string> OuterKeys, IReadOnlyList<string> InnerKeys);
 
 /// <summary>A member chain resolved through an <see cref="Alias"/>.</summary>
 /// <param name="Prefix">The query path of the alias.</param>

@@ -26,6 +26,8 @@ public sealed class SqlServerFixture : IAsyncLifetime
         await db.Database.ExecuteSqlRawAsync("CREATE VIEW diff.GadgetNames AS SELECT Id, Name, Quantity FROM diff.Gadgets");
         await db.Database.ExecuteSqlRawAsync("CREATE VIEW diff.GadgetStats AS SELECT Name, Quantity FROM diff.Gadgets");
         await db.Database.ExecuteSqlRawAsync("CREATE FUNCTION dbo.ActiveGadgets() RETURNS TABLE AS RETURN SELECT Id, Name FROM diff.Gadgets WHERE IsActive = 1");
+        await db.Database.ExecuteSqlRawAsync(
+            "CREATE FUNCTION dbo.GadgetsOver(@min int, @prefix nvarchar(50)) RETURNS TABLE AS RETURN SELECT * FROM diff.Gadgets WHERE Quantity > @min AND Name LIKE @prefix + '%'");
         db.Authors.AddRange(SeedData.Authors());
         foreach (var blog in SeedData.Blogs())
         {
@@ -59,6 +61,11 @@ public sealed class SqlServerFixture : IAsyncLifetime
         db.Media.AddRange(SeedData.Media());
         db.Invoices.AddRange(SeedData.Invoices());
         db.Payments.AddRange(SeedData.Payments());
+        db.Vehicles.AddRange(SeedData.Vehicles());
+        db.Stores.AddRange(SeedData.Stores());
+        db.Clubs.AddRange(SeedData.Clubs());
+        db.Assets.AddRange(SeedData.Assets());
+        db.Passes.AddRange(SeedData.Passes());
 
         await db.SaveChangesAsync();
     }

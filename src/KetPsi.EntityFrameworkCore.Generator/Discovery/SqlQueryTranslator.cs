@@ -131,7 +131,7 @@ internal static class SqlQueryTranslator
     // typeof(...) takes no nullable reference annotation.
     private static string TypeOfName(ITypeSymbol type) => EntityDiscovery.TypeName(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated));
 
-    private static IPropertySymbol? FindProperty(INamedTypeSymbol type, string name)
+    internal static IPropertySymbol? FindProperty(INamedTypeSymbol type, string name)
     {
         for (var current = type; current is not null; current = current.BaseType)
         {

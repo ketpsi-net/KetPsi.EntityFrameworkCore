@@ -73,6 +73,18 @@ public sealed class EfCoreFallbackTests
     }
 
     [Fact]
+    public void On_AQueryPassedToAFailingQuery_RunsWithItThroughEfCore()
+    {
+        // EF Core can't run the inner query if KetPsi has made it its own.
+        var run = Run("var r = db.Blogs.Where(b => b.Rating > 1).Concat(db.Blogs.AsNoTracking().Where(b => b.IsActive)).ToList();", fallback: true);
+
+        Assert.All(run.Diagnostics, static d => Assert.Equal(("KP0010", DiagnosticSeverity.Warning), (d.Id, d.Severity)));
+        Assert.NotEmpty(run.Diagnostics);
+        Assert.DoesNotContain(run.Result.Results.Single().GeneratedSources, static s => s.HintName == InterceptorEmitter.HintName);
+        Assert.Empty(run.OutputProblems());
+    }
+
+    [Fact]
     public void On_AnExecuteUpdateSetterKetPsiCantTranslate_LeavesTheUpdateToEfCore()
     {
         var run = Run("""var r = db.Blogs.Where(b => b.Id == 1).ExecuteUpdate(s => s.SetProperty(b => b.Name, b => b.Name.PadLeft(3)));""", fallback: true);

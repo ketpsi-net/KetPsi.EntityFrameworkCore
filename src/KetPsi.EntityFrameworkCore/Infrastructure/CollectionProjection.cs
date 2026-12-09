@@ -24,8 +24,14 @@ public abstract class CollectionProjection
     /// </summary>
     public const string GroupRowsPath = "<group>";
 
-    /// <summary>The path of the first row of a group, in its order, which <c>g.First()</c> and <c>g.FirstOrDefault()</c> read.</summary>
+    /// <summary>
+    /// The path of one row of a group, in its order, which <c>g.First()</c>, <c>g.FirstOrDefault()</c>, <c>g.Last()</c>
+    /// and <c>g.ElementAtOrDefault(n)</c> read: the first after <see cref="Skip"/>.
+    /// </summary>
     public const string GroupFirstPath = "<group:first>";
+
+    /// <summary>The navigation path of the rows of an entity set matched to the row by key, as <see cref="SetType"/> names them.</summary>
+    public const string SetPath = "<set>";
 
     private protected CollectionProjection(
         string navigationPath,
@@ -33,7 +39,10 @@ public abstract class CollectionProjection
         object?[] slotValues,
         IReadOnlyList<CollectionOrdering> orderings,
         IReadOnlyList<string> propertyNames,
-        IReadOnlyList<string> entityPaths)
+        IReadOnlyList<string> entityPaths,
+        Type? setType = null,
+        IReadOnlyList<string>? outerKeys = null,
+        IReadOnlyList<string>? innerKeys = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(navigationPath);
         ArgumentNullException.ThrowIfNull(slotValues);
@@ -46,6 +55,9 @@ public abstract class CollectionProjection
         }
 
         NavigationPath = navigationPath;
+        SetType = setType;
+        OuterKeys = outerKeys ?? [];
+        InnerKeys = innerKeys ?? [];
         Predicate = predicate;
         SlotValues = slotValues;
         Orderings = orderings;
@@ -56,11 +68,32 @@ public abstract class CollectionProjection
     /// <summary>The collection navigation, or a path to one through references, such as <c>Blog.Posts</c>.</summary>
     public string NavigationPath { get; }
 
+    /// <summary>
+    /// For the rows of an entity set, such as <c>db.Posts.Where(p =&gt; p.BlogId == b.Id)</c> or the group of a
+    /// <c>GroupJoin</c>, its entity type; <see langword="null"/> for a navigation.
+    /// </summary>
+    public Type? SetType { get; }
+
+    /// <summary>For the rows of an entity set, the property paths of the row its <see cref="InnerKeys"/> match.</summary>
+    public IReadOnlyList<string> OuterKeys { get; }
+
+    /// <summary>For the rows of an entity set, their properties that match the row's <see cref="OuterKeys"/>.</summary>
+    public IReadOnlyList<string> InnerKeys { get; }
+
     /// <summary>Whether these are rows of a group: <see cref="GroupRowsPath"/> or <see cref="GroupFirstPath"/>.</summary>
     internal bool IsGroupRows => NavigationPath is GroupRowsPath or GroupFirstPath;
 
     /// <summary>The condition on the related rows, or <see langword="null"/> for all of them.</summary>
     public PredicateTemplate? Predicate { get; }
+
+    /// <summary>For the rows of a group, how many of each group's rows are skipped, in its order, as <c>Skip</c> does.</summary>
+    public int Skip { get; init; }
+
+    /// <summary>
+    /// For the rows of a group, how many of each group's rows are read after <see cref="Skip"/>, as <c>Take</c> does;
+    /// <see langword="null"/> for all of them.
+    /// </summary>
+    public int? Take { get; init; }
 
     /// <summary>The value slots of <see cref="Predicate"/>.</summary>
     public object?[] SlotValues { get; }
@@ -111,6 +144,39 @@ public sealed class CollectionProjection<TElement> : CollectionProjection
         : base(navigationPath, predicate, slotValues, orderings, propertyNames, entityPaths)
     {
         ArgumentNullException.ThrowIfNull(reader);
+        _reader = reader;
+    }
+
+    /// <summary>Creates the projected collection of the rows of an entity set whose keys match the row's.</summary>
+    /// <param name="setType">The entity type of the set.</param>
+    /// <param name="outerKeys">The property paths of the row the rows' keys match.</param>
+    /// <param name="innerKeys">The rows' properties that match <paramref name="outerKeys"/>, in the same order.</param>
+    /// <param name="predicate">The condition on the rows, or <see langword="null"/> for all of them.</param>
+    /// <param name="slotValues">The value slots of <paramref name="predicate"/>.</param>
+    /// <param name="orderings">The orderings of the elements, first to last.</param>
+    /// <param name="propertyNames">The property paths the element reader reads, in the order of its ordinals.</param>
+    /// <param name="entityPaths">The navigation paths of the entities the element reader uses.</param>
+    /// <param name="reader">The generated reader that builds one element from a row of the set.</param>
+    /// <exception cref="ArgumentException">The keys don't pair up, or the element reads no property and no entity.</exception>
+    public CollectionProjection(
+        Type setType,
+        IReadOnlyList<string> outerKeys,
+        IReadOnlyList<string> innerKeys,
+        PredicateTemplate? predicate,
+        object?[] slotValues,
+        IReadOnlyList<CollectionOrdering> orderings,
+        IReadOnlyList<string> propertyNames,
+        IReadOnlyList<string> entityPaths,
+        ProjectionReader<TElement> reader)
+        : base(SetPath, predicate, slotValues, orderings, propertyNames, entityPaths, setType, outerKeys, innerKeys)
+    {
+        ArgumentNullException.ThrowIfNull(setType);
+        ArgumentNullException.ThrowIfNull(reader);
+        if (outerKeys.Count == 0 || outerKeys.Count != innerKeys.Count)
+        {
+            throw new ArgumentException(ExceptionMessages.SetKeysMismatch, nameof(innerKeys));
+        }
+
         _reader = reader;
     }
 

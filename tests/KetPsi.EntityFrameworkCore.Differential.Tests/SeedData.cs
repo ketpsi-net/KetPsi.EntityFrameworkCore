@@ -224,6 +224,55 @@ internal static class SeedData
         new() { Id = 3, DogId = 3, Color = "red" },
     ];
 
+    // Assets of a table per type: a machine with a warranty and one without, a tool, and a plain asset.
+    public static IEnumerable<Asset> Assets() =>
+    [
+        new Asset { Id = 1, Name = "desk", Spot = new() { City = "Oslo", Zone = 1 }, Tags = ["wood"] },
+        new Machine { Id = 2, Name = "lathe", Spot = new() { City = "Rome", Zone = 2 }, Tags = ["metal", "big"], Power = 5, Warranty = new() { Years = 3, Vendor = "Acme" } },
+        new Machine { Id = 3, Name = "drill", Spot = new() { City = "Oslo", Zone = 3 }, Power = 2 },
+        new Tool { Id = 4, Name = "saw", Spot = new() { City = "Lima", Zone = 1 }, Size = new() { Width = 3, Height = 40 } },
+    ];
+
+    // Passes of a table per concrete type, each with a seat and codes.
+    public static IEnumerable<Pass> Passes() =>
+    [
+        new RailPass { Id = 1, Price = 12.5m, Seat = new() { Row = 4, Number = 2 }, Codes = [7, 9], Coach = "B", Route = new() { From = "Oslo", To = "Bergen" } },
+        new RailPass { Id = 2, Price = 30m, Seat = new() { Row = 1, Number = 1 }, Coach = "A", Route = new() { From = "Rome", To = "Pisa" } },
+        new BusPass { Id = 3, Price = 2m, Seat = new() { Row = 9, Number = 3 }, Codes = [1], Line = 42 },
+    ];
+
+    // A club with an active member, one with only inactive ones and one without members, which its filter hides.
+    public static IEnumerable<Club> Clubs() =>
+    [
+        new Club { Id = 1, Name = "c1", Members = [new Member { Id = 1, Name = "m1", IsActive = true }, new Member { Id = 2, Name = "m2" }] },
+        new Club { Id = 2, Name = "c2", Members = [new Member { Id = 3, Name = "m3" }] },
+        new Club { Id = 3, Name = "c3" },
+        new Club { Id = 4, Name = "c4", Members = [new Member { Id = 4, Name = "m4", IsActive = true }] },
+    ];
+
+    // Stores with an office in a table of its own or none, and a dock of a type customers own too.
+    public static IEnumerable<Store> Stores() =>
+    [
+        new Store { Id = 1, Name = "s1", Office = new Office { City = "Lyon", Floor = 1, Phone = "11" }, Dock = new Location { City = "Lyon", Floor = 0 } },
+        new Store { Id = 2, Name = "s2" },
+        new Store { Id = 3, Name = "s3", Office = new Office { City = "Nice", Floor = 2 } },
+    ];
+
+    // Two cars with engines and drivers, one shared, and a bike, which has no engine.
+    public static IEnumerable<Vehicle> Vehicles()
+    {
+        var al = new Driver { Id = 1, Name = "Al" };
+        var bo = new Driver { Id = 2, Name = "Bo" };
+        return
+        [
+            new Car { Id = 1, Name = "c1", Engine = new Engine { Power = 100, Fuel = "gas" }, Drivers = [al, bo] },
+            new Car { Id = 2, Name = "c2", Engine = new Engine { Power = 50, Fuel = "ev" }, Drivers = [bo] },
+            new Bike { Id = 3, Name = "b3", Gears = 7 },
+            new Car { Id = 4, Name = "c4", Engine = new Engine { Power = 70, Fuel = "ev" } },
+            new Bike { Id = 5, Name = "b5", Gears = 21 },
+        ];
+    }
+
     // Two customers in one city, a nested country shared by two, an optional owned work place missing for one.
     public static IEnumerable<Customer> Customers() =>
     [
@@ -264,8 +313,8 @@ internal static class SeedData
             },
             Visits = id switch
             {
-                1 => [new Visit { At = new DateTime(2025, 1, 1, 8, 30, 0), Pages = 5 }, new Visit { At = new DateTime(2025, 1, 2), Pages = 2 }],
-                2 => [new Visit { At = new DateTime(2025, 2, 1), Pages = 1 }],
+                1 => [new Visit { At = new DateTime(2025, 1, 1, 8, 30, 0), Pages = 5, Device = new Device { Name = "phone", Os = "ios" } }, new Visit { At = new DateTime(2025, 1, 2), Pages = 2 }],
+                2 => [new Visit { At = new DateTime(2025, 2, 1), Pages = 1, Device = new Device { Name = "laptop" } }],
                 4 => [new Visit { At = new DateTime(2025, 3, 1), Pages = 7 }],
                 _ => [],
             },
@@ -344,5 +393,7 @@ internal static class SeedData
             IsArchived = isArchived,
             Points = points,
             DueAt = new DateTime(2024, 2, id, 9, 30, 0, DateTimeKind.Utc),
+            Link = id % 3 == 0 ? null : new Uri($"https://t.example/{code}"),
+            Contact = id % 2 == 0 ? null : new Email($"{code}@t{id % 3}.example"),
         };
 }

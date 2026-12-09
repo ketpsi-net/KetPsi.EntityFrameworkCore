@@ -28,7 +28,7 @@ namespace AotSample.CompiledModel
                 "AotSample.Coupon",
                 typeof(Coupon),
                 baseEntityType,
-                propertyCount: 5,
+                propertyCount: 7,
                 navigationCount: 1,
                 foreignKeyCount: 1,
                 unnamedIndexCount: 1,
@@ -246,6 +246,62 @@ namespace AotSample.CompiledModel
             isActive.SetSentinelFromProviderValue("N");
             isActive.AddAnnotation("SqlServer:ValueGenerationStrategy", SqlServerValueGenerationStrategy.None);
 
+            var note = runtimeEntityType.AddProperty(
+                "Note",
+                typeof(CouponNote),
+                propertyInfo: typeof(Coupon).GetProperty("Note", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly),
+                fieldInfo: typeof(Coupon).GetField("<Note>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly),
+                nullable: true,
+                maxLength: 30);
+            note.SetGetter(
+                CouponNote (Coupon entity) => CouponUnsafeAccessors.Note(entity),
+                bool (Coupon entity) => CouponUnsafeAccessors.Note(entity) == null,
+                CouponNote (Coupon instance) => CouponUnsafeAccessors.Note(instance),
+                bool (Coupon instance) => CouponUnsafeAccessors.Note(instance) == null);
+            note.SetSetter(
+                (Coupon entity, CouponNote value) => CouponUnsafeAccessors.Note(entity) = value);
+            note.SetMaterializationSetter(
+                (Coupon entity, CouponNote value) => CouponUnsafeAccessors.Note(entity) = value);
+            note.SetAccessors(
+                CouponNote (InternalEntityEntry entry) => CouponUnsafeAccessors.Note(((Coupon)(entry.Entity))),
+                CouponNote (InternalEntityEntry entry) => CouponUnsafeAccessors.Note(((Coupon)(entry.Entity))),
+                CouponNote (InternalEntityEntry entry) => entry.ReadOriginalValue<CouponNote>(note, 4),
+                CouponNote (InternalEntityEntry entry) => entry.GetCurrentValue<CouponNote>(note),
+                object (ValueBuffer valueBuffer) => valueBuffer[4]);
+            note.SetPropertyIndexes(
+                index: 4,
+                originalValueIndex: 4,
+                shadowIndex: -1,
+                relationshipIndex: -1,
+                storeGenerationIndex: -1);
+            note.TypeMapping = SqlServerStringTypeMapping.Default.Clone(
+                comparer: new ValueComparer<CouponNote>(
+                    bool (CouponNote v1, CouponNote v2) => v1 == null && v2 == null || v1 != null && v2 != null && v1.Equals(v2),
+                    int (CouponNote v) => ((object)v).GetHashCode(),
+                    CouponNote (CouponNote v) => v),
+                keyComparer: new ValueComparer<CouponNote>(
+                    bool (CouponNote v1, CouponNote v2) => v1 == null && v2 == null || v1 != null && v2 != null && v1.Equals(v2),
+                    int (CouponNote v) => ((object)v).GetHashCode(),
+                    CouponNote (CouponNote v) => v),
+                providerValueComparer: new ValueComparer<string>(
+                    bool (string v1, string v2) => v1 == v2,
+                    int (string v) => ((object)v).GetHashCode(),
+                    string (string v) => v),
+                mappingInfo: new RelationalTypeMappingInfo(
+                    storeTypeName: "nvarchar(30)",
+                    size: 30,
+                    unicode: true,
+                    dbType: System.Data.DbType.String),
+                converter: new ValueConverter<CouponNote, string>(
+                    string (CouponNote n) => n.Text,
+                    CouponNote (string v) => new CouponNote(v)),
+                jsonValueReaderWriter: new JsonConvertedValueReaderWriter<CouponNote, string>(
+                    JsonStringReaderWriter.Instance,
+                    new ValueConverter<CouponNote, string>(
+                        string (CouponNote n) => n.Text,
+                        CouponNote (string v) => new CouponNote(v))));
+            note.AddAnnotation("SqlServer:ValueGenerationStrategy", SqlServerValueGenerationStrategy.None);
+
             var productId = runtimeEntityType.AddProperty(
                 "ProductId",
                 typeof(int),
@@ -262,14 +318,14 @@ namespace AotSample.CompiledModel
             productId.SetMaterializationSetter(
                 (Coupon entity, int value) => CouponUnsafeAccessors.ProductId(entity) = value);
             productId.SetAccessors(
-                int (InternalEntityEntry entry) => (entry.FlaggedAsStoreGenerated(4) ? entry.ReadStoreGeneratedValue<int>(0) : (entry.FlaggedAsTemporary(4) && CouponUnsafeAccessors.ProductId(((Coupon)(entry.Entity))) == 0 ? entry.ReadTemporaryValue<int>(0) : CouponUnsafeAccessors.ProductId(((Coupon)(entry.Entity))))),
+                int (InternalEntityEntry entry) => (entry.FlaggedAsStoreGenerated(5) ? entry.ReadStoreGeneratedValue<int>(0) : (entry.FlaggedAsTemporary(5) && CouponUnsafeAccessors.ProductId(((Coupon)(entry.Entity))) == 0 ? entry.ReadTemporaryValue<int>(0) : CouponUnsafeAccessors.ProductId(((Coupon)(entry.Entity))))),
                 int (InternalEntityEntry entry) => CouponUnsafeAccessors.ProductId(((Coupon)(entry.Entity))),
-                int (InternalEntityEntry entry) => entry.ReadOriginalValue<int>(productId, 4),
+                int (InternalEntityEntry entry) => entry.ReadOriginalValue<int>(productId, 5),
                 int (InternalEntityEntry entry) => entry.ReadRelationshipSnapshotValue<int>(productId, 1),
-                object (ValueBuffer valueBuffer) => valueBuffer[4]);
+                object (ValueBuffer valueBuffer) => valueBuffer[5]);
             productId.SetPropertyIndexes(
-                index: 4,
-                originalValueIndex: 4,
+                index: 5,
+                originalValueIndex: 5,
                 shadowIndex: -1,
                 relationshipIndex: 1,
                 storeGenerationIndex: 0);
@@ -288,6 +344,62 @@ namespace AotSample.CompiledModel
                     int (int v) => v));
             productId.SetCurrentValueComparer(new EntryCurrentValueComparer<int>(productId));
             productId.AddAnnotation("SqlServer:ValueGenerationStrategy", SqlServerValueGenerationStrategy.None);
+
+            var terms = runtimeEntityType.AddProperty(
+                "Terms",
+                typeof(Uri),
+                propertyInfo: typeof(Coupon).GetProperty("Terms", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly),
+                fieldInfo: typeof(Coupon).GetField("<Terms>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly),
+                nullable: true,
+                maxLength: 50);
+            terms.SetGetter(
+                Uri (Coupon entity) => CouponUnsafeAccessors.Terms(entity),
+                bool (Coupon entity) => CouponUnsafeAccessors.Terms(entity) == null,
+                Uri (Coupon instance) => CouponUnsafeAccessors.Terms(instance),
+                bool (Coupon instance) => CouponUnsafeAccessors.Terms(instance) == null);
+            terms.SetSetter(
+                (Coupon entity, Uri value) => CouponUnsafeAccessors.Terms(entity) = value);
+            terms.SetMaterializationSetter(
+                (Coupon entity, Uri value) => CouponUnsafeAccessors.Terms(entity) = value);
+            terms.SetAccessors(
+                Uri (InternalEntityEntry entry) => CouponUnsafeAccessors.Terms(((Coupon)(entry.Entity))),
+                Uri (InternalEntityEntry entry) => CouponUnsafeAccessors.Terms(((Coupon)(entry.Entity))),
+                Uri (InternalEntityEntry entry) => entry.ReadOriginalValue<Uri>(terms, 6),
+                Uri (InternalEntityEntry entry) => entry.GetCurrentValue<Uri>(terms),
+                object (ValueBuffer valueBuffer) => valueBuffer[6]);
+            terms.SetPropertyIndexes(
+                index: 6,
+                originalValueIndex: 6,
+                shadowIndex: -1,
+                relationshipIndex: -1,
+                storeGenerationIndex: -1);
+            terms.TypeMapping = SqlServerStringTypeMapping.Default.Clone(
+                comparer: new ValueComparer<Uri>(
+                    bool (Uri v1, Uri v2) => v1 == null && v2 == null || v1 != null && v2 != null && v1.Equals(v2),
+                    int (Uri v) => ((object)v).GetHashCode(),
+                    Uri (Uri v) => v),
+                keyComparer: new ValueComparer<Uri>(
+                    bool (Uri v1, Uri v2) => v1 == null && v2 == null || v1 != null && v2 != null && v1.Equals(v2),
+                    int (Uri v) => ((object)v).GetHashCode(),
+                    Uri (Uri v) => v),
+                providerValueComparer: new ValueComparer<string>(
+                    bool (string v1, string v2) => v1 == v2,
+                    int (string v) => ((object)v).GetHashCode(),
+                    string (string v) => v),
+                mappingInfo: new RelationalTypeMappingInfo(
+                    storeTypeName: "nvarchar(50)",
+                    size: 50,
+                    unicode: true,
+                    dbType: System.Data.DbType.String),
+                converter: new ValueConverter<Uri, string>(
+                    string (Uri v) => ((object)v).ToString(),
+                    Uri (string v) => new Uri(v, UriKind.RelativeOrAbsolute)),
+                jsonValueReaderWriter: new JsonConvertedValueReaderWriter<Uri, string>(
+                    JsonStringReaderWriter.Instance,
+                    new ValueConverter<Uri, string>(
+                        string (Uri v) => ((object)v).ToString(),
+                        Uri (string v) => new Uri(v, UriKind.RelativeOrAbsolute))));
+            terms.AddAnnotation("SqlServer:ValueGenerationStrategy", SqlServerValueGenerationStrategy.None);
 
             var key = runtimeEntityType.AddKey(
                 new[] { id });
@@ -312,7 +424,8 @@ namespace AotSample.CompiledModel
                 onDependent: true,
                 typeof(Product),
                 propertyInfo: typeof(Coupon).GetProperty("Product", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly),
-                fieldInfo: typeof(Coupon).GetField("<Product>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly));
+                fieldInfo: typeof(Coupon).GetField("<Product>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly),
+                eagerLoaded: true);
 
             product.SetGetter(
                 Product (Coupon entity) => CouponUnsafeAccessors.Product(entity),
@@ -344,7 +457,9 @@ namespace AotSample.CompiledModel
             var code = runtimeEntityType.FindProperty("Code");
             var discount = runtimeEntityType.FindProperty("Discount");
             var isActive = runtimeEntityType.FindProperty("IsActive");
+            var note = runtimeEntityType.FindProperty("Note");
             var productId = runtimeEntityType.FindProperty("ProductId");
+            var terms = runtimeEntityType.FindProperty("Terms");
             var key = runtimeEntityType.FindKey(new[] { id });
             key.SetPrincipalKeyValueFactory(KeyValueFactoryFactory.CreateSimpleNonNullableFactory<CouponId>(key));
             key.SetIdentityMapFactory(IdentityMapFactoryFactory.CreateFactory<CouponId>(key));
@@ -353,7 +468,7 @@ namespace AotSample.CompiledModel
                 ISnapshot (InternalEntityEntry source) =>
                 {
                     var entity = ((Coupon)(source.Entity));
-                    return ((ISnapshot)(new Snapshot<CouponId, string, Discount, bool, int>(((ValueComparer<CouponId>)(((IProperty)id).GetValueComparer())).Snapshot(source.GetCurrentValue<CouponId>(id)), (source.GetCurrentValue<string>(code) == null ? null : ((ValueComparer<string>)(((IProperty)code).GetValueComparer())).Snapshot(source.GetCurrentValue<string>(code))), ((ValueComparer<Discount>)(((IProperty)discount).GetValueComparer())).Snapshot(source.GetCurrentValue<Discount>(discount)), ((ValueComparer<bool>)(((IProperty)isActive).GetValueComparer())).Snapshot(source.GetCurrentValue<bool>(isActive)), ((ValueComparer<int>)(((IProperty)productId).GetValueComparer())).Snapshot(source.GetCurrentValue<int>(productId)))));
+                    return ((ISnapshot)(new Snapshot<CouponId, string, Discount, bool, CouponNote, int, Uri>(((ValueComparer<CouponId>)(((IProperty)id).GetValueComparer())).Snapshot(source.GetCurrentValue<CouponId>(id)), (source.GetCurrentValue<string>(code) == null ? null : ((ValueComparer<string>)(((IProperty)code).GetValueComparer())).Snapshot(source.GetCurrentValue<string>(code))), ((ValueComparer<Discount>)(((IProperty)discount).GetValueComparer())).Snapshot(source.GetCurrentValue<Discount>(discount)), ((ValueComparer<bool>)(((IProperty)isActive).GetValueComparer())).Snapshot(source.GetCurrentValue<bool>(isActive)), (source.GetCurrentValue<CouponNote>(note) == null ? null : ((ValueComparer<CouponNote>)(((IProperty)note).GetValueComparer())).Snapshot(source.GetCurrentValue<CouponNote>(note))), ((ValueComparer<int>)(((IProperty)productId).GetValueComparer())).Snapshot(source.GetCurrentValue<int>(productId)), (source.GetCurrentValue<Uri>(terms) == null ? null : ((ValueComparer<Uri>)(((IProperty)terms).GetValueComparer())).Snapshot(source.GetCurrentValue<Uri>(terms))))));
                 });
             runtimeEntityType.SetStoreGeneratedValuesFactory(
                 ISnapshot () => ((ISnapshot)(new Snapshot<int>(((ValueComparer<int>)(((IProperty)productId).GetValueComparer())).Snapshot(default(int))))));
@@ -370,10 +485,10 @@ namespace AotSample.CompiledModel
                     return ((ISnapshot)(new Snapshot<CouponId, int, object>(((ValueComparer<CouponId>)(((IProperty)id).GetKeyValueComparer())).Snapshot(source.GetCurrentValue<CouponId>(id)), ((ValueComparer<int>)(((IProperty)productId).GetKeyValueComparer())).Snapshot(source.GetCurrentValue<int>(productId)), CouponUnsafeAccessors.Product(entity))));
                 });
             runtimeEntityType.Counts = new PropertyCounts(
-                propertyCount: 5,
+                propertyCount: 7,
                 navigationCount: 1,
                 complexPropertyCount: 0,
-                originalValueCount: 5,
+                originalValueCount: 7,
                 shadowCount: 0,
                 relationshipCount: 3,
                 storeGeneratedCount: 1);

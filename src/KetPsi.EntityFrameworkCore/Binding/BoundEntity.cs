@@ -23,6 +23,13 @@ internal sealed class BoundEntity
     private readonly Dictionary<BoundProperty, int> _indexes;
     private readonly ConcurrentDictionary<BoundJson, BoundEntity> _jsonViews = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<BoundNested, BoundEntity> _nestedViews = new(ReferenceEqualityComparer.Instance);
+    private readonly ConcurrentDictionary<BoundProperty, BoundEntity> _valueViews = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// The name the reader of a struct asks the ordinal of to read the struct whole from one column, as a value
+    /// converter stores it, rather than from the columns of a complex type.
+    /// </summary>
+    public const string ValueName = "<value>";
 
     public BoundEntity(
         Type clrType,
@@ -40,9 +47,11 @@ internal sealed class BoundEntity
         bool isOwned = false,
         IReadOnlyList<BoundJson>? json = null,
         string? source = null,
-        bool isView = false)
+        bool isView = false,
+        string? functionWithParameters = null)
     {
         Source = source;
+        FunctionWithParameters = functionWithParameters;
         IsView = isView;
         ClrType = clrType;
         Table = table;
@@ -97,8 +106,23 @@ internal sealed class BoundEntity
         {
             _propertiesByName.TryAdd(member.Name, member);
         }
-        _skipNavigationsByName = (skipNavigations ?? []).ToDictionary(static n => n.Name, StringComparer.Ordinal);
+        _skipNavigationsByName = (skipNavigations ?? []).ToDictionary(static n => n.PathName, StringComparer.Ordinal);
+
+        // In EF Core's order: the entity's own navigations, its many-to-many ones, then those of its derived types.
+        AutoIncludedNames =
+        [
+            .. Navigations.Where(static n => n.IsAutoIncluded && n.DeclaringClrType is null).Select(static n => n.PathName),
+            .. (skipNavigations ?? []).Where(static n => n.IsAutoIncluded && n.DeclaringClrType is null).Select(static n => n.PathName),
+            .. Navigations.Where(static n => n.IsAutoIncluded && n.DeclaringClrType is not null).Select(static n => n.PathName),
+            .. (skipNavigations ?? []).Where(static n => n.IsAutoIncluded && n.DeclaringClrType is not null).Select(static n => n.PathName),
+        ];
     }
+
+    /// <summary>
+    /// The path names of the navigations the model configures with <c>AutoInclude()</c>, which every query includes
+    /// unless it calls <c>IgnoreAutoIncludes()</c>; owned navigations are not among them.
+    /// </summary>
+    public IReadOnlyList<string> AutoIncludedNames { get; }
 
     public Type ClrType { get; }
 
@@ -184,7 +208,8 @@ internal sealed class BoundEntity
                 s.InverseName,
                 s.SourceKey,
                 [.. s.JoinSourceKey.Select(static key => BoundNavigation.JoinPath + "." + key)],
-                s));
+                s,
+                s.DeclaringClrType));
         }
 
         throw new InvalidOperationException(
@@ -199,6 +224,26 @@ internal sealed class BoundEntity
 
     /// <summary>Whether the entity is mapped to a view and to no table.</summary>
     public bool IsView { get; }
+
+    /// <summary>
+    /// The table-valued function with parameters the entity is mapped to, which only a query that starts at the
+    /// function's method on the context reads; <see langword="null"/> for any other entity.
+    /// </summary>
+    public string? FunctionWithParameters { get; }
+
+    /// <summary>
+    /// The name a navigation named <paramref name="name"/> in a string include path is found by: the entity's own, or that
+    /// of a derived type with the type that declares it, as EF Core looks for it; <see langword="null"/> when there is none.
+    /// </summary>
+    public string? ResolveIncludedName(string name)
+    {
+        if (_navigationsByName.ContainsKey(name) || _skipNavigationsByName.ContainsKey(name))
+        {
+            return name;
+        }
+
+        return Navigations.FirstOrDefault(n => n.DeclaringClrType is not null && n.Name == name)?.PathName;
+    }
 
     /// <summary>The navigation named <paramref name="navigationName"/> of the entity itself, or <see langword="null"/>.</summary>
     public BoundNavigation? FindNavigation(string navigationName)
@@ -227,6 +272,17 @@ internal sealed class BoundEntity
                 presence: [.. relative.Presence.Select(p => properties.First(q => q.Name == p.Name))],
                 isOwned: n.IsOwned);
         }, this);
+
+    /// <summary>
+    /// The struct property <paramref name="property"/>, stored in one column through a value converter, as an entity of
+    /// its own over the same table: a projection of the struct reads it through the struct's reader, which reads a
+    /// complex type from its columns instead.
+    /// </summary>
+    public BoundEntity ValueView(BoundProperty property)
+        => _valueViews.GetOrAdd(
+            property,
+            static (p, owner) => new BoundEntity(p.ClrType, owner.Table, owner.Schema, [p with { Name = ValueName }], primaryKey: null, filterKeys: []),
+            this);
 
     /// <summary>
     /// The object or collection <paramref name="json"/> stored as JSON as an entity of its own: an object reads its

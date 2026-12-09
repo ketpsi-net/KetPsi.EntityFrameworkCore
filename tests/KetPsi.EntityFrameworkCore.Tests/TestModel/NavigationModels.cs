@@ -102,6 +102,28 @@ public class LibraryContext : BindingContext
     }
 }
 
+/// <summary>The library with a book's reviews and tags auto-included, a collection and a many-to-many navigation.</summary>
+public sealed class AutoIncludeLibraryContext : LibraryContext
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<Book>().Navigation(b => b.Reviews).AutoInclude();
+        modelBuilder.Entity<Book>().Navigation(b => b.Tags).AutoInclude();
+    }
+}
+
+/// <summary>The library with a book's writer and the writer's books auto-included, which is a cycle.</summary>
+public sealed class AutoIncludeCycleLibraryContext : LibraryContext
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<Book>().Navigation(b => b.Writer).AutoInclude();
+        modelBuilder.Entity<Writer>().Navigation(w => w.Books).AutoInclude();
+    }
+}
+
 /// <summary>The library with the writer's profile required, which makes the principal's reference required too.</summary>
 public sealed class RequiredProfileLibraryContext : LibraryContext
 {
