@@ -13,7 +13,7 @@ unless a project that doesn't publish with Native AOT opts in with `KetPsiEfCore
 ## Setup
 
 ```bash
-dotnet add package KetPsi.EntityFrameworkCore.SqlServer --prerelease
+dotnet add package KetPsi.EntityFrameworkCore.SqlServer
 ```
 
 - That package depends on `KetPsi.EntityFrameworkCore` (runtime + generator + MSBuild props/targets). Nothing else to
