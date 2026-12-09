@@ -79,8 +79,13 @@ internal sealed record KeyPart(
 /// <param name="Path">For an element selector that reads one property, its path.</param>
 /// <param name="Members">For an element selector that builds an anonymous type of properties, each member's path.</param>
 /// <param name="Selector">The element selector over the grouped entity, which reads the rows of a group.</param>
+/// <param name="HasValue">
+/// Whether the selector computes one value the <c>GroupBy</c> sends, such as <c>x =&gt; x.Rating * factor</c>, which the
+/// group's rows, count predicates and aggregates read as the database computes it.
+/// </param>
 internal sealed record GroupElement(
     bool IsEntity,
     IReadOnlyList<IPropertySymbol>? Path = null,
     IReadOnlyDictionary<string, IReadOnlyList<IPropertySymbol>>? Members = null,
-    LambdaExpressionSyntax? Selector = null);
+    LambdaExpressionSyntax? Selector = null,
+    bool HasValue = false);

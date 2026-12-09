@@ -18,9 +18,16 @@ internal sealed class ProjectionNode(
     IReadOnlyList<ValueTemplate>? values = null,
     IReadOnlyList<object?>? valueSlots = null,
     IReadOnlyList<ProjectedCollection>? collections = null,
-    Delegate? collectionReader = null)
+    Delegate? collectionReader = null,
+    IReadOnlyList<string>? members = null)
     : QueryNode(parent)
 {
+    /// <summary>
+    /// For a projection that computes values, what each of its members reads, in order: a property path of
+    /// <see cref="PropertyNames"/> or <c>=0</c>, <c>=1</c>, ... for a value; null when one reads anything else.
+    /// </summary>
+    public IReadOnlyList<string>? Members { get; } = members;
+
     /// <summary>
     /// Whether this is the projection <c>Database.SqlQuery</c> reads its results with, which doesn't compose over the SQL.
     /// </summary>

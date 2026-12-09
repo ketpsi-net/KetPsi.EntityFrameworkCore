@@ -46,7 +46,22 @@ internal static class EntityShapeBuilder
                     continue;
                 }
 
-                if (BuildPrimitiveCollection(property, compilation) is { } primitive)
+                if (ConvertedTypes.ContainsProperty(entity, property.Name))
+                {
+                    // A collection a converter stores in one column, read through it like any converted class.
+                    if (!property.IsStatic && !property.IsIndexer && property.SetMethod is { } converted)
+                    {
+                        properties.Add(new PropertyShape(
+                            property.Name,
+                            EntityDiscovery.TypeName(property.Type),
+                            EntityDiscovery.TypeName(converted.ContainingType),
+                            ReadMethod.GetFieldValue,
+                            ConvertedTypes.Key(property.Type),
+                            CanBeNull: true,
+                            GetSetter(converted, compilation)));
+                    }
+                }
+                else if (BuildPrimitiveCollection(property, compilation) is { } primitive)
                 {
                     primitives.Add(primitive);
                 }
@@ -474,6 +489,12 @@ internal static class EntityShapeBuilder
 
     /// <summary>Whether a property of this type is a column the reader can read: a scalar, not a navigation.</summary>
     internal static bool IsReadableScalar(ITypeSymbol type) => Classify(type) is { IsScalar: true, Read: not null };
+
+    /// <summary>
+    /// Whether the property is a column the reader can read: one of a scalar type, or a collection a converter of the
+    /// property stores in one column.
+    /// </summary>
+    internal static bool IsReadableColumn(IPropertySymbol property) => IsReadableScalar(property.Type) || ConvertedTypes.ContainsProperty(property);
 
     /// <summary>
     /// Whether the type is a struct only a value converter can store, such as a strongly typed key: it is read with

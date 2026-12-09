@@ -22,12 +22,16 @@ internal static partial class CallSiteAnalyzer
     private const string ReasonComparer = "custom comparers are not supported";
     private const string ReasonRangeCount = "only an int count is supported";
     private const string ReasonDefaultValue = "overloads with a default value are not supported";
+    private const string ReasonSetOperationSource =
+        "the other sequence must be a query of the context, such as db.Blogs.Where(...), or after a Select of one value a collection of values in memory, and without a comparer, as EF Core translates it";
     private const string ReasonAfterSelect =
         "only Skip, Take, Distinct, aggregates and terminals can follow Select, and Where, orderings, Select, Join and predicates only when they read its entity and column members before any paging; filter and order the entities before it";
     private const string ReasonDistinctComputed =
         "Distinct compares the projected values in SQL, so the projection cannot compute values in C#";
     private const string ReasonDistinctCollections =
         "Distinct cannot follow a projection that selects a collection, as in EF Core";
+    private const string ReasonContainsProjection =
+        "Contains works on a projection of one value, such as Select(x => x.Id).Contains(id)";
     private const string ReasonAggregateProjection =
         "an aggregate works on a projection of one property, such as Select(x => x.Price).Sum()";
     private const string ReasonAggregateSelector =
@@ -362,6 +366,17 @@ internal static partial class CallSiteAnalyzer
                 return parameters[1].Type.SpecialType == SpecialType.System_Int32
                     ? site.Supported(ElementAtKind(method.Name))
                     : site.Overload(ReasonRangeCount);
+            case "All":
+                return site.Supported(OperatorKind.All, lambdaOrdinal: 1, hasPredicate: true);
+            case "Reverse":
+                return site.Supported(OperatorKind.Reverse);
+            case "Union" or "Concat" or "Intersect" or "Except":
+                return site.ArgumentIsQuery(1) ? site.Supported(SetOperationKind(method.Name)) : site.Overload(ReasonSetOperationSource);
+            case "DefaultIfEmpty":
+                return parameters.Length == 1 ? site.Supported(OperatorKind.DefaultIfEmpty) : site.Overload(ReasonDefaultValue);
+            case "Contains":
+                // An entity is compared by its key, as EF Core compares it.
+                return parameters.Length == 2 ? site.Supported(OperatorKind.Contains) : site.Overload(ReasonComparer);
             default:
                 return site.Unsupported();
         }
@@ -411,6 +426,10 @@ internal static partial class CallSiteAnalyzer
                     : site.Supported(kind, isAsync: true);
             case "ElementAtAsync" or "ElementAtOrDefaultAsync":
                 return site.Supported(ElementAtKind(method.Name.Substring(0, method.Name.Length - "Async".Length)), isAsync: true);
+            case "AllAsync":
+                return site.Supported(OperatorKind.All, lambdaOrdinal: 1, hasPredicate: true, isAsync: true);
+            case "ContainsAsync":
+                return site.Supported(OperatorKind.Contains, isAsync: true);
             default:
                 return site.Unsupported();
         }
@@ -528,6 +547,21 @@ internal static partial class CallSiteAnalyzer
                 return site.SupportedAfterSelect(TerminalKind(method.Name));
             case Family.Queryable when method.Name is "ElementAt" or "ElementAtOrDefault" && parameters[1].Type.SpecialType == SpecialType.System_Int32:
                 return site.SupportedAfterSelect(ElementAtKind(method.Name));
+            case Family.Queryable when method.Name == "Reverse":
+                return site.SupportedAfterSelect(OperatorKind.Reverse);
+            case Family.Queryable when method.Name is "Union" or "Concat" or "Intersect" or "Except":
+                return site.ArgumentIsQuery(1) || site.ArgumentIsValues(1)
+                    ? site.SupportedAfterSelect(SetOperationKind(method.Name))
+                    : site.Overload(ReasonSetOperationSource);
+            case Family.Queryable when method.Name == "DefaultIfEmpty":
+                return parameters.Length == 1 ? site.SupportedAfterSelect(OperatorKind.DefaultIfEmpty) : site.Overload(ReasonDefaultValue);
+            case Family.Queryable or Family.EntityFramework when method.Name is "Contains" or "ContainsAsync":
+                // The projected value is compared, as EF Core compares it in IN over the query.
+                return parameters.Length != (family == Family.EntityFramework ? 3 : 2)
+                    ? site.Overload(ReasonComparer)
+                    : projection is { IsSingleValue: true } && IsColumnValue(parameters[1].Type)
+                        ? site.SupportedAfterSelect(OperatorKind.Contains, isAsync: family == Family.EntityFramework)
+                        : site.Reject(DiagnosticDescriptors.OperatorAfterSelectNotSupported, method.Name, ReasonContainsProjection);
             case Family.EntityFramework when method.Name is "ElementAtAsync" or "ElementAtOrDefaultAsync":
                 return site.SupportedAfterSelect(ElementAtKind(method.Name.Substring(0, method.Name.Length - "Async".Length)), isAsync: true);
             case Family.EntityFramework when method.Name is "ToListAsync" or "ToArrayAsync":
@@ -727,6 +761,7 @@ internal static partial class CallSiteAnalyzer
                         return new ProjectionSource(grouped.EntityType, grouped.Group?.ResultProjection, isPaged);
                     }
 
+                    // A set operation's rows are read through the projection's members too, as its derived table names them.
                     isPaged |= family == Family.Queryable && name is "Skip" or "Take" or "Distinct";
                     source = GetSource(invocation);
                     break;
@@ -1054,9 +1089,16 @@ internal static partial class CallSiteAnalyzer
         };
         return count > 0 && parameters.Length == count && IsPredicate(parameters[1].Type)
             && name is "First" or "FirstOrDefault" or "Last" or "LastOrDefault" or "Single" or "SingleOrDefault" or "Any" or "Count" or "LongCount"
+                or "All"
                 ? (TerminalKind(name), family == Family.EntityFramework)
                 : null;
     }
+
+    // A value a column holds, rather than an object of several members, such as an anonymous type of one member.
+    private static bool IsColumnValue(ITypeSymbol type)
+        => type is { IsAnonymousType: false, IsTupleType: false }
+            && (type.IsValueType || type.SpecialType == SpecialType.System_String
+                || type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte } || ConvertedTypes.Contains(type));
 
     private static OperatorKind ElementAtKind(string name)
         => name == "ElementAt" ? OperatorKind.ElementAt : OperatorKind.ElementAtOrDefault;
@@ -1070,8 +1112,17 @@ internal static partial class CallSiteAnalyzer
         "Single" => OperatorKind.Single,
         "SingleOrDefault" => OperatorKind.SingleOrDefault,
         "Any" => OperatorKind.Any,
+        "All" => OperatorKind.All,
         "Count" => OperatorKind.Count,
         _ => OperatorKind.LongCount,
+    };
+
+    private static OperatorKind SetOperationKind(string name) => name switch
+    {
+        "Union" => OperatorKind.Union,
+        "Concat" => OperatorKind.Concat,
+        "Intersect" => OperatorKind.Intersect,
+        _ => OperatorKind.Except,
     };
 
     private sealed partial class SiteBuilder(
@@ -1412,6 +1463,9 @@ internal static partial class CallSiteAnalyzer
             {
                 ElementParameter = hasElementSelector && model.ElementCaptureCount > 0 ? signature.Parameters[2].Name : null,
                 KeyParameter = model.KeySlots.Count > 0 ? signature.Parameters[1].Name : null,
+                ElementValueParameter = hasElementSelector && model.ElementSlots.Any(static s => s.Contains(ProjectionTranslator.ElementCaptures + "["))
+                    ? signature.Parameters[2].Name
+                    : null,
                 Result = model.Result is { } result ? result with { CaptureParameter = signature.Parameters[signature.Parameters.Count - 1].Name } : null,
             };
 
@@ -1525,6 +1579,53 @@ internal static partial class CallSiteAnalyzer
         }
 
         public CallSite Overload(string reason) => Reject(DiagnosticDescriptors.UnsupportedOverload, methodName, reason);
+
+        /// <summary>
+        /// Whether the argument of the parameter at <paramref name="ordinal"/> is a query, an <c>IQueryable&lt;T&gt;</c>,
+        /// and the method takes nothing else after it, such as a comparer.
+        /// </summary>
+        public bool ArgumentIsQuery(int ordinal)
+        {
+            var method = operation.TargetMethod.ReducedFrom ?? operation.TargetMethod;
+            if (method.Parameters.Length != ordinal + 1)
+            {
+                return false;
+            }
+
+            var argument = operation.Arguments.FirstOrDefault(a => a.Parameter?.Ordinal == ordinal)?.Value;
+            while (argument is IConversionOperation { IsImplicit: true } conversion)
+            {
+                argument = conversion.Operand;
+            }
+
+            return argument?.Type is { } type
+                && (IsQueryable(type) || type.AllInterfaces.Any(IsQueryable));
+
+            static bool IsQueryable(ITypeSymbol type) => type.OriginalDefinition.ToDisplayString() == "System.Linq.IQueryable<T>";
+        }
+
+        /// <summary>
+        /// Whether the argument of the parameter at <paramref name="ordinal"/> is a collection in memory of values a
+        /// column holds, such as a <c>List&lt;int&gt;</c>, and the method takes nothing else after it: EF Core sends it
+        /// as a parameter collection.
+        /// </summary>
+        public bool ArgumentIsValues(int ordinal)
+        {
+            var method = operation.TargetMethod.ReducedFrom ?? operation.TargetMethod;
+            if (method.Parameters.Length != ordinal + 1 || operation.TargetMethod.TypeArguments is not { Length: 1 } typeArguments
+                || !EntityShapeBuilder.IsReadableScalar(typeArguments[0]))
+            {
+                return false;
+            }
+
+            var argument = operation.Arguments.FirstOrDefault(a => a.Parameter?.Ordinal == ordinal)?.Value;
+            while (argument is IConversionOperation { IsImplicit: true } conversion)
+            {
+                argument = conversion.Operand;
+            }
+
+            return argument?.Type is { } type && !ArgumentIsQuery(ordinal);
+        }
 
         // A rejected operator on a projection is reported when the projection is of an entity query.
         public CallSite Reject(DiagnosticDescriptor descriptor, params string[] messageArgs)

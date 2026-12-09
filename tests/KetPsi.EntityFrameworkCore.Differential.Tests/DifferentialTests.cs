@@ -395,6 +395,8 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
 
             // Database.SqlQuery.
             { "SqlQueryFirstColumn", [] },
+            { "SqlQueryDefaultTypeMapping", [] },
+            { "SqlQueryDefaultTypeMappingComposed", [] },
             { "SqlQueryComposed", [3] },
             { "SqlQueryWithoutValue", [] },
             { "SqlQueryNullable", [] },
@@ -782,6 +784,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             { "GadgetDateParts", [] },
             { "GadgetDatesAdded", [3] },
             { "GadgetShippedParts", [] },
+            { "GadgetDaysSinceCaptured", [5] },
             { "GadgetShippedYearsNonNullable", [] },
             { "GadgetMath", [] },
             { "GadgetRoundingHalves", [] },
@@ -1111,6 +1114,161 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("ElementAtOrDefaultProjectedAsync", [400]);
         cases.Add("ElementAtOfPage", []);
 
+        cases.Add("AllRated", [1]);
+        cases.Add("AllRated", [2]);
+        cases.Add("AllViewsAbove", [5]);
+        cases.Add("AllViewsAbove", [-1]);
+        cases.Add("AllActiveAsync", [4]);
+        cases.Add("AllActiveAsync", [5]);
+        cases.Add("AllOfProjection", [1]);
+        cases.Add("AllOfProjection", [3]);
+        cases.Add("AllOfPage", []);
+        cases.Add("AllOfPosts", ["nope"]);
+        cases.Add("AllOfPosts", ["alpha"]);
+        cases.Add("ContainsBlog", [1]);
+        cases.Add("ContainsBlog", [4]);
+        cases.Add("ContainsBlog", [9]);
+        cases.Add("ContainsBlogAsync", [4]);
+        cases.Add("ContainsBlogAsync", [1]);
+        cases.Add("ContainsName", ["Beta"]);
+        cases.Add("ContainsName", ["beta"]);
+        cases.Add("ContainsName", ["theta"]);
+        cases.Add("ContainsViews", [40]);
+        cases.Add("ContainsViews", [null]);
+        cases.Add("ContainsViews", [300]);
+        cases.Add("ContainsIdOfPageAsync", [3]);
+        cases.Add("ContainsIdOfPageAsync", [1]);
+        cases.Add("ContainsDistinctBlog", [1]);
+        cases.Add("ContainsDistinctBlog", [99]);
+        cases.Add("ContainsComputed", [51]);
+        cases.Add("ContainsComputed", [50]);
+        cases.Add("ContainsNavigationName", ["alpha"]);
+        cases.Add("ContainsNavigationName", ["zz"]);
+        cases.Add("ContainsPriority", [Priority.Low]);
+        cases.Add("ContainsPriority", [Priority.Normal]);
+        cases.Add("ContainsTicketId", [4]);
+        cases.Add("ContainsTicketId", [40]);
+        cases.Add("ReverseOrdered", []);
+        cases.Add("ReversePage", []);
+        cases.Add("ReverseThenTake", []);
+        cases.Add("ReverseProjectedAsync", []);
+        cases.Add("ReverseFirstTracked", []);
+        cases.Add("ReverseLast", []);
+        cases.Add("DefaultIfEmptyBlogs", [4]);
+        cases.Add("DefaultIfEmptyBlogs", [9]);
+        cases.Add("DefaultIfEmptyIds", [4]);
+        cases.Add("DefaultIfEmptyIds", [9]);
+        cases.Add("DefaultIfEmptyViews", [9]);
+        cases.Add("DefaultIfEmptyCount", [4]);
+        cases.Add("DefaultIfEmptyCount", [9]);
+        cases.Add("DefaultIfEmptyNames", [3]);
+        cases.Add("DefaultIfEmptyNames", [9]);
+        cases.Add("DefaultIfEmptyTracked", [4]);
+        cases.Add("DefaultIfEmptyTracked", [9]);
+        cases.Add("DefaultIfEmptyIncluded", ["p101"]);
+        cases.Add("DefaultIfEmptyIncluded", ["nope"]);
+        cases.Add("DefaultIfEmptyFirst", [4]);
+        cases.Add("UnionNamesThenWhere", [2]);
+        cases.Add("ConcatValuesThenOrdered", [new List<int> { 100, 3, 7 }]);
+        cases.Add("UnionAnonymousThenWhere", [1]);
+        cases.Add("ExceptIdsCountWhere", [2]);
+        cases.Add("IntersectThenPaged", []);
+        cases.Add("UnionNamesAny", ["Beta"]);
+        cases.Add("ComputedThenWhere", [4]);
+        cases.Add("ComputedMembersThenWhere", [2, 4]);
+        cases.Add("ComputedThenReselect", [10]);
+        cases.Add("CountedThenWhere", [1]);
+        cases.Add("EntityAndComputedThenWhere", [6]);
+        cases.Add("ComputedThenCount", [3]);
+        cases.Add("ComputedThenAny", ["!"]);
+        cases.Add("ComputedThenAny", ["?"]);
+        cases.Add("ComputedThenFirst", [4]);
+        cases.Add("ComputedThenJoin", [1]);
+        cases.Add("ConcatComputedThenWhere", [4]);
+        cases.Add("UnionComputedMembers", [2]);
+        cases.Add("ConcatComputedEachSide", []);
+        cases.Add("IntersectComputedCount", []);
+        cases.Add("UpdateGadgetsFromComputedMember", [2]);
+        cases.Add("UnionTwiceThenWhere", [3]);
+        cases.Add("UnionNavigationThenWhere", []);
+        cases.Add("UnionThenReselect", [1]);
+        cases.Add("UnionNamesAny", ["nope"]);
+        cases.Add("DefaultIfEmptyThenNames", [4]);
+        cases.Add("DefaultIfEmptyThenNames", [9]);
+        cases.Add("DefaultIfEmptyThenRatings", [4]);
+        cases.Add("DefaultIfEmptyThenRatings", [9]);
+        cases.Add("DefaultIfEmptyThenWhere", [4]);
+        cases.Add("DefaultIfEmptyThenWhere", [9]);
+        cases.Add("DefaultIfEmptyThenOrdered", [4]);
+        cases.Add("DefaultIfEmptyThenOrdered", [9]);
+        cases.Add("DefaultIfEmptyThenMissing", [4]);
+        cases.Add("DefaultIfEmptyThenMissing", [9]);
+        cases.Add("DefaultIfEmptyThenNullCount", [4]);
+        cases.Add("DefaultIfEmptyThenNullCount", [9]);
+        cases.Add("DefaultIfEmptyThenAnonymous", [4]);
+        cases.Add("DefaultIfEmptyThenAnonymous", [9]);
+        cases.Add("DefaultIfEmptyThenComputed", [4]);
+        cases.Add("DefaultIfEmptyThenComputed", [9]);
+        cases.Add("DefaultIfEmptyThenZeroCount", [4]);
+        cases.Add("DefaultIfEmptyThenZeroCount", [9]);
+        cases.Add("DefaultIfEmptyThenSum", [4]);
+        cases.Add("DefaultIfEmptyThenSum", [9]);
+        cases.Add("DefaultIfEmptyThenMax", [4]);
+        cases.Add("DefaultIfEmptyThenMax", [9]);
+        cases.Add("DefaultIfEmptyThenDistinct", [4]);
+        cases.Add("DefaultIfEmptyThenDistinct", [9]);
+        cases.Add("DefaultIfEmptyThenViews", [4]);
+        cases.Add("DefaultIfEmptyThenViews", [9]);
+        cases.Add("ConvertedCollectionTickets", []);
+        cases.Add("ConvertedCollectionTracked", [5]);
+        cases.Add("ConvertedCollectionProjected", []);
+        cases.Add("ConvertedCollectionAnonymous", []);
+        cases.Add("ConvertedTypeWideCollection", []);
+        cases.Add("ConvertedUntypedBuilder", ["o1"]);
+        cases.Add("ConvertedUntypedBuilderTracked", [2]);
+        cases.Add("GroupComputedElementRows", [6]);
+        cases.Add("GroupComputedElementCount", [5]);
+        cases.Add("GroupComputedElementCaptured", [300]);
+        cases.Add("GroupColumnElementCount", [3]);
+        cases.Add("GroupComputedElementSelect", []);
+        cases.Add("GroupComputedElementSelectOrdered", [6]);
+        cases.Add("GroupCapturedElement", [3]);
+        cases.Add("GroupCapturedElement", [100]);
+        cases.Add("GroupCapturedElementFirst", [10]);
+        cases.Add("GroupComputedElementAggregates", []);
+        cases.Add("GroupCapturedNavigationElement", [2]);
+        cases.Add("GroupCapturedNavigationElement", [100]);
+        cases.Add("GroupCapturedNavigationElementFirst", ["!"]);
+        cases.Add("GroupCapturedOptionalNavigationElement", [10]);
+        cases.Add("GroupCapturedKeyCount", [0]);
+        cases.Add("GroupCapturedKeyCount", [3]);
+        cases.Add("GroupCapturedKeyAnonymous", [2]);
+        cases.Add("GroupCapturedKeyDerived", [2]);
+        cases.Add("ConcatValues", [3, new List<int> { 1, 2, 99 }]);
+        cases.Add("ConcatValues", [100, new List<int>()]);
+        cases.Add("UnionValues", [3, new List<int> { 1, 2, 99 }]);
+        cases.Add("IntersectValues", [3, new[] { 1, 2, 99 }]);
+        cases.Add("IntersectValues", [3, Array.Empty<int>()]);
+        cases.Add("ExceptValues", [3, new[] { 1, 2, 99 }]);
+        cases.Add("ExceptValues", [3, Array.Empty<int>()]);
+        cases.Add("UnionNamesCount", [new List<string?> { "x", "alpha", null }]);
+        cases.Add("ConcatValuesDistinct", [new List<int> { 9, 4, 1 }]);
+        cases.Add("UnionConvertedValues", [new List<TicketId> { new(1), new(42) }]);
+        cases.Add("UnionBlogs", [4]);
+        cases.Add("UnionTracked", [4]);
+        cases.Add("UnionWhereCount", [3]);
+        cases.Add("UnionIgnoringFilters", []);
+        cases.Add("ConcatIds", []);
+        cases.Add("ConcatCount", [3]);
+        cases.Add("ConcatPages", []);
+        cases.Add("UnionNamesAsync", []);
+        cases.Add("UnionAnonymousCount", []);
+        cases.Add("IntersectNames", [2]);
+        cases.Add("ExceptBlogs", [3]);
+        cases.Add("ExceptContains", [2]);
+        cases.Add("ExceptContains", [5]);
+        cases.Add("DefaultIfEmptyFirst", [9]);
+
         // Where and Select on the rows of a group with an element selector.
         cases.Add("GroupElementsFiltered", [102]);
         cases.Add("GroupElementsSelected", []);
@@ -1342,6 +1500,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
     // The cases that leave entities in the change tracker; every other case must leave it empty.
     private static readonly HashSet<string> TrackingCases = new(StringComparer.Ordinal)
     {
+        "ReverseFirstTracked()", "DefaultIfEmptyTracked(4)", "UnionTracked(4)", "ConvertedCollectionTracked(5)", "ConvertedUntypedBuilderTracked(2)",
         "Tracked(4)", "AsTrackingAfterAsNoTracking()", "AsTrackingWithBehavior(TrackAll)", "TrackedFirst()",
         "TrackedToListAsync()", "GadgetsTrackedByUpperName(DUNE)", "TrackedSingleOrDefaultAsync(5)", "RequeryKeepsTrackedValues()", "LoadModifySave(2)",
         "LoadModifyShadowSaveAsync(7)", "IncludePosts()", "IncludeAuthor()", "IncludeRequiredBlog()", "IncludePostsThenComments()",
@@ -1596,7 +1755,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         Comment comment => string.Create(CultureInfo.InvariantCulture, $"{comment.Id}|{comment.PostId}|{comment.Text}"),
         Ticket t => string.Create(
             CultureInfo.InvariantCulture,
-            $"{t.Id.Value}|{t.Code}|{t.Priority}|{t.Escalated?.ToString() ?? "null"}|{t.IsOpen}|{t.IsArchived}|{t.Points?.ToString(CultureInfo.InvariantCulture) ?? "null"}|{t.DueAt:O}"),
+            $"{t.Id.Value}|{t.Code}|{t.Priority}|{t.Escalated?.ToString() ?? "null"}|{t.IsOpen}|{t.IsArchived}|{t.Points?.ToString(CultureInfo.InvariantCulture) ?? "null"}|{t.DueAt:O}|{string.Join(",", t.Watchers.Order())}|{t.Owner?.Name ?? "null"}|{string.Join(";", t.Steps)}"),
         TicketNote note => string.Create(CultureInfo.InvariantCulture, $"{note.Id}|{note.TicketId.Value}|{note.Text}"),
         Gadget g => string.Create(
             CultureInfo.InvariantCulture,

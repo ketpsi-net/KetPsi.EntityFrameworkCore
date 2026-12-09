@@ -84,11 +84,25 @@ public sealed class ProjectionDiagnosticsTests
         Assert.Contains("accessible", diagnostic.GetMessage(), StringComparison.Ordinal);
     }
 
+    // A value the projection computes in SQL is read by the operators after it, computed again where they read it.
     [Theory]
-    [InlineData("var r = db.Blogs.Select(b => b.Name + \"!\").Where(n => n != \"\").ToList();", "Where")]
+    [InlineData("var r = db.Blogs.Select(b => b.Name + \"!\").Where(n => n != \"\").OrderBy(n => n).ToList();")]
+    [InlineData("var r = db.Blogs.Select(b => b.Id + 1).First(i => i > 1);")]
+    [InlineData("var r = await db.Blogs.Select(b => new { L = b.Id + 1 }).AnyAsync(x => x.L > 1, ct);")]
+    [InlineData("var r = db.Blogs.Select(b => new { b.Id, C = b.Posts.Count() }).Where(x => x.C > 1).Select(x => new { x.Id, Twice = x.C * 2 }).ToList();")]
+    public void OperatorAfterAComputedValue_IsIntercepted(string body)
+    {
+        var run = GeneratorHost.Run(TestSources.WithBody(body));
+
+        Assert.Empty(run.Diagnostics);
+        Assert.Empty(run.OutputProblems());
+    }
+
+    [Theory]
+    [InlineData("var r = db.Blogs.Select(b => b.Name + \"!\").Distinct().Where(n => n != \"\").ToList();", "Where")]
     [InlineData("var r = db.Blogs.Select(b => b.Name).Take(2).OrderBy(n => n).ToList();", "OrderBy")]
-    [InlineData("var r = db.Blogs.Select(b => b.Id + 1).First(i => i > 1);", "First")]
-    [InlineData("var r = await db.Blogs.Select(b => new { L = b.Id + 1 }).AnyAsync(x => x.L > 1, ct);", "AnyAsync")]
+    [InlineData("var r = db.Blogs.Select(b => b.Id + 1).Take(3).First(i => i > 1);", "First")]
+    [InlineData("var r = await db.Blogs.Select(b => new { L = b.Id + 1 }).Skip(1).AnyAsync(x => x.L > 1, ct);", "AnyAsync")]
     [InlineData("var r = db.Blogs.Select(b => b.Id).Take(2).Count(i => i > 1);", "Count")]
     [InlineData("var r = db.Blogs.Select(b => $\"{b.Name}!\").Distinct().ToList();", "Distinct")]
     [InlineData("var r = db.Blogs.Select(b => new { b.Id, b.Rating }).Sum(x => x.Rating);", "Sum")]

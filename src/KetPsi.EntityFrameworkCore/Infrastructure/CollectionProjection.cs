@@ -30,6 +30,12 @@ public abstract class CollectionProjection
     /// </summary>
     public const string GroupFirstPath = "<group:first>";
 
+    /// <summary>
+    /// The property name the rows of a group read the value its element selector computes by, such as
+    /// <c>x.Rating * factor</c>: the database computes it with the <c>GroupBy</c>'s own values.
+    /// </summary>
+    public const string GroupElementName = "<element>";
+
     /// <summary>The navigation path of the rows of an entity set matched to the row by key, as <see cref="SetType"/> names them.</summary>
     public const string SetPath = "<set>";
 
@@ -187,7 +193,11 @@ public sealed class CollectionProjection<TElement> : CollectionProjection
 }
 
 /// <summary>An ordering of the elements of a projected collection, on a property path of the related entity.</summary>
-/// <param name="PropertyPath">The ordered property, or a path to one through references, such as <c>Author.Name</c>.</param>
+/// <param name="PropertyPath">The ordered property, or a path to one through references, such as <c>Author.Name</c>; empty when <paramref name="Key"/> orders.</param>
 /// <param name="Descending">Whether the ordering is descending.</param>
+/// <param name="Key">
+/// A value the database computes to order by, such as the element of a group whose element selector computes it, reading
+/// the collection's values; <see langword="null"/> to order by <paramref name="PropertyPath"/>.
+/// </param>
 [EditorBrowsable(EditorBrowsableState.Never)]
-public readonly record struct CollectionOrdering(string PropertyPath, bool Descending);
+public readonly record struct CollectionOrdering(string PropertyPath, bool Descending, ValueTemplate? Key = null);

@@ -88,6 +88,43 @@ public static class SqlProjection
         return query.WithTail(new DistinctNode(query.Tail));
     }
 
+    /// <summary>Appends <c>Reverse</c>: the query's ordering, reversed.</summary>
+    public static IQueryable<T> Reverse<T>(IQueryable<T> source)
+    {
+        var query = ToProjected(source);
+        return query.WithTail(new ReverseOrderNode(query.Tail, nameof(Queryable.Reverse)));
+    }
+
+    /// <summary>Appends <c>Union</c>: the distinct results of both queries, or of the query and values in memory.</summary>
+    public static IQueryable<T> Union<T>(IQueryable<T> source, IEnumerable<T> other) => Combine(source, other, SetOperation.Union);
+
+    /// <summary>Appends <c>Concat</c>: the results of both queries.</summary>
+    public static IQueryable<T> Concat<T>(IQueryable<T> source, IEnumerable<T> other) => Combine(source, other, SetOperation.Concat);
+
+    /// <summary>Appends <c>Intersect</c>: the results both queries have.</summary>
+    public static IQueryable<T> Intersect<T>(IQueryable<T> source, IEnumerable<T> other) => Combine(source, other, SetOperation.Intersect);
+
+    /// <summary>Appends <c>Except</c>: the results of the query the other doesn't have.</summary>
+    public static IQueryable<T> Except<T>(IQueryable<T> source, IEnumerable<T> other) => Combine(source, other, SetOperation.Except);
+
+    private static IQueryable<T> Combine<T>(IQueryable<T> source, IEnumerable<T> other, SetOperation operation)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+
+        // Values in memory are a table of parameters, as EF Core sends a collection.
+        var query = ToProjected(source);
+        return other is IQueryable<T> otherSource
+            ? query.WithTail(new SetOperationNode(query.Tail, operation, ToProjected(otherSource).Tail))
+            : query.WithTail(new SetOperationNode(query.Tail, operation, other: null, other));
+    }
+
+    /// <summary>Appends <c>DefaultIfEmpty</c>: the results, or one default when there are none.</summary>
+    public static IQueryable<T> DefaultIfEmpty<T>(IQueryable<T> source)
+    {
+        var query = ToProjected(source);
+        return query.WithTail(new DefaultIfEmptyNode(query.Tail));
+    }
+
     /// <summary>
     /// Appends <c>Where</c> after a <c>Select</c> on groups: the predicate over the key parts and aggregates the
     /// filtered members read becomes a <c>HAVING</c> condition.
@@ -214,6 +251,21 @@ public static class SqlProjection
     public static Task<bool> AnyAsync<T>(IQueryable<T> source, CancellationToken cancellationToken = default)
         => ProjectionRunner.AnyAsync(ToProjected(source), cancellationToken);
 
+    /// <summary>Whether every result matches the predicate, which is whether none fails it: <c>All</c>.</summary>
+    public static bool All<T>(IQueryable<T> source, PredicateTemplate predicate, object?[] values)
+        => !Any(Where(source, new NotTemplate(predicate), values));
+
+    /// <summary>Whether every result matches the predicate: <c>AllAsync</c>.</summary>
+    public static async Task<bool> AllAsync<T>(IQueryable<T> source, PredicateTemplate predicate, object?[] values, CancellationToken cancellationToken = default)
+        => !await AnyAsync(Where(source, new NotTemplate(predicate), values), cancellationToken).ConfigureAwait(false);
+
+    /// <summary>Whether a result is the value, a null one too: <c>Contains</c>, as EF Core's <c>IN</c> over the query.</summary>
+    public static bool Contains<T>(IQueryable<T> source, T value) => ProjectionRunner.Contains(ToProjected(source), value);
+
+    /// <summary>Whether a result is the value: <c>ContainsAsync</c>.</summary>
+    public static Task<bool> ContainsAsync<T>(IQueryable<T> source, T value, CancellationToken cancellationToken = default)
+        => ProjectionRunner.ContainsAsync(ToProjected(source), value, cancellationToken);
+
     /// <summary>
     /// Starts a query of a scalar or an unmapped type from SQL: <c>Database.SqlQuery</c>. The result columns are a
     /// scalar's <c>Value</c>, or the type's properties, which the operators after it read as any projection's.
@@ -270,10 +322,11 @@ public static class SqlProjection
         var properties = new List<BoundProperty>(columns.Count);
         for (var i = 0; i < columns.Count; i++)
         {
+            // The model's mapping has the converter of a default type mapping, which EF Core reads the results with.
             var type = columnTypes[i];
-            var storeType = mappings.FindMapping(type)?.StoreType;
+            var mapping = mappings.FindMapping(type, context.Model);
             var nullable = !type.IsValueType || Nullable.GetUnderlyingType(type) is not null;
-            properties.Add(new BoundProperty(columns[i], columns[i], storeType ?? "", nullable, type, IsShadow: false));
+            properties.Add(new BoundProperty(columns[i], columns[i], mapping?.StoreType ?? "", nullable, type, IsShadow: false, Converter: mapping?.Converter));
         }
 
         // An entity the model doesn't have, so it has no key, is never tracked and has no query filters, as in EF Core.

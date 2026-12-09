@@ -61,6 +61,10 @@ public static partial class Queries
     public static object GadgetShippedParts(DiffDb db)
         => db.Gadgets.Select(g => new { g.Id, Year = (int?)g.ShippedAt!.Value.Year, Days = EF.Functions.DateDiffDay(g.CreatedAt, g.ShippedAt) }).ToList();
 
+    // EF.Functions is no captured value: the variables after it are read as the runtime reads them from the tree.
+    public static object GadgetDaysSinceCaptured(DiffDb db, int offset)
+        => db.Gadgets.Select(g => new { g.Id, Days = EF.Functions.DateDiffDay(g.CreatedAt, g.ShippedAt) + offset, Shifted = offset * 2 }).ToList();
+
     public static object GadgetShippedYearsNonNullable(DiffDb db)
         => db.Gadgets.Select(g => new { g.Id, g.ShippedAt!.Value.Year }).ToList();
 

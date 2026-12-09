@@ -148,6 +148,26 @@ internal static class QueryRunner
         where T : class
         => Convert.ToBoolean(await ExecuteScalarAsync(query, QueryTerminal.Any, cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture);
 
+    public static bool Contains<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(SqlQueryable<T> query, T? item)
+        where T : class
+        => Any(query.WithTail(new ContainsNode(query.Tail, KeyValues(query.Context, item))));
+
+    public static Task<bool> ContainsAsync<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(
+        SqlQueryable<T> query, T? item, CancellationToken cancellationToken)
+        where T : class
+        => AnyAsync(query.WithTail(new ContainsNode(query.Tail, KeyValues(query.Context, item))), cancellationToken);
+
+    // An entity is in a query when its key is, as EF Core compares entities; a null entity has no key to match.
+    private static object?[] KeyValues<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(DbContext context, T? item)
+        where T : class
+    {
+        var key = context.Model.FindEntityType(typeof(T))?.FindPrimaryKey()
+            ?? throw new InvalidOperationException(ExceptionMessages.KeyReaderRequiresKey);
+        return item is null
+            ? new object?[key.Properties.Count]
+            : [.. key.Properties.Select(p => p.GetGetter().GetClrValueUsingContainingEntity(item))];
+    }
+
     /// <summary>Deletes the rows the query selects, without loading or tracking them, and returns how many were deleted.</summary>
     public static int ExecuteDelete<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(SqlQueryable<T> query)
         where T : class
@@ -213,18 +233,57 @@ internal static class QueryRunner
     {
         if (PrepareIncludes(query, rowLimit) is { } included)
         {
-            return new PreparedQuery<List<T>>(included.Statement.Statement, async (isAsync, cancellationToken) =>
+            return WithDefaultRow(query.Tail, new PreparedQuery<List<T>>(included.Statement.Statement, async (isAsync, cancellationToken) =>
             {
                 var entities = await included.Loader.LoadAsync(included.Statement, isAsync, cancellationToken).ConfigureAwait(false);
                 return entities.ConvertAll(static entity => (T)entity);
-            });
+            }));
         }
 
         var rows = PrepareRows(query, rowLimit);
         var context = query.Context;
-        return new PreparedQuery<List<T>>(
+        return WithDefaultRow(query.Tail, new PreparedQuery<List<T>>(
             rows.Statement,
-            (isAsync, cancellationToken) => QueryExecutor.ReadAllAsync(context, rows.Dialect, rows.Statement, rows.Materialize, isAsync, cancellationToken));
+            (isAsync, cancellationToken) => QueryExecutor.ReadAllAsync(context, rows.Dialect, rows.Statement, rows.Materialize, isAsync, cancellationToken)));
+    }
+
+    /// <summary>
+    /// For a chain that ends in <c>DefaultIfEmpty</c>, the rows read without it, or one default when there are none,
+    /// as EF Core reads the row of nulls its <c>LEFT JOIN</c> gives an empty query.
+    /// </summary>
+    internal static PreparedQuery<List<T>> WithDefaultRow<T>(QueryNode tail, PreparedQuery<List<T>> rows)
+    {
+        if (DefaultIfEmptyNode.IsFollowed(tail))
+        {
+            // A value of the row of nulls read into a non-nullable type throws what EF Core's reading of it throws.
+            return new PreparedQuery<List<T>>(rows.Statement, async (isAsync, cancellationToken) =>
+            {
+                try
+                {
+                    return await rows.RunAsync(isAsync, cancellationToken).ConfigureAwait(false);
+                }
+                catch (System.Data.SqlTypes.SqlNullValueException exception)
+                {
+                    throw new InvalidOperationException(ExceptionMessages.NullableObjectMustHaveAValue, exception);
+                }
+            });
+        }
+
+        if (!DefaultIfEmptyNode.EndsChain(tail))
+        {
+            return rows;
+        }
+
+        return new PreparedQuery<List<T>>(rows.Statement, async (isAsync, cancellationToken) =>
+        {
+            var list = await rows.RunAsync(isAsync, cancellationToken).ConfigureAwait(false);
+            if (list.Count == 0)
+            {
+                list.Add(default!);
+            }
+
+            return list;
+        });
     }
 
     /// <summary>Prepares a scalar terminal, such as <c>Count</c>, <c>Any</c> or an aggregate, over the chain ending at <paramref name="tail"/>.</summary>
@@ -435,6 +494,14 @@ internal static class QueryRunner
             // Each row is created as the concrete type its discriminator names, with that type's reader.
             var materializer = new EntityMaterializer(entity);
             materialize = row => (T)materializer.Read(row);
+        }
+
+        // The row of nulls DefaultIfEmpty gives operators after it is a missing entity, which EF Core reads as null.
+        if (DefaultIfEmptyNode.IsFollowed(query.Tail) && entity.PrimaryKey is { Count: > 0 } key)
+        {
+            var keyOrdinal = entity.GetOrdinals([key[0].Name])[0];
+            var present = materialize;
+            materialize = row => row.IsDBNull(keyOrdinal) ? null! : present(row);
         }
 
         // Keyless entity types are never tracked or identity-resolved, as in EF Core.

@@ -28,6 +28,9 @@ internal sealed partial class ProjectionTranslator
 
     private const string Infrastructure = "global::KetPsi.EntityFrameworkCore.Infrastructure";
     private const string Templates = Infrastructure + ".Templates";
+
+    // The name the rows of a group read the value its element selector computes by, as the runtime knows it.
+    private const string GroupElementName = "<element>";
     private const string ReasonCollectionShape =
         "a projected collection is the navigation itself, or Where, OrderBy, ThenBy and one Select on it, optionally followed by ToList() or ToArray()";
     private const string ReasonCollectionOuterRow =
@@ -41,7 +44,8 @@ internal sealed partial class ProjectionTranslator
         "Last reads the group's last row in an order, before any paging, such as g.OrderBy(x => x.Id).Last()";
     private const string ReasonGroupRowsElement =
         "with an element selector, the rows of a group are filtered, ordered and selected by the element or its members " +
-        "when it selects columns, such as GroupBy(x => x.Key, x => x.Name) or GroupBy(x => x.Key, x => new { x.Name, x.Price })";
+        "when it selects columns, such as GroupBy(x => x.Key, x => x.Name) or GroupBy(x => x.Key, x => new { x.Name, x.Price }), " +
+        "and filtered, ordered and selected by the element when it computes one value from the grouped entity's own columns, such as GroupBy(x => x.Key, x => x.Price * factor)";
     private const string ReasonCollectionSet =
         "a projected collection of an entity set first matches its keys with the queried entity's, such as db.Posts.Where(p => p.BlogId == b.Id), or is the group of a GroupJoin over a whole set";
     private const string ReasonCollectionType = "end the projected collection with ToList() or ToArray() to give it this type";
@@ -255,6 +259,17 @@ internal sealed partial class ProjectionTranslator
         var elementSelector = group.Element.IsEntity ? null : group.Element.Selector;
         var elementAliases = elementSelector is null ? null : ElementAliases(group.Element, element);
         var slots = new List<string>();
+
+        // An element selector that computes one value, such as x => x.Price * 2, is compared as the database computes it.
+        // One the GroupBy sends is read as a value of the rows, which Select reads too.
+        var computedElement = group.Element.HasValue ? GroupElementTemplate
+            : elementSelector is not null && elementAliases is null ? ComputedElement(elementSelector, slots) : null;
+        var elementType = group.Element.HasValue ? ((INamedTypeSymbol)_groupParameter!.Type).TypeArguments[1] : null;
+        if (elementType is not null)
+        {
+            elementAliases = [new Alias("", GroupElementName, element, ScalarType: elementType)];
+        }
+
         string? predicate = null;
         var orderings = new List<string>();
         LambdaExpressionSyntax? selector = null;
@@ -268,6 +283,10 @@ internal sealed partial class ProjectionTranslator
             var counted = call.Arguments.Length == 2 && call.TargetMethod.Parameters[call.TargetMethod.Parameters.Length - 1].Type.SpecialType == SpecialType.System_Int32;
             switch (call.TargetMethod.Name)
             {
+                case "Where" when computedElement is not null && stage == 0 && !paged && lambda is not null && IsElementLambda(call):
+                    var computed = PredicateTranslator.TranslateElementPredicate(lambda, _model, slots, _cancellationToken, ComputedOperand(lambda, computedElement));
+                    predicate = predicate is null ? computed : $"new {Templates}.AndTemplate({predicate}, {computed})";
+                    break;
                 case "Where" or "Select" when elementSelector is not null && (elementAliases is null || lambda is null || !IsElementLambda(call)):
                     throw Fail(call.Syntax, ReasonGroupRowsElement);
                 case "Where" when elementAliases is not null && stage == 0 && !paged:
@@ -280,10 +299,10 @@ internal sealed partial class ProjectionTranslator
                     break;
                 case "OrderBy" or "OrderByDescending" when stage == 0 && !paged && lambda is not null:
                     orderings.Clear();
-                    orderings.Add(GroupOrdering(lambda, element, elementSelector, (call.TargetMethod.Name == "OrderByDescending") != reversed));
+                    orderings.Add(GroupOrdering(lambda, element, elementSelector, (call.TargetMethod.Name == "OrderByDescending") != reversed, computedElement));
                     break;
                 case "ThenBy" or "ThenByDescending" when stage == 0 && !paged && lambda is not null && orderings.Count > 0:
-                    orderings.Add(GroupOrdering(lambda, element, elementSelector, (call.TargetMethod.Name == "ThenByDescending") != reversed));
+                    orderings.Add(GroupOrdering(lambda, element, elementSelector, (call.TargetMethod.Name == "ThenByDescending") != reversed, computedElement));
                     break;
                 case "Select" when stage == 0 && lambda is not null && IsElementLambda(call):
                     (selector, selected, stage) = (lambda, call.TargetMethod.TypeArguments[1], 1);
@@ -322,6 +341,7 @@ internal sealed partial class ProjectionTranslator
         var (propertyNames, entityPaths, reader) = member is not null ? MemberElement(element, member, memberRead!)
             : selector is not null
             ? elementAliases is not null ? ProjectedElement(selector, elementAliases, selected!) : ProjectedElement(selector, element, selected!)
+            : elementType is not null ? ComputedValueElement(elementType, element, expression)
             : elementSelector is not null ? ProjectedElement(elementSelector, element, groupElement!)
             : EntityElement(element, expression);
 
@@ -379,6 +399,44 @@ internal sealed partial class ProjectionTranslator
         return (translator._propertyPaths, [], $"static ({Reader}, {Ordinals}, {Entities}) => {code}");
     }
 
+    // The value template of an element selector that computes one value over the grouped entity; null when it can't be
+    // translated, or selects an object.
+    private string? ComputedElement(LambdaExpressionSyntax elementSelector, List<string> slots)
+    {
+        if (ParameterOf(elementSelector) is not { } parameter || elementSelector.Body is not ExpressionSyntax body
+            || _model.GetTypeInfo(body, _cancellationToken).Type is not { } type || !EntityShapeBuilder.IsReadableScalar(type)
+            || CapturesVariables(elementSelector, parameter))
+        {
+            return null;
+        }
+
+        var count = slots.Count;
+        try
+        {
+            return PredicateTranslator.TranslateProjectedValue(body, parameter, _model, slots, _cancellationToken);
+        }
+        catch (TranslationException)
+        {
+            slots.RemoveRange(count, slots.Count - count);
+            return null;
+        }
+    }
+
+    // Whether a lambda reads a variable from outside it, which the interceptors of the later calls don't capture.
+    private bool CapturesVariables(LambdaExpressionSyntax lambda, IParameterSymbol parameter)
+        => _model.AnalyzeDataFlow(lambda.Body) is { Succeeded: true } flow
+            && flow.ReadInside.Any(symbol => !SymbolEqualityComparer.Default.Equals(symbol, parameter) && symbol is ILocalSymbol or IParameterSymbol);
+
+    // The element of a condition on a group's rows, read as the computed value of the element selector.
+    private Func<ExpressionSyntax, PredicateOperand?> ComputedOperand(LambdaExpressionSyntax lambda, string computed)
+    {
+        var parameter = ParameterOf(lambda);
+        return node => parameter is not null && _model.GetSymbolInfo(node, _cancellationToken).Symbol is IParameterSymbol read
+            && SymbolEqualityComparer.Default.Equals(read, parameter)
+                ? new PredicateOperand("", parameter.Type, computed)
+                : null;
+    }
+
     // What an element selector's element stands for, as Where and Select on the group's rows read it: the column it
     // selects, or the column of each member of an anonymous type; null when it computes anything.
     private static IReadOnlyList<Alias>? ElementAliases(GroupElement element, INamedTypeSymbol entity)
@@ -426,7 +484,8 @@ internal sealed partial class ProjectionTranslator
 
     // An ordering of a group's rows: by a property of the entity, or with an element selector, by the element or a
     // member of it, as the property it selects.
-    private string GroupOrdering(LambdaExpressionSyntax lambda, INamedTypeSymbol element, LambdaExpressionSyntax? elementSelector, bool descending)
+    private string GroupOrdering(
+        LambdaExpressionSyntax lambda, INamedTypeSymbol element, LambdaExpressionSyntax? elementSelector, bool descending, string? computedElement = null)
     {
         if (elementSelector is null)
         {
@@ -442,6 +501,12 @@ internal sealed partial class ProjectionTranslator
                 when groupElement.Members is { } members && members.TryGetValue(name, out var member) => member,
             _ => null,
         };
+
+        if (computedElement is not null && operation is IParameterReferenceOperation)
+        {
+            // The element the selector computes, ordered as the database computes it.
+            return $"new {Infrastructure}.CollectionOrdering(\"\", {(descending ? "true" : "false")}, {computedElement})";
+        }
 
         return path is { Count: > 0 }
             ? $"new {Infrastructure}.CollectionOrdering(\"{string.Join(".", path.Select(static p => p.Name))}\", {(descending ? "true" : "false")})"
@@ -650,6 +715,17 @@ internal sealed partial class ProjectionTranslator
             _isElement = true,
         };
         var code = translator.ScalarColumn(primitive, PrimitiveValue, syntax, asNullable: false);
+        return (translator._propertyPaths, [], $"static ({Reader}, {Ordinals}, {Entities}) => {code}");
+    }
+
+    // The value a group's element selector computes, read as the database computes it.
+    private (List<string> PropertyNames, List<string> EntityPaths, string Reader) ComputedValueElement(ITypeSymbol type, INamedTypeSymbol owner, SyntaxNode syntax)
+    {
+        var translator = new ProjectionTranslator(_model, [_parameter], [[new Alias("", GroupElementName, owner, ScalarType: type)]], _location, _cancellationToken)
+        {
+            _isElement = true,
+        };
+        var code = translator.ScalarColumn(type, GroupElementName, syntax, asNullable: false);
         return (translator._propertyPaths, [], $"static ({Reader}, {Ordinals}, {Entities}) => {code}");
     }
 

@@ -463,6 +463,17 @@ internal sealed class PredicateTranslator
             return NullCheck(navigation, isNull: comparison == "Equal");
         }
 
+        // x == null of the queried entity, which is null only in the row of nulls DefaultIfEmpty gives the operators after
+        // it: its key is null, as EF Core tests it.
+        if (comparison is "Equal" or "NotEqual" && _scopes.Count == 1
+            && (IsNullLiteral(binary.Right) ? binary.Left : IsNullLiteral(binary.Left) ? binary.Right : null) is { } tested
+            && ScopeOf(tested) == 0
+            && _model.GetTypeInfo(StripParentheses(tested), _cancellationToken).Type is { } testedType
+            && EntityShapeBuilder.NavigationTarget(testedType) is not null)
+        {
+            return NullCheck(ProjectionTranslator.KeyName, isNull: comparison == "Equal");
+        }
+
         // string.Compare(a, b) > 0 and a.CompareTo(b) > 0 compare the strings, as EF Core translates them.
         if (StringComparison(binary.Left, binary.Right) is var (first, second))
         {
@@ -1178,6 +1189,12 @@ internal sealed class PredicateTranslator
                 : Slot(StripParentheses(syntax), convertedTo: null);
         }
 
+        // An operand the database computes, such as the element of a group whose element selector computes a value.
+        if (_operands?.Invoke(StripParentheses(syntax)) is { Computed: { } computed })
+        {
+            return computed;
+        }
+
         if (_rowValues?.Invoke(StripParentheses(syntax)) is { } rowValue)
         {
             return rowValue;
@@ -1625,7 +1642,8 @@ internal sealed class PredicateTranslator
         node = StripParentheses(node);
         if (_operands is not null)
         {
-            return _operands(node);
+            // A computed operand is compared as a value.
+            return _operands(node) is { Computed: null } operand ? operand : null;
         }
 
         if (node is not MemberAccessExpressionSyntax member || PropertyPath(member, out _, out _) is not { } chain
@@ -2150,7 +2168,7 @@ internal sealed class PredicateTranslator
 }
 
 /// <summary>What a predicate compares: an entity property, or a value such as an aggregate of a group, by its name in the template.</summary>
-internal readonly record struct PredicateOperand(string Name, ITypeSymbol Type);
+internal readonly record struct PredicateOperand(string Name, ITypeSymbol Type, string? Computed = null);
 
 /// <summary>Ends a translation with the diagnostic that explains why the construct cannot be translated.</summary>
 internal sealed class TranslationException(DiagnosticInfo diagnostic) : Exception(diagnostic.Descriptor.Id)

@@ -57,6 +57,9 @@ internal sealed partial class ProjectionTranslator
 
     // The values the database computes, such as counts of collection navigations, and the slots their templates read.
     private readonly List<string> _values = [];
+
+    // The index of each value computed in SQL, by its expression, which the operators after the projection read as =i.
+    private readonly Dictionary<SyntaxNode, int> _valueIndexes = [];
     private readonly List<string> _valueSlots = [];
 
     // Captured values are numbered in source order, which is the order the runtime reads them from the tree, whatever
@@ -170,7 +173,10 @@ internal sealed partial class ProjectionTranslator
                     translator.CaptureCount,
                     Values: translator._values.ToEquatableArray(),
                     ValueSlots: translator._valueSlots.Select(translator.ResolveCaptures).ToEquatableArray(),
-                    Collections: translator._collections.Select(translator.ResolveCaptures).ToEquatableArray()),
+                    Collections: translator._collections.Select(translator.ResolveCaptures).ToEquatableArray(),
+                    Members: translator._values.Count > 0 && translator._collections.Count == 0 && translator.MembersOf(operation) is { } members
+                        ? members.ToEquatableArray()
+                        : default),
                 translator.AliasesOf(operation, memberPath: ""),
                 null);
         }
@@ -178,6 +184,60 @@ internal sealed partial class ProjectionTranslator
         {
             return (null, null, exception.Diagnostic);
         }
+    }
+
+    /// <summary>
+    /// What each member of a projection that computes values reads, in order: the property path of its column, or
+    /// <c>=0</c>, <c>=1</c>, ... for a value it computes in SQL, which a set operation matches with the other side's
+    /// members by; null when one reads anything else.
+    /// </summary>
+    private List<string>? MembersOf(IOperation value)
+    {
+        while (value is IConversionOperation { IsImplicit: true } conversion)
+        {
+            value = conversion.Operand;
+        }
+
+        IReadOnlyList<IOperation>? initializers = value switch
+        {
+            IAnonymousObjectCreationOperation anonymous => anonymous.Initializers,
+            IObjectCreationOperation { Initializer: { } initializer } => initializer.Initializers,
+            _ => null,
+        };
+
+        if (initializers is null)
+        {
+            return MemberOf(value) is { } single ? [single] : null;
+        }
+
+        var members = new List<string>();
+        foreach (var initializer in initializers)
+        {
+            if (initializer is not ISimpleAssignmentOperation { Value: var member } || MemberOf(member) is not { } name)
+            {
+                return null;
+            }
+
+            members.Add(name);
+        }
+
+        return members;
+    }
+
+    private string? MemberOf(IOperation value)
+    {
+        while (value is IConversionOperation { IsImplicit: true } conversion)
+        {
+            value = conversion.Operand;
+        }
+
+        if (value.Syntax is ExpressionSyntax computed && _valueIndexes.TryGetValue(computed, out var index))
+        {
+            return ProjectedValuePrefix + index.ToString(CultureInfo.InvariantCulture);
+        }
+
+        var aliases = AliasesOf(value, memberPath: "");
+        return aliases.Count == 1 && !aliases[0].IsEntity && !aliases[0].IsGroup && _propertyPaths.Contains(aliases[0].Path) ? aliases[0].Path : null;
     }
 
     /// <summary>
@@ -210,6 +270,14 @@ internal sealed partial class ProjectionTranslator
             return [.. group.Aliases.Select(a => a with { MemberPath = Alias.Combine(memberPath, [a.MemberPath.Substring(group.Prefix.Length).TrimStart('.')]) })];
         }
 
+        // A value computed in SQL, such as x.Rating * 2 or x.Posts.Count(), is read by the operators after the projection
+        // as its value, computed again where they read it, as EF Core does.
+        if (value.Syntax is ExpressionSyntax computed && _valueIndexes.TryGetValue(computed, out var valueIndex) && value.Type is { } valueType
+            && _parameters[_parameter] is { Count: 1 } rootAliases && rootAliases[0].Entity is var root)
+        {
+            return [new Alias(memberPath, ProjectedValuePrefix + valueIndex.ToString(CultureInfo.InvariantCulture), root, ScalarType: valueType)];
+        }
+
         // A value computed from a collection navigation stands for nothing an operator could read.
         if (MemberPath(value) is { } collectionPath && collectionPath.Rest.Any(static p => EntityShapeBuilder.IsCollectionNavigation(p.Type)))
         {
@@ -226,7 +294,7 @@ internal sealed partial class ProjectionTranslator
             var owner = path.Owner;
             for (var i = 0; i < path.Rest.Count; i++)
             {
-                if (EntityShapeBuilder.IsReadableScalar(path.Rest[i].Type))
+                if (EntityShapeBuilder.IsReadableColumn(path.Rest[i]))
                 {
                     return i == path.Rest.Count - 1 ? [new Alias(memberPath, path.Path, owner, path.Rest[i])] : [];
                 }
@@ -282,7 +350,7 @@ internal sealed partial class ProjectionTranslator
         {
             return translator.MemberPath(operation) is { Column: null, Rest.Count: > 0 } path
                 && IsReadable(path, body)
-                && EntityShapeBuilder.IsReadableScalar(path.Rest[path.Rest.Count - 1].Type)
+                && EntityShapeBuilder.IsReadableColumn(path.Rest[path.Rest.Count - 1])
                     ? path.Path
                     : null;
         }
@@ -340,6 +408,9 @@ internal sealed partial class ProjectionTranslator
         _hoisted.Add(read);
         return HoistedName(_hoisted.Count - 1);
     }
+
+    /// <summary>What starts the path of a value the projection computes, <c>=0</c>, as the runtime reads it.</summary>
+    public const string ProjectedValuePrefix = "=";
 
     private static string HoistedName(int index) => "__kp_read" + index.ToString(CultureInfo.InvariantCulture);
 
@@ -413,8 +484,11 @@ internal sealed partial class ProjectionTranslator
             });
         }
 
+        NoteFunctionReceivers(expression);
+
         var index = _values.Count;
         _values.Add(template);
+        _valueIndexes[expression] = index;
         return Hoist(ReadColumn(shape, $"{Ordinals}[{ValueOrdinalPlaceholder(index)}]", throughNavigation: true, asNullable));
     }
 
@@ -521,9 +595,28 @@ internal sealed partial class ProjectionTranslator
             });
         }
 
+        NoteFunctionReceivers(expression);
+
         var index = _values.Count;
         _values.Add(template);
+        _valueIndexes[expression] = index;
         return Hoist(ReadColumn(shape, $"{Ordinals}[{ValueOrdinalPlaceholder(index)}]", throughNavigation: true, asNullable));
+    }
+
+    // EF.Functions is a static property, which the runtime reads from the tree as a captured value, in source order,
+    // though no slot reads it: it is counted, so the variables after it keep their indexes.
+    private void NoteFunctionReceivers(ExpressionSyntax expression)
+    {
+        foreach (var access in expression.DescendantNodesAndSelf().OfType<MemberAccessExpressionSyntax>())
+        {
+            if (_model.GetSymbolInfo(access, _cancellationToken).Symbol is IPropertySymbol
+                {
+                    IsStatic: true, Name: "Functions", ContainingType: { Name: "EF", ContainingNamespace: { Name: "EntityFrameworkCore", ContainingNamespace.Name: "Microsoft" } },
+                })
+            {
+                _captureSpans.Add(access.SpanStart);
+            }
+        }
     }
 
     /// <summary>Replaces each capture placeholder in <paramref name="code"/> with its index in source order.</summary>
@@ -629,6 +722,11 @@ internal sealed partial class ProjectionTranslator
         for (var i = 0; i < rest.Count; i++)
         {
             var type = rest[i].Type;
+            if (ConvertedTypes.ContainsProperty(rest[i]))
+            {
+                return i == rest.Count - 1;
+            }
+
             if (EntityShapeBuilder.IsCollectionNavigation(type))
             {
                 throw Fail(syntax, ReasonCollection);
@@ -805,7 +903,7 @@ internal sealed partial class ProjectionTranslator
 
             // A mutable struct can be a complex type or a column with a converter: its reader reads either, as the
             // model says.
-            if (isLast && EntityShapeBuilder.IsReadableScalar(property.Type) && !EntityShapeBuilder.IsComplexStructCandidate(property.Type))
+            if (isLast && EntityShapeBuilder.IsReadableColumn(property) && !EntityShapeBuilder.IsComplexStructCandidate(property.Type))
             {
                 return Column(entity, property, path.Path, syntax, asNullable);
             }
@@ -867,14 +965,16 @@ internal sealed partial class ProjectionTranslator
 
         var (left, right) = (Unwrapped(test.LeftOperand), Unwrapped(test.RightOperand));
         var entity = right.ConstantValue is { HasValue: true, Value: null } ? left : left.ConstantValue is { HasValue: true, Value: null } ? right : null;
+        // A joined entity is missing from a left join's row; the queried one from the row of nulls of DefaultIfEmpty.
         if (entity is not (IParameterReferenceOperation or IPropertyReferenceOperation)
-            || MemberPath(entity) is not { IsColumn: false, Rest.Count: 0, IsThroughJoin: true } path)
+            || MemberPath(entity) is not { IsColumn: false, Rest.Count: 0 } path
+            || !path.IsThroughJoin && !(entity is IParameterReferenceOperation && path.Prefix.Length == 0))
         {
             return null;
         }
 
         var ordinal = Ordinal(_propertyPaths.Count);
-        _propertyPaths.Add(path.Prefix + "." + KeyName);
+        _propertyPaths.Add(path.Prefix.Length == 0 ? KeyName : path.Prefix + "." + KeyName);
         NoteRead(test.Syntax);
         var isNull = $"{Reader}.IsDBNull({ordinal})";
         return Hoist(test.OperatorKind == BinaryOperatorKind.Equals ? $"({isNull})" : $"(!{isNull})");
@@ -1202,7 +1302,7 @@ internal sealed partial class ProjectionTranslator
             => Model.GetOperation(expression, CancellationToken) is IPropertyReferenceOperation operation
                 && translator.MemberPath(operation) is { } path
                 && IsReadable(path, expression)
-                && (path.IsColumn || path.Rest.Count > 0 && EntityShapeBuilder.IsReadableScalar(path.Rest[path.Rest.Count - 1].Type));
+                && (path.IsColumn || path.Rest.Count > 0 && EntityShapeBuilder.IsReadableColumn(path.Rest[path.Rest.Count - 1]));
 
         // The name after the dot in a member access, which belongs to the expression before it.
         private static bool IsMemberName(ExpressionSyntax expression)

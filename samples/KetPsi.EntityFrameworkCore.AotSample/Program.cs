@@ -827,6 +827,46 @@ await CheckAsync(
     },
     "True|True|TENOFF|https://shop.example/spring|True|True");
 
+await CheckAsync(
+    "Set operations, Reverse, DefaultIfEmpty, All, Contains, and the rows of a group whose element selector computes a value",
+    db =>
+    {
+        var all = db.Products.AsNoTracking().OrderBy(p => p.Id).ToList();
+        var reviewed = db.Reviews.AsNoTracking().Select(r => r.ProductId).ToList();
+        var union = db.Products.Where(p => p.IsActive).Union(db.Products.Where(p => p.Price > 10m)).Count() == all.Count(p => p.IsActive || p.Price > 10m);
+        var concat = db.Products.Select(p => p.Id).Concat(db.Reviews.Select(r => r.ProductId)).Count() == all.Count + reviewed.Count;
+        var except = db.Products.Select(p => p.Id).Except(db.Reviews.Select(r => r.ProductId)).Count() == all.Count(p => !reviewed.Contains(p.Id));
+        var reversed = db.Products.OrderBy(p => p.Id).Select(p => p.Id).Reverse().ToList().SequenceEqual(all.Select(static p => p.Id).Reverse());
+        var empty = db.Products.Where(p => p.Id < 0).Select(p => p.Id).DefaultIfEmpty().ToList() is [0];
+        var priced = db.Products.All(p => p.Price > 0m) == all.TrueForAll(static p => p.Price > 0m);
+        var contains = db.Products.Select(p => p.Name).Contains(all[0].Name);
+        var doubled = db.Reviews.GroupBy(r => r.ProductId, r => r.Stars * 2).Select(g => new { g.Key, High = g.Where(s => s > 4).Count() }).ToList()
+            .Sum(static x => x.High) == db.Reviews.Count(r => r.Stars > 2);
+        return Task.FromResult(Invariant($"{union}|{concat}|{except}|{reversed}|{empty}|{priced}|{contains}|{doubled}"));
+    },
+    "True|True|True|True|True|True|True|True");
+
+List<int> extraIds = [100, 101];
+var factor = 3;
+await CheckAsync(
+    "Set operations with values in memory, operators after DefaultIfEmpty, and an element selector that reads a variable",
+    db =>
+    {
+        var all = db.Products.AsNoTracking().OrderBy(p => p.Id).ToList();
+        var stars = db.Reviews.AsNoTracking().Select(r => r.Stars).ToList();
+        var concat = db.Products.Select(p => p.Id).Concat(extraIds).Count() == all.Count + extraIds.Count;
+        var intersect = db.Products.Select(p => p.Id).Intersect(new List<int> { all[0].Id, -5 }).ToList() is [var first] && first == all[0].Id;
+        var shifted = db.Products.Where(p => p.Id < 0).Select(p => p.Id).DefaultIfEmpty().Select(x => x + 1).ToList() is [1];
+        var missing = db.Products.Where(p => p.Id < 0).DefaultIfEmpty().Where(p => p == null).Count() == 1;
+        var groups = db.Reviews.GroupBy(r => r.ProductId, r => r.Stars * factor)
+            .Select(g => new { g.Key, Total = g.Sum(), High = g.Where(v => v > 3).Select(v => v + 1).ToList() })
+            .ToList();
+        var computed = groups.Sum(static g => g.Total) == stars.Sum() * factor
+            && groups.Sum(static g => g.High.Count) == stars.Count(s => s * factor > 3);
+        return Task.FromResult(Invariant($"{concat}|{intersect}|{shifted}|{missing}|{computed}"));
+    },
+    "True|True|True|True|True");
+
 var title = "dune";
 var cheapest = 10m;
 await CheckAsync(

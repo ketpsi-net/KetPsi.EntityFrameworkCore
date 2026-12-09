@@ -88,6 +88,11 @@ public static partial class Queries
     public static List<int> SqlQueryComposed(DiffDb db, int rating)
         => db.Database.SqlQuery<int>($"SELECT Rating AS Value FROM diff.Blogs WHERE TenantId = 1").Where(v => v > rating).ToList();
 
+    public static List<TicketId> SqlQueryDefaultTypeMapping(DiffDb db) => db.Database.SqlQuery<TicketId>($"SELECT Id FROM diff.Tickets").ToList();
+
+    public static List<TicketId> SqlQueryDefaultTypeMappingComposed(DiffDb db)
+        => db.Database.SqlQuery<TicketId>($"SELECT Id AS Value FROM diff.Tickets").OrderByDescending(t => t).Take(2).ToList();
+
     public static List<int> SqlQueryWithoutValue(DiffDb db) => db.Database.SqlQuery<int>($"SELECT Id FROM diff.Blogs").Where(v => v > 3).ToList();
 
     public static List<int?> SqlQueryNullable(DiffDb db) => db.Database.SqlQuery<int?>($"SELECT Views AS Value FROM diff.Blogs").ToList();

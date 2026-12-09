@@ -1,3 +1,4 @@
+using System.Globalization;
 using KetPsi.EntityFrameworkCore.Generator.Discovery;
 using KetPsi.EntityFrameworkCore.Generator.Model;
 using KetPsi.EntityFrameworkCore.Generator.Tests.Infrastructure;
@@ -118,10 +119,66 @@ public sealed class CallSiteAnalyzerTests
         Assert.Equal(isAsync, site?.IsAsync);
     }
 
+    [Theory]
+    [InlineData("db.Blogs.All(b => b.IsActive)", "All", "All", false)]
+    [InlineData("db.Blogs.Where(b => b.Rating > 1).AllAsync(b => b.IsActive)", "AllAsync", "All", true)]
+    [InlineData("db.Blogs.Select(b => new { b.Name, b.Rating }).All(x => x.Rating > 1)", "All", "All", false)]
+    [InlineData("db.Blogs.Contains(new Blog())", "Contains", "Contains", false)]
+    [InlineData("db.Blogs.ContainsAsync(new Blog())", "ContainsAsync", "Contains", true)]
+    [InlineData("db.Blogs.Select(b => b.Name).Contains(\"a\")", "Contains", "Contains", false)]
+    [InlineData("db.Blogs.Select(b => b.Rating + 1).ContainsAsync(2)", "ContainsAsync", "Contains", true)]
+    [InlineData("db.Blogs.OrderBy(b => b.Id).Reverse()", "Reverse", "Reverse", false)]
+    [InlineData("db.Blogs.OrderBy(b => b.Id).Select(b => b.Name).Reverse()", "Reverse", "Reverse", false)]
+    [InlineData("db.Blogs.DefaultIfEmpty()", "DefaultIfEmpty", "DefaultIfEmpty", false)]
+    [InlineData("db.Blogs.Select(b => b.Id).DefaultIfEmpty()", "DefaultIfEmpty", "DefaultIfEmpty", false)]
+    [InlineData("db.Blogs.Union(db.Blogs.Where(b => b.IsActive))", "Union", "Union", false)]
+    [InlineData("db.Blogs.Concat(db.Blogs)", "Concat", "Concat", false)]
+    [InlineData("db.Blogs.Select(b => b.Name).Intersect(db.Blogs.Select(b => b.Name))", "Intersect", "Intersect", false)]
+    [InlineData("db.Blogs.Select(b => b.Id).Except(db.Blogs.Select(b => b.Rating))", "Except", "Except", false)]
+    public void Analyze_QueryOperators_AreSupported(string expression, string operatorName, string kind, bool isAsync)
+    {
+        var site = AnalyzeSingle(expression, operatorName);
+
+        Assert.Null(site?.Diagnostic);
+        Assert.Equal(kind, site?.Operator?.ToString());
+        Assert.Equal(isAsync, site?.IsAsync);
+    }
+
+    [Fact]
+    public void Analyze_ContainsOfAnObjectProjection_ReportsKP1007()
+    {
+        var site = AnalyzeSingle("db.Blogs.Select(b => new { b.Name }).Contains(new { Name = \"a\" })", "Contains");
+
+        Assert.Equal("KP1007", site?.Diagnostic?.Descriptor.Id);
+    }
+
+    [Theory]
+    [InlineData("db.Blogs.Union(new List<Blog>())", "Union")]
+    [InlineData("db.Blogs.Select(b => b.Name).Except(db.Blogs.Select(b => b.Name), StringComparer.Ordinal)", "Except")]
+    public void Analyze_SetOperationWithoutAQuery_IsAnUnsupportedOverload(string expression, string operatorName)
+    {
+        var site = AnalyzeSingle(expression, operatorName);
+
+        Assert.Null(site?.Operator);
+        Assert.Contains("collection of values in memory", site?.Diagnostic?.ToDiagnostic().GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // EF Core sends values in memory as a parameter collection after a Select of one value.
+    [Theory]
+    [InlineData("db.Blogs.Select(b => b.Id).Concat(new[] { 1, 2 })", "Concat")]
+    [InlineData("db.Blogs.Select(b => b.Name).Union(new List<string> { \"a\" })", "Union")]
+    public void Analyze_SetOperationWithValues_IsSupported(string expression, string operatorName)
+    {
+        var site = AnalyzeSingle(expression, operatorName);
+
+        Assert.NotNull(site?.Operator);
+        Assert.Null(site?.Diagnostic);
+    }
+
     [Fact]
     public void Analyze_UnsupportedOperator_HasDiagnosticAndNoOperator()
     {
-        var site = AnalyzeSingle("db.Blogs.Reverse()", "Reverse");
+        var site = AnalyzeSingle("db.Blogs.Cast<Blog>()", "Cast");
 
         Assert.NotNull(site);
         Assert.Null(site.Operator);

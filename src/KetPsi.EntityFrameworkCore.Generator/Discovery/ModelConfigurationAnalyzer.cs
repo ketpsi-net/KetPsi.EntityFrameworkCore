@@ -57,11 +57,13 @@ internal static class ModelConfigurationAnalyzer
         var name = LocationInfo.From(((MemberAccessExpressionSyntax)invocation.Expression).Name.Identifier.GetLocation());
         if (ConverterMethods.Contains(method.Name))
         {
-            return ConverterProblem(method) is { } reason
+            return ConverterProblem(method, invocation, model) is { } reason
                 ? new ModelConfiguration(null, DiagnosticInfo.Create(DiagnosticDescriptors.ValueConverterNotSupported, name, method.Name, reason))
-                : ConvertedTypes.ConvertedClass(method) is { } converted
-                    ? new ModelConfiguration(null, null, ConvertedTypes.Key(converted))
-                    : null;
+                : ConvertedTypes.ConvertedClass(method, invocation, model) is { } converted
+                    ? new ModelConfiguration(null, null, new[] { ConvertedTypes.Key(converted) }.ToEquatableArray())
+                    : ConvertedTypes.ConvertedCollections(method, invocation, model) is { Count: > 0 } collections
+                        ? new ModelConfiguration(null, null, collections.ToEquatableArray())
+                        : null;
         }
 
         return method.Name == HasQueryFilter ? AnalyzeQueryFilter(invocation, method, model, cancellationToken) : null;
@@ -73,27 +75,28 @@ internal static class ModelConfigurationAnalyzer
     /// value types, strings, byte arrays and the classes converters are configured for, which
     /// <see cref="ConvertedTypes"/> finds. A collection would be read as a primitive collection.
     /// </summary>
-    private static string? ConverterProblem(IMethodSymbol method)
+    private static string? ConverterProblem(IMethodSymbol method, InvocationExpressionSyntax invocation, SemanticModel model)
     {
-        // PropertyBuilder<TProperty>.HasConversion and PropertiesConfigurationBuilder<TProperty>.HaveConversion.
+        // PropertyBuilder<TProperty>.HasConversion, PropertiesConfigurationBuilder<TProperty>.HaveConversion and
+        // TypeMappingConfigurationBuilder<TScalar>.HasConversion, which converts the results of SqlQuery.
         var builder = method.ContainingType;
-        switch (builder?.Name)
+        if (builder?.Name is not ("PropertyBuilder" or "PropertiesConfigurationBuilder" or "TypeMappingConfigurationBuilder"))
         {
-            case "PropertyBuilder" or "PropertiesConfigurationBuilder" when !builder.IsGenericType:
-                return "configure the property with the generic Property(x => x.Name) or Properties<T>(), so its type is known at build time";
-            case "TypeMappingConfigurationBuilder":
-                return "a default type mapping converts the results of SqlQuery, which KetPsi.EntityFrameworkCore reads without converters";
-            case not ("PropertyBuilder" or "PropertiesConfigurationBuilder"):
-                return "only the properties of an entity can be converted yet";
+            return "only the properties of an entity and default type mappings can be converted yet";
         }
 
-        var type = builder.TypeArguments[0];
+        if (ConvertedTypes.ConvertedType(method, invocation, model) is not { } type)
+        {
+            return "configure the property with Property(x => x.Name), Property(\"Name\") of a generic EntityTypeBuilder<TEntity> or of Entity(typeof(T)), or Properties<T>(), so its type is known at build time";
+        }
+
         return type.IsValueType || type.SpecialType == SpecialType.System_String
             || type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte }
             || type is ITypeParameterSymbol
-            || ConvertedTypes.ConvertedClass(method) is not null
+            || ConvertedTypes.ConvertedClass(method, invocation, model) is not null
+            || ConvertedTypes.ConvertedCollections(method, invocation, model).Count > 0
             ? null
-            : $"the property type '{type.ToDisplayString()}' is a collection, which KetPsi.EntityFrameworkCore reads as a primitive collection or a navigation; only value types, strings, byte arrays and classes that are no collection can be converted yet";
+            : $"the type '{type.ToDisplayString()}' is a collection, which KetPsi.EntityFrameworkCore reads as a primitive collection or a navigation unless its converter is configured on the property, with Property(x => x.Name) or Property(\"Name\"), or on Properties<T>()";
     }
 
     private static ModelConfiguration AnalyzeQueryFilter(

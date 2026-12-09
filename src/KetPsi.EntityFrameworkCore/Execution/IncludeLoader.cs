@@ -271,6 +271,7 @@ internal sealed class IncludeLoader
         }
 
         entry.State = EntityState.Unchanged;
+        EntityTracker.MarkNotLoaded(entry, join);
     }
 
     private static int IndexOf(BoundEntity entity, BoundProperty property)
@@ -357,6 +358,7 @@ internal sealed class IncludeLoader
             }
 
             entry.State = EntityState.Unchanged;
+            EntityTracker.MarkNotLoaded(entry, segment.Entity);
             EntityTracker.AttachOwned(entry, segment.Entity);
 
             return entity;

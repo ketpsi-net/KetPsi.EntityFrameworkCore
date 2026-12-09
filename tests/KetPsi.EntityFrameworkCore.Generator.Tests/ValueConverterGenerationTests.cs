@@ -107,14 +107,99 @@ public sealed class ValueConverterGenerationTests
 
     [Theory]
     [InlineData(
-        "modelBuilder.Entity<Holder>().Property(h => h.Tags).HasConversion(t => string.Join(',', t), v => v.Split(',', StringSplitOptions.None).ToList());",
-        "the property type 'System.Collections.Generic.List<string>' is a collection, which KetPsi.EntityFrameworkCore reads as a primitive collection or a navigation; only value types, strings, byte arrays and classes that are no collection can be converted yet")]
-    [InlineData(
-        "modelBuilder.Entity<Holder>().Property(\"Code\").HasConversion<string>();",
-        "configure the property with the generic Property(x => x.Name) or Properties<T>(), so its type is known at build time")]
+        "foreach (var type in modelBuilder.Model.GetEntityTypes().ToList()) { modelBuilder.Entity(type.ClrType).Property(\"Code\").HasConversion<string>(); }",
+        "configure the property with Property(x => x.Name), Property(\"Name\") of a generic EntityTypeBuilder<TEntity> or of Entity(typeof(T)), or Properties<T>(), so its type is known at build time")]
     public void ConverterKetPsiCannotRead_ReportsKP3002(string configuration, string reason)
     {
-        var run = GeneratorHost.Run(TestSources.Usings + $$"""
+        var run = GeneratorHost.Run(TestSources.Usings + HolderModel(configuration));
+
+        var diagnostic = Assert.Single(run.Diagnostics);
+        Assert.Equal("KP3002", diagnostic.Id);
+        Assert.Equal("HasConversion", run.TextAt(diagnostic));
+        Assert.Equal($"'HasConversion' configures a value converter KetPsi.EntityFrameworkCore cannot read yet: {reason}", diagnostic.GetMessage());
+    }
+
+    // The entity of Entity(typeof(T)) and Entity("Namespace.T") is known, and so is a collection type converted for every
+    // property of it: each is a column, read through the converter.
+    [Theory]
+    [InlineData("modelBuilder.Entity(typeof(Holder)).Property(\"Address\").HasConversion(new ValueConverter<Address, string>(a => a.Text, t => new Address(t)));", "Address")]
+    [InlineData("modelBuilder.Entity(\"App.Holder\").Property(\"Tags\").HasConversion(new ValueConverter<List<string>, string>(v => string.Join(',', v), v => v.Split(',', StringSplitOptions.None).ToList()));", "Tags")]
+    [InlineData("var holder = modelBuilder.Entity(typeof(Holder)); holder.Property(\"Address\").HasConversion(new ValueConverter<Address, string>(a => a.Text, t => new Address(t)));", "Address")]
+    [InlineData("modelBuilder.Entity(typeof(Holder), b => b.Property(\"Tags\").HasConversion(new ValueConverter<List<string>, string>(v => string.Join(',', v), v => v.Split(',', StringSplitOptions.None).ToList())));", "Tags")]
+    [InlineData("static void Tags(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder b) => b.Property(\"Tags\").HasConversion(new ValueConverter<List<string>, string>(v => string.Join(',', v), v => v.Split(',', StringSplitOptions.None).ToList())); Tags(modelBuilder.Entity(typeof(Holder)));", "Tags")]
+    [InlineData("modelBuilder.Entity(typeof(Holder)).Property(typeof(List<string>), \"Tags\").HasConversion(new ValueConverter<List<string>, string>(v => string.Join(',', v), v => v.Split(',', StringSplitOptions.None).ToList()));", "Tags")]
+    public void ConverterOnAnUntypedBuilder_IsAColumn(string configuration, string property)
+    {
+        var run = GeneratorHost.Run(TestSources.Usings + ConversionUsing + HolderModel(configuration) + $$"""
+
+            public static class Queries
+            {
+                public static object Run(HolderDb db) => db.Set<Holder>().Select(h => new { h.Id, h.{{property}} }).ToList();
+            }
+            """);
+
+        Assert.Empty(run.Diagnostics);
+        Assert.DoesNotContain(run.OutputProblems(), static d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+    }
+
+    // A builder passed into a helper method configures the entities of the builders its calls pass.
+    [Fact]
+    public void ConverterInAHelperMethod_IsAColumnOfEachEntityItsCallsPass()
+    {
+        var run = GeneratorHost.Run(TestSources.Usings + ConversionUsing + HolderModel(
+            "modelBuilder.Entity(typeof(Holder)).Tagged(); modelBuilder.Entity<Holder2>().Tagged();") + """
+
+            public sealed class Holder2
+            {
+                public int Id { get; set; }
+                public List<string> Tags { get; set; } = [];
+            }
+
+            public static class Configuration
+            {
+                public static void Tagged(this Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder builder)
+                    => builder.Property("Tags").HasConversion(new ValueConverter<List<string>, string>(v => string.Join(',', v), v => v.Split(',', StringSplitOptions.None).ToList()));
+            }
+
+            public static class Queries
+            {
+                public static object Run(HolderDb db) => db.Set<Holder>().Select(h => new { h.Id, h.Tags }).ToList();
+
+                public static object Run2(HolderDb db) => db.Set<Holder2>().Select(h => new { h.Id, h.Tags }).ToList();
+            }
+            """);
+
+        Assert.Empty(run.Diagnostics);
+        Assert.DoesNotContain(run.OutputProblems(), static d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+        var converted = run.Generated("KetPsi.ConvertedTypes.g.cs");
+        Assert.Contains("typeof(global::App.Holder), Property = \"Tags\"", converted, StringComparison.Ordinal);
+        Assert.Contains("typeof(global::App.Holder2), Property = \"Tags\"", converted, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CollectionTypeConvertedEverywhere_IsAColumn()
+    {
+        var run = GeneratorHost.Run(TestSources.Usings + ConversionUsing + HolderModel("") .Replace(
+            "protected override void OnModelCreating(ModelBuilder modelBuilder)",
+            "protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.Properties<List<string>>().HaveConversion<TagsConverter>(); protected override void OnModelCreating(ModelBuilder modelBuilder)",
+            StringComparison.Ordinal) + """
+
+            public sealed class TagsConverter() : ValueConverter<List<string>, string>(v => string.Join(',', v), v => v.Split(',', StringSplitOptions.None).ToList());
+
+            public static class Queries
+            {
+                public static object Run(HolderDb db) => db.Set<Holder>().Select(h => new { h.Id, h.Tags }).ToList();
+            }
+            """);
+
+        Assert.Empty(run.Diagnostics);
+        Assert.DoesNotContain(run.OutputProblems(), static d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+        Assert.Contains("typeof(global::System.Collections.Generic.List<string>)", run.Generated("KetPsi.ConvertedTypes.g.cs"), StringComparison.Ordinal);
+    }
+
+    private const string ConversionUsing = "using Microsoft.EntityFrameworkCore.Storage.ValueConversion; ";
+
+    private static string HolderModel(string configuration) => $$"""
             namespace App;
 
             public sealed class Address(string text) { public string Text { get; } = text; }
@@ -134,13 +219,7 @@ public sealed class ValueConverterGenerationTests
                     {{configuration}}
                 }
             }
-            """);
-
-        var diagnostic = Assert.Single(run.Diagnostics);
-        Assert.Equal("KP3002", diagnostic.Id);
-        Assert.Equal("HasConversion", run.TextAt(diagnostic));
-        Assert.Equal($"'HasConversion' configures a value converter KetPsi.EntityFrameworkCore cannot read yet: {reason}", diagnostic.GetMessage());
-    }
+            """;
 
     private const string ConvertedClassModel = """
         namespace App;
@@ -250,16 +329,85 @@ public sealed class ValueConverterGenerationTests
         Assert.Contains("ValueFunction.VectorDistance", run.Generated("KetPsi.Interceptors.g.cs"), StringComparison.Ordinal);
     }
 
+    // The runtime reads the results of SqlQuery through the model's mapping, which has the default type mapping's converter.
     [Fact]
-    public void DefaultTypeMappingConverter_ReportsKP3002()
+    public void DefaultTypeMappingConverter_IsRead()
     {
         var run = GeneratorHost.Run(TestSources.Usings + Model.Replace(
             "=> configurationBuilder.Properties<TicketId>().HaveConversion<TicketIdConverter>();",
             "=> configurationBuilder.DefaultTypeMapping<TicketId>().HasConversion<TicketIdConverter>();",
             StringComparison.Ordinal));
 
-        var diagnostic = Assert.Single(run.Diagnostics);
-        Assert.Equal("KP3002", diagnostic.Id);
-        Assert.Contains("SqlQuery", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.DoesNotContain(run.Diagnostics, static d => d.Id == "KP3002");
+    }
+
+    [Theory]
+    [InlineData("Property(h => h.Tags)")]
+    [InlineData("Property(\"Tags\")")]
+    public void ConverterOnACollectionProperty_ReadsItAsAColumn(string property)
+    {
+        var run = GeneratorHost.Run(TestSources.Usings + $$"""
+            namespace App;
+
+            public sealed class Holder
+            {
+                public int Id { get; set; }
+                public List<string> Tags { get; set; } = [];
+                public List<int> Scores { get; set; } = [];
+            }
+
+            public sealed class HolderDb : DbContext
+            {
+                public DbSet<Holder> Holders => Set<Holder>();
+
+                protected override void OnModelCreating(ModelBuilder modelBuilder)
+                    => modelBuilder.Entity<Holder>().{{property}}.HasConversion(new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<List<string>, string>(
+                        t => string.Join(',', t), v => v.Split(',', StringSplitOptions.None).ToList()));
+            }
+
+            public static class Queries
+            {
+                public static List<Holder> All(HolderDb db) => db.Holders.ToList();
+
+                public static List<List<string>> Tags(HolderDb db) => db.Holders.Select(h => h.Tags).ToList();
+            }
+            """);
+
+        Assert.Empty(run.Diagnostics);
+        var readers = run.Generated("KetPsi.EntityReaders.g.cs");
+        Assert.Contains("GetFieldValue<global::System.Collections.Generic.List<string>>", readers, StringComparison.Ordinal);
+        Assert.Contains("Property = \"Tags\"", run.Generated("KetPsi.ConvertedTypes.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ConverterOnPropertyByName_ReadsTheConvertedClass()
+    {
+        var run = GeneratorHost.Run(TestSources.Usings + """
+            namespace App;
+
+            public sealed class Address(string text) { public string Text { get; } = text; }
+
+            public sealed class Holder
+            {
+                public int Id { get; set; }
+                public Address Address { get; set; } = null!;
+            }
+
+            public sealed class HolderDb : DbContext
+            {
+                public DbSet<Holder> Holders => Set<Holder>();
+
+                protected override void OnModelCreating(ModelBuilder modelBuilder)
+                    => modelBuilder.Entity<Holder>().Property("Address").HasConversion(new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<Address, string>(a => a.Text, t => new Address(t)));
+            }
+
+            public static class Queries
+            {
+                public static List<Holder> All(HolderDb db) => db.Holders.ToList();
+            }
+            """);
+
+        Assert.Empty(run.Diagnostics);
+        Assert.Contains("GetFieldValue<global::App.Address>", run.Generated("KetPsi.EntityReaders.g.cs"), StringComparison.Ordinal);
     }
 }

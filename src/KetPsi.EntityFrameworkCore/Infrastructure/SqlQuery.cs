@@ -341,6 +341,52 @@ public static class SqlQuery
         return query.WithTail(new DistinctNode(query.Tail));
     }
 
+    /// <summary>
+    /// Appends <c>Reverse</c>: the query's ordering, reversed, as EF Core reverses it; a query without one is rejected.
+    /// </summary>
+    public static IQueryable<T> Reverse<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source)
+        where T : class
+    {
+        var query = ToSqlQueryable(source);
+        return query.WithTail(new ReverseOrderNode(query.Tail, nameof(Queryable.Reverse)));
+    }
+
+    /// <summary>Appends <c>Union</c>: the distinct entities of both queries.</summary>
+    public static IQueryable<T> Union<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source, IEnumerable<T> other)
+        where T : class
+        => Combine(source, other, SetOperation.Union);
+
+    /// <summary>Appends <c>Concat</c>: the entities of both queries, a repeated one too.</summary>
+    public static IQueryable<T> Concat<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source, IEnumerable<T> other)
+        where T : class
+        => Combine(source, other, SetOperation.Concat);
+
+    /// <summary>Appends <c>Intersect</c>: the entities both queries have.</summary>
+    public static IQueryable<T> Intersect<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source, IEnumerable<T> other)
+        where T : class
+        => Combine(source, other, SetOperation.Intersect);
+
+    /// <summary>Appends <c>Except</c>: the entities of the query the other doesn't have.</summary>
+    public static IQueryable<T> Except<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source, IEnumerable<T> other)
+        where T : class
+        => Combine(source, other, SetOperation.Except);
+
+    private static IQueryable<T> Combine<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source, IEnumerable<T> other, SetOperation operation)
+        where T : class
+    {
+        var query = ToSqlQueryable(source);
+        var otherQuery = ToSqlQueryable(other as IQueryable<T> ?? throw new NotSupportedException(ExceptionMessages.SetOperationShapes));
+        return query.WithTail(new SetOperationNode(query.Tail, operation, otherQuery.Tail));
+    }
+
+    /// <summary>Appends <c>DefaultIfEmpty</c>: the rows, or one null entity when there are none.</summary>
+    public static IQueryable<T> DefaultIfEmpty<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source)
+        where T : class
+    {
+        var query = ToSqlQueryable(source);
+        return query.WithTail(new DefaultIfEmptyNode(query.Tail));
+    }
+
     /// <summary>Appends <c>Select</c>: the query returns what <paramref name="reader"/> builds from each row.</summary>
     /// <param name="source">The entity query.</param>
     /// <param name="propertyNames">
@@ -388,6 +434,28 @@ public static class SqlQuery
         object?[] slotValues,
         ProjectionReader<TResult> reader)
         where TSource : class
+        => Select(source, propertyNames, entityPaths, values, slotValues, members: null, reader);
+
+    /// <inheritdoc cref="Select{TSource, TResult}(IQueryable{TSource}, IReadOnlyList{string}, IReadOnlyList{string}, IReadOnlyList{ValueTemplate}, object?[], ProjectionReader{TResult})"/>
+    /// <param name="source">The entity query.</param>
+    /// <param name="propertyNames">The property paths the reader reads, in the order of its ordinals.</param>
+    /// <param name="entityPaths">The navigation paths of the entities the reader uses, in the order of its entities.</param>
+    /// <param name="values">The computed values the reader reads after the properties, in order.</param>
+    /// <param name="slotValues">The value slots of <paramref name="values"/>.</param>
+    /// <param name="members">
+    /// What each member of the projection reads, in order: a path of <paramref name="propertyNames"/>, or <c>=0</c>,
+    /// <c>=1</c>, ... for a value, so a set operation matches it with the other side's by member.
+    /// </param>
+    /// <param name="reader">The generated reader: the <c>Select</c> lambda's body over the row's columns, values and entities.</param>
+    public static IQueryable<TResult> Select<[DynamicallyAccessedMembers(EntityMembers.Required)] TSource, TResult>(
+        IQueryable<TSource> source,
+        IReadOnlyList<string> propertyNames,
+        IReadOnlyList<string> entityPaths,
+        IReadOnlyList<ValueTemplate> values,
+        object?[] slotValues,
+        IReadOnlyList<string>? members,
+        ProjectionReader<TResult> reader)
+        where TSource : class
     {
         ArgumentNullException.ThrowIfNull(propertyNames);
         ArgumentNullException.ThrowIfNull(entityPaths);
@@ -400,7 +468,7 @@ public static class SqlQuery
         }
 
         var query = ToSqlQueryable(source);
-        var projection = new ProjectionNode(query.Tail, propertyNames, entityPaths, values: values, valueSlots: slotValues);
+        var projection = new ProjectionNode(query.Tail, propertyNames, entityPaths, values: values, valueSlots: slotValues, members: members);
         return new ProjectedQueryable<TResult>(query.Context, projection, reader);
     }
 
@@ -1075,6 +1143,31 @@ public static class SqlQuery
     public static Task<bool> AnyAsync<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source, CancellationToken cancellationToken = default)
         where T : class
         => QueryRunner.AnyAsync(ToSqlQueryable(source), cancellationToken);
+
+    /// <summary>
+    /// Returns whether every row matches the predicate: <c>All</c>, which is whether no row fails it, as EF Core writes
+    /// it with <c>NOT EXISTS</c>.
+    /// </summary>
+    public static bool All<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source, PredicateTemplate predicate, object?[] values)
+        where T : class
+        => !Any(Where(source, new NotTemplate(predicate), values));
+
+    /// <summary>Returns whether every row matches the predicate: <c>AllAsync</c>.</summary>
+    public static async Task<bool> AllAsync<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(
+        IQueryable<T> source, PredicateTemplate predicate, object?[] values, CancellationToken cancellationToken = default)
+        where T : class
+        => !await AnyAsync(Where(source, new NotTemplate(predicate), values), cancellationToken).ConfigureAwait(false);
+
+    /// <summary>Returns whether the query has the entity, compared by key as EF Core compares it: <c>Contains</c>.</summary>
+    public static bool Contains<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source, T? item)
+        where T : class
+        => QueryRunner.Contains(ToSqlQueryable(source), item);
+
+    /// <summary>Returns whether the query has the entity: <c>ContainsAsync</c>.</summary>
+    public static Task<bool> ContainsAsync<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(
+        IQueryable<T> source, T? item, CancellationToken cancellationToken = default)
+        where T : class
+        => QueryRunner.ContainsAsync(ToSqlQueryable(source), item, cancellationToken);
 
     /// <summary>
     /// Starts a query from SQL: <c>FromSql</c> and <c>FromSqlInterpolated</c>. Each interpolated value becomes a

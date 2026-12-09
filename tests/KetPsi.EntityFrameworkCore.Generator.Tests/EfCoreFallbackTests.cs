@@ -14,16 +14,16 @@ public sealed class EfCoreFallbackTests
     [Fact]
     public void Off_ByDefault_TheQueryIsAnError()
     {
-        var run = GeneratorHost.Run(TestSources.WithBody("var r = db.Blogs.Where(b => b.Rating > 1).Reverse().ToList();"));
+        var run = GeneratorHost.Run(TestSources.WithBody("var r = db.Blogs.Where(b => b.Rating > 1).Cast<Blog>().ToList();"));
 
         var diagnostic = Assert.Single(run.Diagnostics);
         Assert.Equal(("KP1001", DiagnosticSeverity.Error), (diagnostic.Id, diagnostic.Severity));
     }
 
     [Theory]
-    [InlineData("var r = db.Blogs.Where(b => b.Rating > 1).Reverse().ToList();", "KP1001")]
+    [InlineData("var r = db.Blogs.Where(b => b.Rating > 1).Cast<Blog>().ToList();", "KP1001")]
     [InlineData("var r = await db.Blogs.AsNoTracking().OrderBy(b => b.Name.PadLeft(3)).ToListAsync(ct);", "KP2003")]
-    [InlineData("var r = Queryable.Reverse(db.Blogs.Where(b => b.IsActive)).ToList();", "KP1001")]
+    [InlineData("var r = Queryable.Cast<Blog>(db.Blogs.Where(b => b.IsActive)).ToList();", "KP1001")]
     [InlineData("var r = (from b in db.Blogs where b.Rating > 1 select b.Name).ToList();", "KP1009")]
     [InlineData("var r = db.Set<Blog>().Where(b => b.Rating > 1).OrderBy(b => b.Name.PadLeft(3)).Count();", "KP2003")]
     public void On_TheWholeQueryRunsThroughEfCore_WithAWarning(string body, string reason)
@@ -45,7 +45,7 @@ public sealed class EfCoreFallbackTests
     public void On_AQueryInAVariable_FallsBackWhereItStarts_AndTheLaterCallsStayIntercepted()
     {
         var run = Run("""
-            var q = db.Blogs.Where(b => b.Rating > 1).Reverse();
+            var q = db.Blogs.Where(b => b.Rating > 1).Cast<Blog>();
             var r = q.Count();
             """, fallback: true);
 
@@ -64,19 +64,19 @@ public sealed class EfCoreFallbackTests
     {
         var run = Run("""
             IQueryable<Blog> q = db.Blogs.Where(b => b.Rating > 1);
-            var r = q.Reverse().ToList();
+            var r = q.Cast<Blog>().ToList();
             """, fallback: true);
 
         var diagnostic = Assert.Single(run.Diagnostics);
         Assert.Equal(("KP0011", DiagnosticSeverity.Error), (diagnostic.Id, diagnostic.Severity));
-        Assert.Contains("KP1001: The query operator 'Reverse'", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("KP1001: The query operator 'Cast'", diagnostic.GetMessage(), StringComparison.Ordinal);
     }
 
     [Fact]
     public void On_AQueryPassedToAFailingQuery_RunsWithItThroughEfCore()
     {
         // EF Core can't run the inner query if KetPsi has made it its own.
-        var run = Run("var r = db.Blogs.Where(b => b.Rating > 1).Concat(db.Blogs.AsNoTracking().Where(b => b.IsActive)).ToList();", fallback: true);
+        var run = Run("var r = db.Blogs.Where(b => b.Rating > 1).Cast<Blog>().Concat(db.Blogs.AsNoTracking().Where(b => b.IsActive)).ToList();", fallback: true);
 
         Assert.All(run.Diagnostics, static d => Assert.Equal(("KP0010", DiagnosticSeverity.Warning), (d.Id, d.Severity)));
         Assert.NotEmpty(run.Diagnostics);
@@ -104,7 +104,7 @@ public sealed class EfCoreFallbackTests
     [Fact]
     public void OnWithPublishAot_IsIgnored_AndSaysSo()
     {
-        var run = Run("var r = db.Blogs.Reverse().ToList();", fallback: true, publishAot: true);
+        var run = Run("var r = db.Blogs.Cast<Blog>().ToList();", fallback: true, publishAot: true);
 
         Assert.Equal(
             [("KP0012", DiagnosticSeverity.Warning), ("KP1001", DiagnosticSeverity.Error)],

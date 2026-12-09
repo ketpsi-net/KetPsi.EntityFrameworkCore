@@ -48,8 +48,10 @@ internal sealed class BoundEntity
         IReadOnlyList<BoundJson>? json = null,
         string? source = null,
         bool isView = false,
-        string? functionWithParameters = null)
+        string? functionWithParameters = null,
+        IReadOnlyList<BoundProperty>? notLoaded = null)
     {
+        NotLoaded = notLoaded ?? [];
         Source = source;
         FunctionWithParameters = functionWithParameters;
         IsView = isView;
@@ -78,6 +80,12 @@ internal sealed class BoundEntity
         // The entity's own properties come first; a derived type's property of the same name is read through its type.
         _propertiesByName = new Dictionary<string, BoundProperty>(StringComparer.Ordinal);
         foreach (var property in properties)
+        {
+            _propertiesByName.TryAdd(property.Name, property);
+        }
+
+        // A property EF Core doesn't load with the entity, such as a vector, is still read by name in queries.
+        foreach (var property in NotLoaded)
         {
             _propertiesByName.TryAdd(property.Name, property);
         }
@@ -159,6 +167,13 @@ internal sealed class BoundEntity
     /// it, whose columns its rows can have.
     /// </summary>
     public IReadOnlyList<BoundProperty> Properties { get; }
+
+    /// <summary>
+    /// The properties EF Core doesn't load with the entity (<c>IsAutoLoaded</c> is false, as for a vector from EF Core
+    /// 11 on): no column of the entity's row, so its reader leaves the default, and the tracker marks them not loaded.
+    /// Queries can still filter, order and project them by name.
+    /// </summary>
+    public IReadOnlyList<BoundProperty> NotLoaded { get; }
 
     /// <summary>
     /// The primary key properties in key order, or <see langword="null"/> for a keyless entity type, which EF Core
@@ -397,7 +412,9 @@ internal sealed class BoundEntity
             }
 
             // A property read from a JSON document is no column of the row.
-            ordinals[i] = properties.TryGetValue(name, out var property) && property.JsonPath is null ? IndexOf(property) : -1;
+            ordinals[i] = properties.TryGetValue(name, out var property) && property.JsonPath is null && !NotLoaded.Contains(property)
+                ? IndexOf(property)
+                : -1;
         }
 
         return ordinals;

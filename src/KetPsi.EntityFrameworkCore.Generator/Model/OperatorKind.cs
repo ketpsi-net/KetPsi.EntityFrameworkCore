@@ -62,4 +62,28 @@ internal enum OperatorKind
 
     /// <summary>A table-valued function's method of the context, which starts a query at the function.</summary>
     FromFunction,
+
+    /// <summary><c>All(predicate)</c>: whether no row fails the predicate.</summary>
+    All,
+
+    /// <summary><c>Contains(value)</c>: whether the query has the value, or the entity by its key.</summary>
+    Contains,
+
+    /// <summary><c>Reverse()</c>: the query's ordering, reversed.</summary>
+    Reverse,
+
+    /// <summary><c>DefaultIfEmpty()</c>: the rows, or one default when there are none.</summary>
+    DefaultIfEmpty,
+
+    /// <summary><c>Union(other)</c>: the distinct rows of both queries.</summary>
+    Union,
+
+    /// <summary><c>Concat(other)</c>: the rows of both queries.</summary>
+    Concat,
+
+    /// <summary><c>Intersect(other)</c>: the rows both queries have.</summary>
+    Intersect,
+
+    /// <summary><c>Except(other)</c>: the rows of the query the other doesn't have.</summary>
+    Except,
 }

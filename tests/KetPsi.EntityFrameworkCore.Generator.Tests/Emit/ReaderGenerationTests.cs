@@ -60,7 +60,7 @@ public sealed class ReaderGenerationTests
 
     [Fact]
     public void NoSupportedOperators_GeneratesNothing()
-        => Assert.Empty(GeneratorHost.Run(TestSources.WithBody("var r = db.Blogs.Reverse();")).Result.GeneratedTrees);
+        => Assert.Empty(GeneratorHost.Run(TestSources.WithBody("var r = db.Blogs.Cast<Blog>();")).Result.GeneratedTrees);
 
     [Fact]
     public void GeneratedReader_ReadsEveryPropertyKind()

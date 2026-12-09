@@ -114,6 +114,13 @@ internal static class ProjectionRunner
     public static async Task<bool> AnyAsync<T>(ProjectedQueryable<T> query, CancellationToken cancellationToken)
         => Convert.ToBoolean(await ExecuteScalarAsync(query, QueryTerminal.Any, cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture);
 
+    // Contains is Any over the rows whose value is the given one.
+    public static bool Contains<T>(ProjectedQueryable<T> query, T value)
+        => Any(query.WithTail(new ContainsNode(query.Tail, [value])));
+
+    public static Task<bool> ContainsAsync<T>(ProjectedQueryable<T> query, T value, CancellationToken cancellationToken)
+        => AnyAsync(query.WithTail(new ContainsNode(query.Tail, [value])), cancellationToken);
+
     /// <summary>
     /// For each property name the reader was created with, its ordinal in the statement, which selects
     /// <see cref="ProjectionNode.Columns"/> in order, then for each of its values, its ordinal after them.
@@ -159,6 +166,9 @@ internal static class ProjectionRunner
 
     /// <summary>Prepares reading the query's results, at most <paramref name="rowLimit"/> of them, with their entities and collections.</summary>
     internal static PreparedQuery<List<T>> PrepareList<T>(ProjectedQueryable<T> query, int? rowLimit)
+        => QueryRunner.WithDefaultRow(query.Tail, PrepareRowsList(query, rowLimit));
+
+    private static PreparedQuery<List<T>> PrepareRowsList<T>(ProjectedQueryable<T> query, int? rowLimit)
     {
         if (query.Projection is GroupSelectNode { Rows.Count: > 0 })
         {
@@ -377,9 +387,18 @@ internal static class ProjectionRunner
 
         // The grouped entity's key orders the rows last, as EF Core orders them.
         var ordered = new HashSet<string>(StringComparer.Ordinal);
+        var computedOrderings = 0;
         foreach (var ordering in rows.Orderings)
         {
-            chain = new OrderNode(chain, ordering.PropertyPath, ordering.Descending, isThenBy: ordered.Count > 0);
+            var isThenBy = ordered.Count + computedOrderings > 0;
+            if (ordering.Key is { } key)
+            {
+                chain = new OrderNode(chain, key, rows.SlotValues, ordering.Descending, isThenBy);
+                computedOrderings++;
+                continue;
+            }
+
+            chain = new OrderNode(chain, ordering.PropertyPath, ordering.Descending, isThenBy);
             ordered.Add(ordering.PropertyPath);
         }
 
@@ -387,7 +406,7 @@ internal static class ProjectionRunner
         {
             if (ordered.Add(key.Name))
             {
-                chain = new OrderNode(chain, key.Name, descending: false, isThenBy: ordered.Count > 1);
+                chain = new OrderNode(chain, key.Name, descending: false, isThenBy: ordered.Count + computedOrderings > 1);
             }
         }
 
@@ -409,13 +428,29 @@ internal static class ProjectionRunner
             }
         }
 
-        var propertyNames = rows.PropertyNames.Concat(keyColumns).ToList();
+        // The value an element selector computes is selected as the database computes it, before the key's.
+        var columns = rows.PropertyNames.Where(static n => n != CollectionProjection.GroupElementName).ToList();
+        var readsElement = columns.Count != rows.PropertyNames.Count;
+        if (readsElement)
+        {
+            keyValues.Insert(0, new Infrastructure.Templates.GroupElementValueTemplate());
+        }
+
+        var propertyNames = columns.Concat(keyColumns).ToList();
         var element = new ProjectionNode(chain, propertyNames, rows.EntityPaths, values: keyValues, valueSlots: group.KeySlots);
-        var statement = SqlBuilder.BuildRows(entity, element, dialect, includes: null, filtersFor, rowLimit: null, bind);
-        var ordinals = Ordinals(element);
+        var statement = SqlBuilder.BuildRows(entity, element, dialect, includes: null, filtersFor, rowLimit: null, bind, groupElement: group);
+        var selected = Ordinals(element);
+        var firstKeyValue = propertyNames.Count + (readsElement ? 1 : 0);
         var keyOrdinals = keyPositions
-            .Select(position => position >= 0 ? ordinals[rows.PropertyNames.Count + position] : ordinals[propertyNames.Count - 1 - position])
+            .Select(position => position >= 0 ? selected[columns.Count + position] : selected[firstKeyValue - 1 - position])
             .ToArray();
+
+        // The reader's ordinals are in the order of its property names, the computed element's among them.
+        var ordinals = new int[rows.PropertyNames.Count];
+        for (int i = 0, column = 0; i < rows.PropertyNames.Count; i++)
+        {
+            ordinals[i] = rows.PropertyNames[i] == CollectionProjection.GroupElementName ? selected[propertyNames.Count] : selected[column++];
+        }
 
         // Only the rows of each group the paging keeps are read, one for First, so the others are never tracked.
         var skip = Math.Max(rows.Skip, 0);

@@ -118,6 +118,13 @@ internal sealed class SqlBuilder
         _outer = outer;
     }
 
+    // A query of the statement whose own root is filtered, such as the other query of a set operation.
+    private SqlBuilder(SqlBuilder outer, BoundEntity entity, IReadOnlyList<ResolvedQueryFilter> filters)
+        : this(entity, outer._dialect, filters, outer._filtersFor, outer._bindEntity, includes: null)
+    {
+        _outer = outer;
+    }
+
     private SelectState State => _state ?? throw new UnreachableException("The chain did not start with a root node.");
 
     // The builder of the whole statement.
@@ -156,7 +163,10 @@ internal sealed class SqlBuilder
             }
         }
 
-        var builder = new SqlBuilder(entity, dialect, filters ?? [], filtersFor, bindEntity, includes: null);
+        var builder = new SqlBuilder(entity, dialect, filters ?? [], filtersFor, bindEntity, includes: null)
+        {
+            _readsRowsWithoutDefault = terminal == QueryTerminal.Rows && DefaultIfEmptyNode.EndsChain(tail),
+        };
         builder.ApplyChain(tail);
 
         if (terminal == QueryTerminal.Aggregate && aggregate is null)
@@ -192,6 +202,7 @@ internal sealed class SqlBuilder
     /// <param name="filtersFor">The query filters to apply to an entity, already resolved against the context.</param>
     /// <param name="rowLimit">A limit applied after every operator, such as 1 for <c>First</c>.</param>
     /// <param name="bindEntity">Binds the target entity of a navigation that a predicate, ordering or projection reads through.</param>
+    /// <param name="groupElement">For the rows of a group, its <c>GroupBy</c>, whose computed element they read.</param>
     public static IncludeStatement BuildRows(
         BoundEntity entity,
         QueryNode tail,
@@ -199,7 +210,8 @@ internal sealed class SqlBuilder
         IncludeTree? includes,
         Func<BoundEntity, IReadOnlyList<ResolvedQueryFilter>> filtersFor,
         int? rowLimit = null,
-        Func<Type, BoundEntity>? bindEntity = null)
+        Func<Type, BoundEntity>? bindEntity = null,
+        GroupByNode? groupElement = null)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(tail);
@@ -210,7 +222,11 @@ internal sealed class SqlBuilder
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit, nameof(rowLimit));
         }
 
-        var builder = new SqlBuilder(entity, dialect, filtersFor(entity), filtersFor, bindEntity, includes);
+        var builder = new SqlBuilder(entity, dialect, filtersFor(entity), filtersFor, bindEntity, includes)
+        {
+            _readsRowsWithoutDefault = DefaultIfEmptyNode.EndsChain(tail),
+            _groupElement = groupElement?.ElementValue is { } value ? (value, groupElement.ElementSlots) : null,
+        };
         builder.ApplyChain(tail);
 
         var commandText = builder.Tagged(builder.FinishRows(rowLimit));
@@ -455,6 +471,13 @@ internal sealed class SqlBuilder
                     }
 
                     break;
+                case SetOperationNode { Other: { } otherTail }:
+                    foreach (var other in RawSources(Chain(otherTail)))
+                    {
+                        yield return other;
+                    }
+
+                    break;
             }
         }
     }
@@ -511,6 +534,8 @@ internal sealed class SqlBuilder
     private void Apply(QueryNode node)
     {
         _composed |= node is not (RootNode or TrackingNode or IgnoreQueryFiltersNode or IgnoreAutoIncludesNode or TagNode or ProjectionNode { ReadsTheSqlColumns: true });
+
+
         switch (node)
         {
             case RootNode root:
@@ -565,7 +590,16 @@ internal sealed class SqlBuilder
                 EnsureEntityRows();
                 WrapIf(State.Distinct);
                 State.Pending = new Projection(
-                    projection.Columns, projection.EntityPaths, projection.Values, projection.ValueSlots, projection.Collections.Count > 0);
+                    projection.Columns, projection.EntityPaths, projection.Values, projection.ValueSlots, projection.Collections.Count > 0,
+                    Members: projection.Members);
+
+                // The operators after it read its computed values as =0, =1, ...; a Select over its members computes
+                // none of its own, so they stay readable through it.
+                if (projection.Values.Count > 0)
+                {
+                    _projected = new ProjectedValues(State, projection.Values, projection.ValueSlots);
+                }
+
                 break;
             case DistinctNode when State.Pending is { HasCollections: true }:
                 throw new InvalidOperationException(ExceptionMessages.DistinctWithCollections);
@@ -582,6 +616,8 @@ internal sealed class SqlBuilder
                 break;
             case GroupByNode group:
                 // Grouping works on the rows the operators selected; an ordering before it has no effect, as in EF Core.
+                // Conditions, orderings and aggregates over the rows read the value an element selector computes.
+                _groupElement = group.ElementValue is { } groupElement ? (groupElement, group.ElementSlots) : null;
                 EnsureNotProjected();
                 WrapIf(State.HasPaging || State.Distinct);
                 State.Ordering.Clear();
@@ -622,6 +658,27 @@ internal sealed class SqlBuilder
 
                 State.Columns = [.. select.Values.Select(v => RenderGroupValue(v, select.PredicateValues).Column)];
                 break;
+            case SetOperationNode set:
+                ApplySetOperation(set);
+                break;
+            case DefaultIfEmptyNode when _readsRowsWithoutDefault:
+                // The rows are read as they are, and the runner gives the default when there are none.
+                break;
+            case DefaultIfEmptyNode:
+
+                // The rows so far are a derived table left joined to one row, so a query without rows reads one of
+                // nulls, as EF Core writes it.
+                WrapIf(true);
+                var rows = State;
+                _state = new SelectState("(SELECT 1 AS " + _dialect.QuoteIdentifier("empty") + ") AS " + NextAlias() + " LEFT JOIN " + rows.Source, rows.Alias, isDerived: true)
+                {
+                    Pending = rows.Pending,
+                    Columns = rows.Columns,
+                };
+                State.Joins.Add("ON 1 = 1");
+                State.Ordering.AddRange(rows.Ordering);
+                DefaultProjectedValue();
+                break;
             case ReverseOrderNode reverse:
                 // Last reads the rows the operators selected from the end, so paging moves into a derived table first.
                 if (State.Ordering.Count == 0)
@@ -637,6 +694,21 @@ internal sealed class SqlBuilder
                 }
 
                 break;
+            case ContainsNode contains:
+                // The rows whose value is the given one; paged, distinct or grouped rows are a derived table first, so
+                // the condition reads what they select. A query of entities compares their key, as EF Core does.
+                WrapIf(State.HasPaging || State.Distinct || State.Keys is not null);
+                Materialize();
+                var compared = State.Columns
+                    ?? (_entity.PrimaryKey ?? throw new InvalidOperationException(ExceptionMessages.KeyReaderRequiresKey)).Select(p => RootColumn(p, State.Alias)).ToList();
+                for (var i = 0; i < compared.Count; i++)
+                {
+                    State.Predicates.Add(contains.Values[i] is { } value
+                        ? compared[i].Sql + " = " + AddParameter(value, compared[i].Converted)
+                        : compared[i].Sql + " IS NULL");
+                }
+
+                break;
             case TrackingNode or IgnoreQueryFiltersNode or IgnoreAutoIncludesNode or IncludeNode:
                 // Tracking doesn't change the SQL, ignored filters were already left out of the resolved filters, and
                 // includes are applied when the rows are read; scalar terminals ignore them, as in EF Core.
@@ -647,6 +719,295 @@ internal sealed class SqlBuilder
             default:
                 throw new UnreachableException(node.GetType().ToString());
         }
+    }
+
+    /// <summary>
+    /// Combines the rows so far with the other query's by the set operation: each is a SELECT of the same columns, the
+    /// first one's names naming them, and the combination is a derived table the operators after it read, as EF Core
+    /// writes it. A paged operand is a derived table first, as SQL Server orders only a paged one.
+    /// </summary>
+    private void ApplySetOperation(SetOperationNode set)
+    {
+        var left = RenderSetOperand(out var paths, alignTo: null, out var slots);
+        if (set.Other is null)
+        {
+            CombineWithValues(set, left);
+            Combine(paths);
+            return;
+        }
+
+        var otherNodes = Chain(set.Other);
+        var otherType = ((RootNode)otherNodes[0]).EntityType;
+        var otherEntity = otherType == _entity.ClrType ? _entity : Bind(otherType);
+        var other = new SqlBuilder(this, otherEntity, _filtersFor(otherEntity));
+        other.ApplyChain(set.Other);
+
+        // Matched by member when either side computes a value next to other members; by position otherwise.
+        var computes = left.Columns is not null && (paths?.Any(static p => p.Path[0] == ProjectedValuePrefix) == true
+            || other.State.Pending is { Values.Count: > 0 });
+        var right = other.RenderSetOperand(out _, computes ? slots : null, out _);
+        if (left.Columns is null != right.Columns is null || left.Selected.Count != right.Selected.Count
+            || left.Columns is null && otherEntity.ClrType != _entity.ClrType)
+        {
+            throw new NotSupportedException(ExceptionMessages.SetOperationShapes);
+        }
+
+        var keyword = SetKeyword(set.Operation);
+        var outer = new SelectState("(" + left.Sql + " " + keyword + " " + right.Sql + ")", NextAlias(), isDerived: true);
+        if (left.Columns is not null)
+        {
+            outer.Columns = [.. left.Names.Select((name, i) => new SqlColumn(
+                outer.Alias + "." + _dialect.QuoteIdentifier(name), name, Converted: left.Selected[i].Converted))];
+        }
+
+        _state = outer;
+        Combine(paths);
+    }
+
+    // The rows of a set operation of projections: each projected path names a column of its derived table, which the
+    // operators after it read, as EF Core reads the projection's members there.
+    private void Combine(IReadOnlyList<(string Path, BoundProperty Property)>? paths)
+    {
+        _combined = paths is not null && State.Columns is { } columns && columns.Count == paths.Count
+            ? new CombinedRows(State, paths, [.. columns])
+            : null;
+    }
+
+    private (SqlColumn Column, BoundProperty Property)? CombinedColumn(string path)
+    {
+        if (_combined is not { } combined || !ReferenceEquals(State, combined.State))
+        {
+            return null;
+        }
+
+        for (var i = 0; i < combined.Paths.Count; i++)
+        {
+            if (string.Equals(combined.Paths[i].Path, path, StringComparison.Ordinal))
+            {
+                // Either side can hold a null, so the column is read as nullable when the property is.
+                return (combined.Columns[i], combined.Paths[i].Property);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// A value a projection computes, named <c>=0</c>, <c>=1</c>, ... by its index, as the operators after the projection
+    /// read its member: computed again where they read it, as EF Core writes it, and typed as a computed key is.
+    /// </summary>
+    private (SqlColumn Column, BoundProperty Property)? ProjectedValue(string path)
+    {
+        if (path.Length < 2 || path[0] != ProjectedValuePrefix
+            || !int.TryParse(path.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var index))
+        {
+            return null;
+        }
+
+        if (_projected is not { } projected || !ReferenceEquals(projected.State, State) || index >= projected.Values.Count)
+        {
+            throw new UnreachableException("A projection's computed value is read only by the operators on its rows.");
+        }
+
+        var key = ComputedKey(projected.Values[index], projected.Slots);
+        return (key.Column, key.Value with { Name = path, ColumnName = path });
+    }
+
+    // The position each member of a projection is selected at: the column it reads or the value it computes, from the
+    // members the generator names; for a projection of columns alone, the order of its columns, which is its members'.
+    private static IReadOnlyList<int>? MemberSlots(Projection? projection)
+    {
+        if (projection is null)
+        {
+            return null;
+        }
+
+        if (projection.Members is not { } members)
+        {
+            return projection.Values.Count == 0 ? [.. Enumerable.Range(0, projection.Columns.Count)]
+                : projection.Columns.Count == 0 && projection.Values.Count == 1 ? [0]
+                : null;
+        }
+
+        var slots = new int[members.Count];
+        for (var i = 0; i < members.Count; i++)
+        {
+            var member = members[i];
+            if (member.Length > 1 && member[0] == ProjectedValuePrefix
+                && int.TryParse(member.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value < projection.Values.Count)
+            {
+                slots[i] = projection.Columns.Count + value;
+            }
+            else if (IndexOf(projection.Columns, member) is >= 0 and var column)
+            {
+                slots[i] = column;
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        return slots;
+    }
+
+    /// <summary>What starts the name of a projection's computed value, <c>=0</c>, as the generator writes it.</summary>
+    internal const char ProjectedValuePrefix = '=';
+
+    private sealed record ProjectedValues(SelectState State, IReadOnlyList<ValueTemplate> Values, IReadOnlyList<object?> Slots);
+
+    private ProjectedValues? _projected;
+
+    // What the values of the projection selected last are read as, by the operators after a set operation of it.
+    private IReadOnlyList<BoundProperty> _materializedValues = [];
+
+    private sealed record CombinedRows(SelectState State, IReadOnlyList<(string Path, BoundProperty Property)> Paths, IReadOnlyList<SqlColumn> Columns);
+
+    private CombinedRows? _combined;
+
+    /// <summary>
+    /// Combines a projection of one value with values in memory: a table of them, each one a parameter typed as the
+    /// column, as EF Core sends a parameter collection.
+    /// </summary>
+    private void CombineWithValues(SetOperationNode set, (string Sql, List<SqlColumn> Selected, IReadOnlyList<string> Names, IReadOnlyList<SqlColumn>? Columns) left)
+    {
+        if (left.Columns is not { Count: 1 })
+        {
+            throw new NotSupportedException(ExceptionMessages.SetOperationShapes);
+        }
+
+        var name = _dialect.QuoteIdentifier(left.Names[0]);
+        var alias = NextAlias();
+        var rows = new List<string>();
+        foreach (var value in set.Values!)
+        {
+            rows.Add("(" + (value is null ? "NULL" : AddParameter(value, left.Selected[0].Converted)) + ")");
+        }
+
+        var right = rows.Count == 0
+            ? "SELECT " + alias + "." + name + " FROM (SELECT NULL AS " + name + ") AS " + alias + " WHERE 0 = 1"
+            : "SELECT " + alias + "." + name + " FROM (VALUES " + string.Join(", ", rows) + ") AS " + alias + " (" + name + ")";
+        var outer = new SelectState("(" + left.Sql + " " + SetKeyword(set.Operation) + " " + right + ")", NextAlias(), isDerived: true);
+        outer.Columns = [new SqlColumn(outer.Alias + "." + name, left.Names[0], Converted: left.Selected[0].Converted)];
+        _state = outer;
+    }
+
+    /// <summary>
+    /// After <c>DefaultIfEmpty</c>, a projection of one value of a non-nullable number or boolean reads the row of nulls
+    /// as the type's default, as EF Core writes it: <c>COALESCE(value, 0)</c>, which the operators after it read.
+    /// </summary>
+    private void DefaultProjectedValue()
+    {
+        if (State.Pending is not { EntityPaths.Count: 0, HasCollections: false, KeyColumns: null } projection
+            || projection.Columns.Count + projection.Values.Count != 1)
+        {
+            return;
+        }
+
+        if (projection.Columns.Count != 1 || !_entity.HasProperty(projection.Columns[0])
+            || _entity.GetProperty(projection.Columns[0]) is not { Converter: null, IsNullable: false } property)
+        {
+            return;
+        }
+
+        var clrType = property.ClrType;
+        var zero = Type.GetTypeCode(clrType) switch
+        {
+            TypeCode.Boolean => "CAST(0 AS bit)",
+            TypeCode.Byte or TypeCode.SByte or TypeCode.Int16 or TypeCode.UInt16 or TypeCode.Int32 or TypeCode.UInt32
+                or TypeCode.Int64 or TypeCode.UInt64 or TypeCode.Decimal or TypeCode.Double or TypeCode.Single => "0",
+            _ => null,
+        };
+        if (zero is null || clrType.IsEnum)
+        {
+            return;
+        }
+
+        // The derived table selects the column as its default where the row is missing, under its own name, which the
+        // operators after it read.
+        var target = RootColumn(property, State.Alias).Sql;
+        WrapIf(true, c => c.Sql == target ? c with { Sql = "COALESCE(" + c.Sql + ", " + zero + ")", IsComputed = true } : c);
+    }
+
+    private static string SetKeyword(SetOperation operation) => operation switch
+    {
+        SetOperation.Union => "UNION",
+        SetOperation.Concat => "UNION ALL",
+        SetOperation.Intersect => "INTERSECT",
+        _ => "EXCEPT",
+    };
+
+    /// <summary>
+    /// The SELECT of a set operation's operand: its entity's columns, or its projection's, which can only be columns
+    /// and values SQL computes, so the operands' columns line up.
+    /// </summary>
+    private (string Sql, List<SqlColumn> Selected, IReadOnlyList<string> Names, IReadOnlyList<SqlColumn>? Columns) RenderSetOperand()
+        => RenderSetOperand(out _, alignTo: null, out _);
+
+    /// <summary>
+    /// <see cref="RenderSetOperand()"/>, with the property each projected column reads, as the operators after the set
+    /// operation name it; null for the entity's rows or a computed value.
+    /// </summary>
+    /// <remarks>
+    /// The columns of a projection are selected first and the values it computes after them, so two projections whose
+    /// members are columns on one side and computed on the other are matched by member: <paramref name="slots"/> is the
+    /// position each member is selected at, and <paramref name="alignTo"/>, the other operand's, puts this one's in its
+    /// order.
+    /// </remarks>
+    private (string Sql, List<SqlColumn> Selected, IReadOnlyList<string> Names, IReadOnlyList<SqlColumn>? Columns) RenderSetOperand(
+        out IReadOnlyList<(string Path, BoundProperty Property)>? paths, IReadOnlyList<int>? alignTo, out IReadOnlyList<int>? slots)
+    {
+        var projected = State.Pending;
+        if (State.Keys is not null || projected is { } pending
+            && (pending.EntityPaths.Count > 0 || pending.HasCollections || pending.KeyColumns is not null))
+        {
+            throw new NotSupportedException(ExceptionMessages.SetOperationShapes);
+        }
+
+        slots = MemberSlots(projected);
+        if (projected is { Values.Count: > 0 } && projected.Columns.Count + projected.Values.Count > 1 && slots is null
+            || alignTo is not null && (slots is null || slots.Count != alignTo.Count))
+        {
+            throw new NotSupportedException(ExceptionMessages.SetOperationShapes);
+        }
+
+        var columnPaths = projected is { Columns.Count: > 0 } ? projected.Columns.Select(p => (p, ResolvePath(p).Property)).ToList() : [];
+        var previousPaths = _combined is { } previous && ReferenceEquals(State, previous.State) && projected is null ? previous.Paths : null;
+        WrapIf(State.HasPaging);
+        Materialize();
+        paths = projected is { Columns.Count: > 0 } or { Values.Count: > 0 }
+            ? [.. columnPaths, .. _materializedValues.Select((p, i) => (ProjectedValuePrefix + i.ToString(CultureInfo.InvariantCulture), p))]
+            : previousPaths;
+        var state = State;
+        List<SqlColumn> selected = state.Columns is { } columns
+            ? [.. columns]
+            : [.. RootProperties(null).Select(p => RootColumn(p, state.Alias))];
+        if (alignTo is not null)
+        {
+            // The other operand's member at each of its positions, read from where this one selects it.
+            var aligned = new SqlColumn?[alignTo.Max() + 1];
+            for (var member = 0; member < alignTo.Count; member++)
+            {
+                var column = selected[slots![member]];
+                if (aligned[alignTo[member]] is { } taken && taken != column)
+                {
+                    throw new NotSupportedException(ExceptionMessages.SetOperationShapes);
+                }
+
+                aligned[alignTo[member]] = column;
+            }
+
+            if (aligned.Any(static c => c is null))
+            {
+                throw new NotSupportedException(ExceptionMessages.SetOperationShapes);
+            }
+
+            selected = [.. aligned.Select(static c => c!.Value)];
+        }
+        var names = UniqueNames(selected);
+        var selectList = string.Join(
+            ", ", selected.Select((c, i) => names[i] == c.Name && !c.IsComputed ? c.Sql : c.Sql + " AS " + _dialect.QuoteIdentifier(names[i])));
+        return (RenderSelect(state, selectList, includeOrdering: false), selected, names, state.Columns);
     }
 
     /// <summary>
@@ -674,6 +1035,12 @@ internal sealed class SqlBuilder
     /// </summary>
     private void EnsureEntityRows()
     {
+        // The rows of a set operation of projections are read through the projection's paths, which name its columns.
+        if (_combined is { } combined && ReferenceEquals(State, combined.State) && !State.HasPaging && !State.Distinct && State.Keys is null)
+        {
+            return;
+        }
+
         if (State.Columns is not null || State.Keys is not null || State.Pending is not null && (State.HasPaging || State.Distinct))
         {
             throw new UnreachableException("Where, OrderBy, Join and Select follow a projection only before any paging.");
@@ -958,7 +1325,7 @@ internal sealed class SqlBuilder
     private static ValueTemplate Renamed(ValueTemplate template, Func<string, int, string> rename, int depth) => template switch
     {
         PropertyValueTemplate property => new PropertyValueTemplate(rename(property.PropertyName, depth)),
-        SlotValueTemplate => template,
+        SlotValueTemplate or GroupKeyValueTemplate or GroupElementValueTemplate => template,
         BinaryValueTemplate binary => new BinaryValueTemplate(binary.Operator, Renamed(binary.Left, rename, depth), Renamed(binary.Right, rename, depth)),
         UnaryValueTemplate unary => new UnaryValueTemplate(unary.Operator, Renamed(unary.Operand, rename, depth)),
         ConvertValueTemplate convert => new ConvertValueTemplate(Renamed(convert.Operand, rename, depth), convert.Type),
@@ -1011,15 +1378,21 @@ internal sealed class SqlBuilder
     // Server allows; EF Core selects it in a derived table first, which groups the same rows.
     private GroupKey ComputedKey(ValueTemplate template, IReadOnlyList<object?> values)
     {
-        // A value of a converted column is read, and compared, through its converter.
         var value = RenderEntityValue(template, values);
+        return new GroupKey(Computed(value.Sql) with { Converted = value.Converted }, ComputedProperty(value));
+    }
+
+    // What a computed value is read and compared as: through its converter when it is a converted column's, else typed
+    // as a parameter compared with it is.
+    private static BoundProperty ComputedProperty(SqlValue value)
+    {
         if (value.Converted is { } converted)
         {
-            return new GroupKey(Computed(value.Sql) with { Converted = converted }, converted with { IsNullable = value.IsNullable || value.IsNull });
+            return converted with { IsNullable = value.IsNullable || value.IsNull };
         }
 
         var type = value.ClrType ?? typeof(object);
-        return new GroupKey(Computed(value.Sql), new BoundProperty(GroupValueName, GroupValueName, StoreTypeOf(type), value.IsNullable || value.IsNull, type, IsShadow: false));
+        return new BoundProperty(GroupValueName, GroupValueName, StoreTypeOf(type), value.IsNullable || value.IsNull, type, IsShadow: false);
     }
 
     // The SQL Server type of a computed value, as a parameter compared with it is typed.
@@ -1351,6 +1724,14 @@ internal sealed class SqlBuilder
                 throw new UnreachableException(terminal.ToString());
         }
     }
+
+    // Whether the rows of a chain that ends in DefaultIfEmpty are read without it, the default given when there are none.
+    private bool _readsRowsWithoutDefault;
+
+    // The value a group's element selector computes, with its slots, which conditions, orderings and aggregates over
+    // the group's rows read.
+    private (ValueTemplate Value, IReadOnlyList<object?> Slots)? _groupElement;
+
 
     // Where a many-to-many load's join entity columns start, after the target's.
     private int _joinOffset = -1;
@@ -1709,10 +2090,15 @@ internal sealed class SqlBuilder
         }
 
         // Values computed in SQL, such as a count of a collection, come next; the entities' columns follow them.
+        var valueProperties = new List<BoundProperty>(projection.Values.Count);
         foreach (var value in projection.Values)
         {
-            columns.Add(Computed(RenderEntityValue(value, projection.ValueSlots).Sql));
+            var rendered = RenderEntityValue(value, projection.ValueSlots);
+            columns.Add(Computed(rendered.Sql));
+            valueProperties.Add(ComputedProperty(rendered));
         }
+
+        _materializedValues = valueProperties;
 
         var offsets = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var path in projection.EntityPaths)
@@ -1880,7 +2266,7 @@ internal sealed class SqlBuilder
     private static IEnumerable<string> ValueNames(ValueTemplate template) => template switch
     {
         PropertyValueTemplate property => [property.PropertyName],
-        SlotValueTemplate => [],
+        SlotValueTemplate or GroupKeyValueTemplate or GroupElementValueTemplate => [],
         BinaryValueTemplate binary => ValueNames(binary.Left).Concat(ValueNames(binary.Right)),
         UnaryValueTemplate unary => ValueNames(unary.Operand),
         ConvertValueTemplate convert => ValueNames(convert.Operand),
@@ -1910,6 +2296,9 @@ internal sealed class SqlBuilder
         {
             case TypeTestTemplate test:
                 return ResolveTypeTest(test);
+            case NullCheckTemplate { PropertyName: BoundEntity.KeyName }:
+                // The queried entity is null in the row of nulls of DefaultIfEmpty: its key is null.
+                return template;
             case NullCheckTemplate nullCheck when JoinNode.IsJoinPath(nullCheck.PropertyName):
                 // A left join's missing entity has null key columns, as EF Core tests it.
                 var joined = _joined[nullCheck.PropertyName];
@@ -2143,6 +2532,16 @@ internal sealed class SqlBuilder
     /// </summary>
     private (SqlColumn Column, BoundProperty Property) ResolvePath(string path)
     {
+        if (CombinedColumn(path) is { } combined)
+        {
+            return combined;
+        }
+
+        if (ProjectedValue(path) is { } projected)
+        {
+            return projected;
+        }
+
         if (IsOuterName(path))
         {
             return OuterBuilder(path).ResolvePath(path[1..]);
@@ -2186,6 +2585,11 @@ internal sealed class SqlBuilder
     /// <summary>The column a property path reads, joining the navigations it goes through.</summary>
     private SqlColumn ResolveColumn(string path)
     {
+        if ((CombinedColumn(path) ?? ProjectedValue(path)) is { } combined)
+        {
+            return combined.Column;
+        }
+
         var (navigationPath, name) = SplitPropertyPath(path);
         var target = GetTarget(navigationPath, entity: null);
         return RootColumn(target.Entity.GetProperty(name), target.Alias);
@@ -2299,7 +2703,7 @@ internal sealed class SqlBuilder
         return _dialect.InTupleList([.. resolved.Select(static r => r.Column.Sql)], tuples, [.. columns.Select(static c => c.StoreType)]);
     }
 
-    private void WrapIf(bool condition)
+    private void WrapIf(bool condition, Func<SqlColumn, SqlColumn>? select = null)
     {
         if (!condition)
         {
@@ -2329,10 +2733,16 @@ internal sealed class SqlBuilder
             }
         }
 
+        if (select is not null)
+        {
+            selected = [.. selected.Select(select)];
+        }
+
         var names = UniqueNames(selected);
         var selectList = string.Join(
             ", ", selected.Select((c, i) => names[i] == c.Name && !c.IsComputed ? c.Sql : c.Sql + " AS " + _dialect.QuoteIdentifier(names[i])));
-        var source = "(" + RenderSelect(inner, selectList, includeOrdering: true) + ")";
+        // A derived table can only be ordered when it pages; the outer level orders the rows.
+        var source = "(" + RenderSelect(inner, selectList, includeOrdering: inner.HasPaging) + ")";
 
         var outer = new SelectState(source, NextAlias(), isDerived: true) { Pending = inner.Pending };
         SqlColumn Outer(int index) => new(outer.Alias + "." + _dialect.QuoteIdentifier(names[index]), names[index], Converted: selected[index].Converted);
@@ -3305,6 +3715,21 @@ internal sealed class SqlBuilder
                 return new SqlValue(sql, IsNullable: true, Underlying(element.ClrType), ReadsRow: true);
             }
 
+            case BoundGroupKeyValue groupKey:
+            {
+                // The key as the query groups by it, with the parameters of the variables it read.
+                var keys = State.Keys ?? throw new UnreachableException("Group keys are read after GroupBy.");
+                var key = keys[groupKey.KeyIndex];
+                return new SqlValue(key.Column.Sql, key.Value.IsNullable, Underlying(key.Value.ClrType), ReadsRow: true);
+            }
+
+            case BoundGroupElementValue:
+            {
+                // The value the element selector computes for the row, with the GroupBy's own values.
+                var (elementValue, elementSlots) = _groupElement ?? throw new UnreachableException("A group's element is read after its GroupBy.");
+                return RenderEntityValue(elementValue, elementSlots, hint);
+            }
+
             case BoundCountValue count:
                 return new SqlValue(
                     "(" + RenderSubquery(count.Collection, values, _ => _dialect.Count(count.IsLong)) + ")",
@@ -3785,7 +4210,8 @@ internal sealed class SqlBuilder
         IReadOnlyList<ValueTemplate> Values,
         IReadOnlyList<object?> ValueSlots,
         bool HasCollections = false,
-        IReadOnlyList<SqlColumn>? KeyColumns = null);
+        IReadOnlyList<SqlColumn>? KeyColumns = null,
+        IReadOnlyList<string>? Members = null);
 
     /// <summary>A table a navigation path reaches, and whether it has a row for every row of the query.</summary>
     private sealed record JoinTarget(string Alias, BoundEntity Entity, bool AlwaysExists);

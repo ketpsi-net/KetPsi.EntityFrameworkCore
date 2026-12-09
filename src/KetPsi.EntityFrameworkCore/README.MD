@@ -61,7 +61,7 @@ targets `net9.0`, `net10.0` and `net11.0` with EF Core 9, 10 and 11; EF Core 8 i
 | Bulk update | `ExecuteUpdate` and `ExecuteUpdateAsync` with constant, variable and computed values (`p => p.Views + 1`), on EF Core 9's expression and on EF Core 10's delegate setters, including conditional `SetProperty` calls; of a referenced entity (`p => p.Blog.Name`), and after `Select` and `Join` through the projected entities (`x => x.p.Title`), one table per statement as in EF Core |
 | Lookup by key | `Find` and `FindAsync`, which return a tracked entity without a query, as EF Core does |
 | Batches | `ToPage` and `ToPageAsync` (a page and the total count in one round trip), and `CreateQueryBatch()` for any queries in one round trip |
-| Terminals | `ToList`, `ToArray`, `First`, `FirstOrDefault`, `Last`, `LastOrDefault` (after an `OrderBy`, as in EF Core), `ElementAt`, `ElementAtOrDefault`, `Single`, `SingleOrDefault`, `Count`, `LongCount`, `Any`, their `Async` versions, the predicate overloads, and `foreach` / `await foreach` |
+| Terminals | `ToList`, `ToArray`, `First`, `FirstOrDefault`, `Last`, `LastOrDefault` (after an `OrderBy`, as in EF Core), `ElementAt`, `ElementAtOrDefault`, `Single`, `SingleOrDefault`, `Count`, `LongCount`, `Any`, `All`, `Contains` (an entity by its key, or a projected value), `Reverse`, `DefaultIfEmpty` (other operators after it read the row of nulls as EF Core does: defaults for projected numbers, `null` for the entity), `Union`, `Concat`, `Intersect` and `Except` of two queries, or of a projection of one value and values in memory, their `Async` versions, the predicate overloads, and `foreach` / `await foreach` |
 
 ### Predicates
 
@@ -81,7 +81,8 @@ targets `net9.0`, `net10.0` and `net11.0` with EF Core 9, 10 and 11; EF Core 8 i
   (`GREATEST`, `LEAST`), and `EF.Functions.Greatest` and `Least` with EF Core 11.
 - The SQL Server functions of `EF.Functions`: `DateFromParts` and the other `*FromParts`, `DataLength`, `IsDate`,
   `IsNumeric`, `Collate`, `Random`, `AtTimeZone`, `PatIndex`, the full-text `Contains` and `FreeText`, and
-  `VectorDistance` of SQL Server 2025 on a `SqlVector<float>` column (EF Core 10 and later); the
+  `VectorDistance` of SQL Server 2025 on a `SqlVector<float>` column (EF Core 10 and later; from EF Core 11 on, a
+  vector is not loaded with its entity, only when projected, as in EF Core); the
   statistics `EF.Functions.StandardDeviationSample`, `StandardDeviationPopulation`, `VarianceSample` and
   `VariancePopulation` of a group's values.
 - `string.Equals(value)`, enums, nullable properties.
@@ -157,8 +158,10 @@ with `OPENJSON` too: `Contains`, `Any`, `Count`, `Length`, and `Sum`, `Average`,
 (`c.Scores.Max()`, `c.Scores.Where(s => s > 3).Sum()`), indexing (`c.Labels[0]`), and filtered or ordered
 projections, in filters, orderings and projections.
 
-Not supported yet: converters on collection types, such as a `List<string>` stored as one string (KP3002), and
-navigations inside query filters. Many-to-many navigations are included, projected and joined through their join
+A collection with a converter, on its property or on every property of its type (`Properties<HashSet<int>>()`), such
+as a `List<string>` stored as one string, is a column read through the converter instead. Converters are read on
+`Property(x => x.Name)`, `Property("Name")` of `Entity<T>()`, `Entity(typeof(T))` and `Entity("Namespace.T")`, and
+`Properties<T>()`, also through a builder kept in a variable or passed into a helper method, whose calls name the entity. Not supported yet: navigations inside query filters. Many-to-many navigations are included, projected and joined through their join
 table, with or without a join entity class; tracking queries track the join rows, as EF Core does.
 
 ### Include
@@ -182,8 +185,9 @@ navigation is null, and a non-nullable value type there throws as it does in EF 
 Computed members are computed in SQL when they can be translated, as EF Core computes them (`p.Title.ToUpper()`,
 `p.Created.Year`, `Math.Round(p.Price, 2)`), and otherwise in C# on the values read, as EF Core evaluates the rest of a
 final projection on the client; captured values are read each time the query runs. After `Select`, `Skip`, `Take`, `Distinct`, aggregates and terminals are allowed, and
-`Where`, `OrderBy`, `Select`, `Join` and terminals with a predicate that read only its entity and column members, before
-any paging.
+`Where`, `OrderBy`, `Select`, `Join` and terminals with a predicate that read its entity and column members and the values
+it computes in SQL, before any paging: `Select(b => b.Rating * 2).Where(x => x > 4)` is `WHERE [b].[Rating] * 2 > 4`, as
+EF Core writes it. A member computed in C# can't be read by them (KP1007).
 Members can also be values of related collections, computed by the database as EF Core does: `Any`, `All`, counts,
 `Sum`, `Average`, `Min` and `Max` (`b.Posts.Count(p => p.IsPublic)`, `(int?)b.Posts.Max(p => p.Rating)`). They can be
 related collections too, such as `b.Posts` or `b.Posts.Where(...).OrderBy(...).Select(p => p.Title).ToList()`: each is
@@ -274,11 +278,12 @@ as a projection reads it. `GroupBy` after a `Select` groups the entities with th
 `Select` as the element selector, as EF Core does: `Select(o => new { o.CategoryId, o.Price }).GroupBy(x => x.CategoryId)`,
 with `Where` and orderings on its members between them, and an element selector of those members. Aggregates can
 compute (`g.Sum(o => o.Price * o.Quantity)`), read through navigations (`g.Max(p => p.Blog.Rating)`) and read
-collections (`g.Sum(p => p.Comments.Count)`); count predicates can read through navigations and compare with the key, computed keys too.
+collections (`g.Sum(p => p.Comments.Count)`); count predicates can read through navigations and compare with the key, computed keys too, one that reads a variable (`GroupBy(b => b.Rating + offset)`) included.
 A `Select` can read the group's rows (`g.OrderBy(o => o.Id).First()`, `g.OrderBy(o => o.Id).Last()`,
 `g.Select(o => o.Name).ToList()`, `g.OrderBy(o => o.Id).Skip(1).Take(2).ToList()`, `g.ElementAtOrDefault(1)`), the
 elements of an element selector too, filtered and selected by their members (`g.Where(x => x.Price > 1).Select(x => x.Name)`),
-as EF Core does. A member of the first or last row (`g.OrderBy(o => o.Id).First().Name`) reads that column alone,
+or by the value it computes (`GroupBy(o => o.CategoryId, o => o.Price * rate)`, then `g.Where(v => v > 10).Select(v => v + 1)`,
+`g.Count(v => v > 10)` and `g.Sum()`), as EF Core does. A member of the first or last row (`g.OrderBy(o => o.Id).First().Name`) reads that column alone,
 without loading or tracking the entity.
 
 ### EF Core fallback (opt-in)
@@ -385,7 +390,7 @@ KetPsi itself produces no trim or AOT warnings. EF Core still needs a few things
 | KP2001–KP2008 | Expression, navigation, method, `EF.Functions`, collection, property comparison, value or order key not translatable; a value is KP2007 only when the generated code can't compute it, such as a call to a private method |
 | KP2009 | Projection not supported: a projected collection with other operators or reading the projected row, a `Min` or `Max` of an enum or converted type, an instance method or `this`, a computed aggregate selector, or a type the generated code cannot reach |
 | KP2010 | `GroupBy` key not supported, such as a `ValueTuple.Create` key |
-| KP2011 | Group expression not supported: an entity or complex key read as a whole, or a count predicate that compares with a computed key that captures a variable |
+| KP2011 | Group expression not supported: an entity or complex key read as a whole |
 | KP2012 | Join not supported: an inner sequence that is not a filtered `DbSet`, an inner key through a navigation, a computed key, a `RightJoin` whose outer query is not a filtered `DbSet`, or a `SelectMany` collection with other operators than `Where`, `OrderBy`, `ThenBy`, `Skip` and `Take` in that order |
 | KP2013 | `ExecuteUpdate` setter not supported: a property not mapped, through a collection, or a computed member of a projection |
 | KP3001–KP3005 | Property type, value converter, JSON mapping, entity construction or query filter not supported |

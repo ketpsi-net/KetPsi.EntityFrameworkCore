@@ -68,6 +68,9 @@ internal enum GroupCallKind
 /// <param name="KeyEntityPaths">
 /// For a key that is an entity or a complex value, the path the key reader reads it at; empty for any other key.
 /// </param>
+/// <param name="ElementValue">For an element selector that computes one value, C# that constructs its value template.</param>
+/// <param name="ElementSlots">C# that computes each value slot of <paramref name="ElementValue"/> from <c>elementCaptures</c>.</param>
+/// <param name="ElementValueParameter">The interceptor parameter whose expression tree holds the element value's captured values.</param>
 internal sealed record GroupByModel(
     string EntityType,
     EquatableArray<string> KeyPaths,
@@ -82,4 +85,7 @@ internal sealed record GroupByModel(
     EquatableArray<string> KeyValues = default,
     EquatableArray<string> KeySlots = default,
     string? KeyParameter = null,
-    EquatableArray<string> KeyEntityPaths = default);
+    EquatableArray<string> KeyEntityPaths = default,
+    string? ElementValue = null,
+    EquatableArray<string> ElementSlots = default,
+    string? ElementValueParameter = null);
