@@ -24,6 +24,12 @@ internal sealed partial class ProjectionTranslator
         "anonymous type of those";
     private const string ReasonKeyType = "a computed key must be a number, a string, a boolean, a date or a time, not an enum or a converted type";
     private const string KeyCaptures = "keyCaptures";
+
+    /// <summary>The local of a <c>GroupBy</c> interceptor that holds the values its element selector captures.</summary>
+    internal const string ElementCaptures = "elementCaptures";
+
+    // The template a group's computed element is read by, with the values the GroupBy sent.
+    private const string GroupElementTemplate = "new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.GroupElementValueTemplate()";
     private const string ReasonProjectedElement =
         "after Select, an element selector reads the members the Select selects, such as x => x.Price";
     private const string ReasonTupleKey = "EF Core cannot translate a ValueTuple.Create key; use an anonymous type, such as x => new { x.A, x.B }";
@@ -39,7 +45,7 @@ internal sealed partial class ProjectionTranslator
         "an aggregate through a navigation is a correlated subquery in EF Core, which KetPsi.EntityFrameworkCore does not support yet";
     private const string ReasonGroupElementSelector =
         "an aggregate without a selector needs an element selector that reads one property, such as GroupBy(x => x.Key, x => x.Price)";
-    private const string ReasonGroupPredicate = "a count predicate reads the grouped entity, or the element of an element selector that selects one column or computes one value without reading a variable, such as GroupBy(x => x.Key, x => x.Price * 2)";
+    private const string ReasonGroupPredicate = "a count predicate reads the grouped entity, or the element of an element selector that selects one column or computes one value from the grouped entity's own columns, such as GroupBy(x => x.Key, x => x.Price * factor)";
     private const string ReasonGroupCorrelated = "a predicate over the group's rows can only compare them with values, not with the group's key or aggregates";
     private const string ReasonGroupSelect = "a Select on groups must read the key or an aggregate";
     private const string ReasonGroupOrder = "an ordering of groups must read the key, a part of it, or an aggregate";
@@ -115,6 +121,8 @@ internal sealed partial class ProjectionTranslator
         }
 
         var (keyParts, keyKind, keyProjection, keySlots) = key!.Value;
+        string? elementValue = null;
+        var elementSlots = new List<string>();
         GroupElement element;
         ProjectionModel elementProjection;
         if (elementLambda is null)
@@ -153,6 +161,11 @@ internal sealed partial class ProjectionTranslator
 
             elementProjection = projection!;
             element = ElementOf(elementLambda, entity, model, cancellationToken);
+            (elementValue, elementSlots) = ElementValueOf(elementLambda, element, model, cancellationToken);
+            if (elementValue is not null)
+            {
+                element = element with { HasValue = true };
+            }
         }
 
         var groupBy = new GroupByModel(
@@ -168,7 +181,9 @@ internal sealed partial class ProjectionTranslator
                 : elementProjection.Entities,
             KeyValues: keyParts.Any(static p => p.IsComputed) ? keyParts.Select(static p => p.TemplateCode ?? "null").ToEquatableArray() : default,
             KeySlots: keySlots.ToEquatableArray(),
-            KeyEntityPaths: keyKind == GroupKeyKind.Members ? keyProjection.EntityPaths : default);
+            KeyEntityPaths: keyKind == GroupKeyKind.Members ? keyProjection.EntityPaths : default,
+            ElementValue: elementValue,
+            ElementSlots: elementSlots.ToEquatableArray());
         var group = new GroupShape(entity, keyParts, keyKind, element, groupBy);
         if (resultLambda is null)
         {
@@ -781,6 +796,53 @@ internal sealed partial class ProjectionTranslator
     }
 
     // What an element selector's elements are, for the aggregates that read them.
+    /// <summary>
+    /// For an element selector that computes one value of the grouped entity's own columns, such as
+    /// <c>x =&gt; x.Rating * factor</c>, its value template and the C# of its slots, which read the selector's captured
+    /// values; <see langword="null"/> for anything else.
+    /// </summary>
+    private static (string? Value, List<string> Slots) ElementValueOf(
+        LambdaExpressionSyntax lambda, GroupElement element, SemanticModel model, CancellationToken cancellationToken)
+    {
+        var slots = new List<string>();
+        if (element.IsEntity || element.Path is not null || element.Members is not null
+            || Parameters(lambda, model, cancellationToken) is not { Count: 1 } parameters
+            || lambda.Body is not ExpressionSyntax body
+            || model.GetTypeInfo(body, cancellationToken).Type is not { } type
+            || !EntityShapeBuilder.IsReadableScalar(type)
+            || EntityShapeBuilder.NeedsConverter(type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : type))
+        {
+            return (null, slots);
+        }
+
+        string template;
+        try
+        {
+            template = PredicateTranslator.TranslateProjectedValue(body, parameters[0], model, slots, cancellationToken);
+        }
+        catch (TranslationException)
+        {
+            return (null, []);
+        }
+
+        // A value read through a navigation would need its join in every query that reads the element.
+        if (template.Contains("PropertyValueTemplate(\"") && PropertyThroughNavigation.IsMatch(template))
+        {
+            return (null, []);
+        }
+
+        var writer = new CapturedValueWriter(model, parameters[0], cancellationToken);
+        for (var i = 0; i < slots.Count; i++)
+        {
+            slots[i] = writer.ResolveCaptures(slots[i], body).Replace(Captures + "[", ElementCaptures + "[");
+        }
+
+        return (template, slots);
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex PropertyThroughNavigation =
+        new("PropertyValueTemplate\\(\"[^\"]*\\.", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     private static GroupElement ElementOf(LambdaExpressionSyntax lambda, INamedTypeSymbol entity, SemanticModel model, CancellationToken cancellationToken)
     {
         if (Parameters(lambda, model, cancellationToken) is not { Count: 1 } parameters
@@ -1200,12 +1262,13 @@ internal sealed partial class ProjectionTranslator
     }
 
     // How a count predicate reads the element of an element selector: the column it selects, or the value it computes;
-    // null for an object, or a selector that reads a variable, which the interceptor of the Select doesn't capture.
+    // null for an object, or a selector the GroupBy doesn't send that reads a variable, which the interceptor of the Select
+    // doesn't capture.
     private Func<ExpressionSyntax, PredicateOperand?>? ElementOperands(LambdaExpressionSyntax lambda)
     {
         var element = _group!.Element;
         if (ParameterOf(lambda) is not { } parameter || element.Selector is not { Body: ExpressionSyntax body } selector
-            || ParameterOf(selector) is not { } selected || CapturesVariables(selector, selected))
+            || ParameterOf(selector) is not { } selected)
         {
             return null;
         }
@@ -1214,6 +1277,14 @@ internal sealed partial class ProjectionTranslator
         if (element.Path is { Count: 1 } path)
         {
             operand = new PredicateOperand(path[0].Name, path[0].Type);
+        }
+        else if (element.HasValue && _model.GetTypeInfo(body, _cancellationToken).Type is { } valueType)
+        {
+            operand = new PredicateOperand("", valueType, GroupElementTemplate);
+        }
+        else if (CapturesVariables(selector, selected))
+        {
+            return null;
         }
         else if (element.Path is null && element.Members is null && _model.GetTypeInfo(body, _cancellationToken).Type is { } type
             && EntityShapeBuilder.IsReadableScalar(type))
@@ -1258,6 +1329,14 @@ internal sealed partial class ProjectionTranslator
     // value, or one through a navigation; null for a column, which the aggregate reads by name.
     private string? ComputedSelector(LambdaExpressionSyntax? selector)
     {
+        // The element a selector computes, aggregated as the database computes it.
+        if (_group!.Element.HasValue && (selector is null
+            || selector.Body is ExpressionSyntax self && ParameterOf(selector) is { } own
+                && _model.GetSymbolInfo(self, _cancellationToken).Symbol is IParameterSymbol read && SymbolEqualityComparer.Default.Equals(read, own)))
+        {
+            return GroupElementTemplate;
+        }
+
         if (selector is null || !_group!.Element.IsEntity
             || Parameters(selector, _model, _cancellationToken) is not { Count: 1 } parameters
             || selector.Body is not ExpressionSyntax body

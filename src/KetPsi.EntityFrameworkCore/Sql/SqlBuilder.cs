@@ -202,6 +202,7 @@ internal sealed class SqlBuilder
     /// <param name="filtersFor">The query filters to apply to an entity, already resolved against the context.</param>
     /// <param name="rowLimit">A limit applied after every operator, such as 1 for <c>First</c>.</param>
     /// <param name="bindEntity">Binds the target entity of a navigation that a predicate, ordering or projection reads through.</param>
+    /// <param name="groupElement">For the rows of a group, its <c>GroupBy</c>, whose computed element they read.</param>
     public static IncludeStatement BuildRows(
         BoundEntity entity,
         QueryNode tail,
@@ -209,7 +210,8 @@ internal sealed class SqlBuilder
         IncludeTree? includes,
         Func<BoundEntity, IReadOnlyList<ResolvedQueryFilter>> filtersFor,
         int? rowLimit = null,
-        Func<Type, BoundEntity>? bindEntity = null)
+        Func<Type, BoundEntity>? bindEntity = null,
+        GroupByNode? groupElement = null)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(tail);
@@ -223,6 +225,7 @@ internal sealed class SqlBuilder
         var builder = new SqlBuilder(entity, dialect, filtersFor(entity), filtersFor, bindEntity, includes)
         {
             _readsRowsWithoutDefault = DefaultIfEmptyNode.EndsChain(tail),
+            _groupElement = groupElement?.ElementValue is { } value ? (value, groupElement.ElementSlots) : null,
         };
         builder.ApplyChain(tail);
 
@@ -610,6 +613,8 @@ internal sealed class SqlBuilder
                 break;
             case GroupByNode group:
                 // Grouping works on the rows the operators selected; an ordering before it has no effect, as in EF Core.
+                // Conditions, orderings and aggregates over the rows read the value an element selector computes.
+                _groupElement = group.ElementValue is { } groupElement ? (groupElement, group.ElementSlots) : null;
                 EnsureNotProjected();
                 WrapIf(State.HasPaging || State.Distinct);
                 State.Ordering.Clear();
@@ -1120,7 +1125,7 @@ internal sealed class SqlBuilder
     private static ValueTemplate Renamed(ValueTemplate template, Func<string, int, string> rename, int depth) => template switch
     {
         PropertyValueTemplate property => new PropertyValueTemplate(rename(property.PropertyName, depth)),
-        SlotValueTemplate or GroupKeyValueTemplate => template,
+        SlotValueTemplate or GroupKeyValueTemplate or GroupElementValueTemplate => template,
         BinaryValueTemplate binary => new BinaryValueTemplate(binary.Operator, Renamed(binary.Left, rename, depth), Renamed(binary.Right, rename, depth)),
         UnaryValueTemplate unary => new UnaryValueTemplate(unary.Operator, Renamed(unary.Operand, rename, depth)),
         ConvertValueTemplate convert => new ConvertValueTemplate(Renamed(convert.Operand, rename, depth), convert.Type),
@@ -1516,6 +1521,10 @@ internal sealed class SqlBuilder
 
     // Whether the rows of a chain that ends in DefaultIfEmpty are read without it, the default given when there are none.
     private bool _readsRowsWithoutDefault;
+
+    // The value a group's element selector computes, with its slots, which conditions, orderings and aggregates over
+    // the group's rows read.
+    private (ValueTemplate Value, IReadOnlyList<object?> Slots)? _groupElement;
 
     // Whether DefaultIfEmpty was applied, after which only Reverse and terminals can follow.
     private bool _afterDefaultIfEmpty;
@@ -2048,7 +2057,7 @@ internal sealed class SqlBuilder
     private static IEnumerable<string> ValueNames(ValueTemplate template) => template switch
     {
         PropertyValueTemplate property => [property.PropertyName],
-        SlotValueTemplate or GroupKeyValueTemplate => [],
+        SlotValueTemplate or GroupKeyValueTemplate or GroupElementValueTemplate => [],
         BinaryValueTemplate binary => ValueNames(binary.Left).Concat(ValueNames(binary.Right)),
         UnaryValueTemplate unary => ValueNames(unary.Operand),
         ConvertValueTemplate convert => ValueNames(convert.Operand),
@@ -3480,6 +3489,13 @@ internal sealed class SqlBuilder
                 var keys = State.Keys ?? throw new UnreachableException("Group keys are read after GroupBy.");
                 var key = keys[groupKey.KeyIndex];
                 return new SqlValue(key.Column.Sql, key.Value.IsNullable, Underlying(key.Value.ClrType), ReadsRow: true);
+            }
+
+            case BoundGroupElementValue:
+            {
+                // The value the element selector computes for the row, with the GroupBy's own values.
+                var (elementValue, elementSlots) = _groupElement ?? throw new UnreachableException("A group's element is read after its GroupBy.");
+                return RenderEntityValue(elementValue, elementSlots, hint);
             }
 
             case BoundCountValue count:

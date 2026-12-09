@@ -30,6 +30,12 @@ public abstract class CollectionProjection
     /// </summary>
     public const string GroupFirstPath = "<group:first>";
 
+    /// <summary>
+    /// The property name the rows of a group read the value its element selector computes by, such as
+    /// <c>x.Rating * factor</c>: the database computes it with the <c>GroupBy</c>'s own values.
+    /// </summary>
+    public const string GroupElementName = "<element>";
+
     /// <summary>The navigation path of the rows of an entity set matched to the row by key, as <see cref="SetType"/> names them.</summary>
     public const string SetPath = "<set>";
 

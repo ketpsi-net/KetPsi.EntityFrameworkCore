@@ -43,6 +43,7 @@ internal static class PredicateBinder
         PropertyValueTemplate property => new BoundPropertyValue(resolve(property.PropertyName)),
         SlotValueTemplate slot => new BoundSlotValue(slot.ValueIndex),
         GroupKeyValueTemplate key => new BoundGroupKeyValue(key.KeyIndex),
+        GroupElementValueTemplate => new BoundGroupElementValue(),
         BinaryValueTemplate binary => new BoundBinaryValue(binary.Operator, Bind(binary.Left, resolve, owner), Bind(binary.Right, resolve, owner)),
         UnaryValueTemplate unary => new BoundUnaryValue(unary.Operator, Bind(unary.Operand, resolve, owner)),
         ConvertValueTemplate convert => new BoundConvertValue(Bind(convert.Operand, resolve, owner), convert.Type),

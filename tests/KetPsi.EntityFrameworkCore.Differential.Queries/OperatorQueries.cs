@@ -137,6 +137,21 @@ public static partial class Queries
     public static object GroupCapturedKeyDerived(DiffDb db, int offset)
         => db.Blogs.GroupBy(b => b.Posts.Count() + offset).Select(g => new { g.Key, Rated = g.Count(b => b.Rating < g.Key) }).OrderBy(x => x.Key).ToList();
 
+    public static object GroupComputedElementSelect(DiffDb db)
+        => db.Blogs.GroupBy(b => b.Status, b => b.Rating * 2).Select(g => new { g.Key, L = g.Select(v => v + 1).ToList() }).OrderBy(x => x.Key).ToList();
+
+    public static object GroupComputedElementSelectOrdered(DiffDb db, int limit)
+        => db.Blogs.GroupBy(b => b.Status, b => b.Rating * 2).Select(g => new { g.Key, L = g.Where(v => v > limit).OrderByDescending(v => v).Select(v => v.ToString()).ToList() }).OrderBy(x => x.Key).ToList();
+
+    public static object GroupCapturedElement(DiffDb db, int factor)
+        => db.Blogs.GroupBy(b => b.Status, b => b.Rating * factor).Select(g => new { g.Key, C = g.Count(v => v > 3), L = g.Where(v => v > 3).OrderBy(v => v).ToList(), S = g.Sum(), M = g.Max() }).OrderBy(x => x.Key).ToList();
+
+    public static object GroupCapturedElementFirst(DiffDb db, int offset)
+        => db.Blogs.GroupBy(b => b.IsActive, b => b.Rating + offset).Select(g => new { g.Key, Top = g.OrderByDescending(v => v).First(), All = g.ToList() }).OrderBy(x => x.Key).ToList();
+
+    public static object GroupComputedElementAggregates(DiffDb db)
+        => db.Blogs.GroupBy(b => b.Status, b => (b.Views ?? 0) + b.Rating).Select(g => new { g.Key, S = g.Sum(), A = g.Average(), Lo = g.Min(v => v) }).OrderBy(x => x.Key).ToList();
+
     public static object GroupColumnElementCount(DiffDb db, int limit)
         => db.Blogs.GroupBy(b => b.Status, b => b.Rating).Select(g => new { g.Key, High = g.Count(r => r > limit), Low = g.Where(r => r <= limit).Count() }).OrderBy(x => x.Key).ToList();
 }

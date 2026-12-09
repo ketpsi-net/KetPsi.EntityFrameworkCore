@@ -607,10 +607,11 @@ var stats = await db.Posts
   and selected by the element or its members, as `Where` and `Select` after a `Select` read a projection's members
   (`GroupBy(p => p.BlogId, p => p.Title)...g.Where(t => t != "x").OrderBy(t => t).ToList()`,
   `GroupBy(p => p.BlogId, p => new { p.Id, p.Title })...g.OrderBy(x => x.Id).Select(x => x.Title).ToList()`). An
-  element selector that computes one value, `GroupBy(b => b.Status, b => b.Rating * 2)`, is filtered, ordered and
-  paged as the database computes it (`g.Where(v => v > limit).OrderBy(v => v).ToList()`), and counted with a
-  predicate (`g.Count(v => v > limit)`), as is an element selector of one column; `Select` on such rows, and an
-  element selector that reads a variable (`b => b.Rating * factor`), are KP2009 (KP2011 in a count predicate).
+  element selector that computes one value from the entity's own columns, `GroupBy(b => b.Status, b => b.Rating *
+  factor)`, reading a variable or not, is computed by the database with the `GroupBy`'s values: its rows are filtered,
+  ordered, paged and selected (`g.Where(v => v > limit).OrderBy(v => v).Select(v => v.ToString()).ToList()`),
+  counted with a predicate (`g.Count(v => v > limit)`) and aggregated (`g.Sum()`, `g.Max(v => v)`). One that reads
+  through a navigation and a variable (`p => p.Blog.Rating * factor`) is KP2009 (KP2011 in a count predicate).
 - A member of the row `First`, `Last` or `ElementAt` reads, `g.OrderBy(p => p.Id).First().Title` or
   `g.First().Blog.Name`, is read as that column alone, as EF Core reads it: the entity is neither loaded nor tracked.
   When the row isn't there (`FirstOrDefault` after a `Where`), a reference-type or nullable member is null, and a

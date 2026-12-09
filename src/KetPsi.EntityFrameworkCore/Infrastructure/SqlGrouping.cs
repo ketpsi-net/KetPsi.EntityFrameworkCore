@@ -51,6 +51,8 @@ public static class SqlGrouping
     /// For a key that is an entity, such as <c>x =&gt; x.Blog</c>, the path the key reader reads it at, with
     /// <paramref name="keyPaths"/> its columns; <see langword="null"/> for any other key.
     /// </param>
+    /// <param name="elementValue">For an element selector that computes one value, that value; conditions, orderings and aggregates over the group's rows read it.</param>
+    /// <param name="elementSlots">The value slots of <paramref name="elementValue"/>.</param>
     /// <exception cref="ArgumentException"><paramref name="keyPaths"/> is empty or has an empty path.</exception>
     public static IQueryable<IGrouping<TKey, TElement>> GroupBy<[DynamicallyAccessedMembers(EntityMembers.Required)] TSource, TKey, TElement>(
         IQueryable<TSource> source,
@@ -59,7 +61,9 @@ public static class SqlGrouping
         IReadOnlyList<string> elementPropertyNames,
         IReadOnlyList<string> elementEntityPaths,
         ProjectionReader<TElement> elementReader,
-        IReadOnlyList<string>? keyEntityPaths = null)
+        IReadOnlyList<string>? keyEntityPaths = null,
+        ValueTemplate? elementValue = null,
+        object?[]? elementSlots = null)
         where TSource : class
     {
         ArgumentNullException.ThrowIfNull(keyPaths);
@@ -78,7 +82,9 @@ public static class SqlGrouping
         }
 
         var query = SqlQuery.ToSqlQueryable(source);
-        var group = new GroupByNode(query.Tail, [.. keyPaths], [.. elementPropertyNames], [.. elementEntityPaths], keyEntityPaths: keyEntityPaths is null ? null : [.. keyEntityPaths]);
+        var group = new GroupByNode(
+            query.Tail, [.. keyPaths], [.. elementPropertyNames], [.. elementEntityPaths], keyEntityPaths: keyEntityPaths is null ? null : [.. keyEntityPaths],
+            elementValue: elementValue, elementSlots: elementSlots);
         return new GroupedQueryable<TKey, TElement>(query.Context, group, keyReader, elementReader);
     }
 
@@ -100,6 +106,8 @@ public static class SqlGrouping
     /// For a key that is a complex value, such as <c>x =&gt; x.Home.Country</c>, the path the key reader reads it at,
     /// with the key parts its columns; <see langword="null"/> for any other key.
     /// </param>
+    /// <param name="elementValue">For an element selector that computes one value, that value; conditions, orderings and aggregates over the group's rows read it.</param>
+    /// <param name="elementSlots">The value slots of <paramref name="elementValue"/>.</param>
     /// <exception cref="ArgumentException">The key has no part, or a part is neither a path nor a computed value.</exception>
     public static IQueryable<IGrouping<TKey, TElement>> GroupBy<[DynamicallyAccessedMembers(EntityMembers.Required)] TSource, TKey, TElement>(
         IQueryable<TSource> source,
@@ -110,7 +118,9 @@ public static class SqlGrouping
         IReadOnlyList<string> elementPropertyNames,
         IReadOnlyList<string> elementEntityPaths,
         ProjectionReader<TElement> elementReader,
-        IReadOnlyList<string>? keyEntityPaths = null)
+        IReadOnlyList<string>? keyEntityPaths = null,
+        ValueTemplate? elementValue = null,
+        object?[]? elementSlots = null)
         where TSource : class
     {
         ArgumentNullException.ThrowIfNull(keyPaths);
@@ -135,7 +145,8 @@ public static class SqlGrouping
 
         var query = SqlQuery.ToSqlQueryable(source);
         var group = new GroupByNode(
-            query.Tail, [.. keyPaths], [.. elementPropertyNames], [.. elementEntityPaths], [.. keyValues], keySlots, keyEntityPaths is null ? null : [.. keyEntityPaths]);
+            query.Tail, [.. keyPaths], [.. elementPropertyNames], [.. elementEntityPaths], [.. keyValues], keySlots, keyEntityPaths is null ? null : [.. keyEntityPaths],
+            elementValue, elementSlots);
         return new GroupedQueryable<TKey, TElement>(query.Context, group, keyReader, elementReader);
     }
 

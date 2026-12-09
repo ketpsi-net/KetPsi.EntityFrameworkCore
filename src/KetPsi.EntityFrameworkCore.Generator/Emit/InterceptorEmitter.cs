@@ -907,6 +907,11 @@ internal static class InterceptorEmitter
             writer.Line($"var keyCaptures = {CapturedValues}.ReadAll({keyParameter});");
         }
 
+        if (groupBy.ElementValueParameter is { } elementValueParameter)
+        {
+            writer.Line($"var {ProjectionTranslator.ElementCaptures} = {CapturedValues}.ReadAll({elementValueParameter});");
+        }
+
         // A result selector returns its own results, never the groups, so it reads no element.
         var result = groupBy.Result;
         string elementPaths, elementEntityPaths, elementReader;
@@ -940,17 +945,27 @@ internal static class InterceptorEmitter
                 .Line($"    {Slots(groupBy.KeySlots)},");
         }
 
+        // A key that is an entity or a complex value, read whole at its path, and the value an element selector computes.
+        var named = new List<string>();
+        if (groupBy.KeyEntityPaths.Count > 0)
+        {
+            named.Add($"keyEntityPaths: {Strings(groupBy.KeyEntityPaths)}");
+        }
+
+        if (groupBy.ElementValue is { } elementValue)
+        {
+            named.Add($"elementValue: {elementValue}");
+            named.Add($"elementSlots: {Slots(groupBy.ElementSlots)}");
+        }
+
         writer
             .Line($"    ({ProjectionReader}<{key}>)(object){ReaderHelper}({groupBy.KeyReaderCode}),")
             .Line($"    {elementPaths},")
             .Line($"    {elementEntityPaths},")
-            .Line(groupBy.KeyEntityPaths.Count > 0
-                ? $"    {elementReader},"
-                : $"    {elementReader});");
-        if (groupBy.KeyEntityPaths.Count > 0)
+            .Line(named.Count > 0 ? $"    {elementReader}," : $"    {elementReader});");
+        for (var i = 0; i < named.Count; i++)
         {
-            // A key that is an entity or a complex value, read whole at its path.
-            writer.Line($"    keyEntityPaths: {Strings(groupBy.KeyEntityPaths)});");
+            writer.Line($"    {named[i]}{(i == named.Count - 1 ? ");" : ",")}");
         }
 
         if (result is null)

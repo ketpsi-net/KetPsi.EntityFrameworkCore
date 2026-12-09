@@ -1178,6 +1178,12 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("GroupComputedElementCount", [5]);
         cases.Add("GroupComputedElementCaptured", [300]);
         cases.Add("GroupColumnElementCount", [3]);
+        cases.Add("GroupComputedElementSelect", []);
+        cases.Add("GroupComputedElementSelectOrdered", [6]);
+        cases.Add("GroupCapturedElement", [3]);
+        cases.Add("GroupCapturedElement", [100]);
+        cases.Add("GroupCapturedElementFirst", [10]);
+        cases.Add("GroupComputedElementAggregates", []);
         cases.Add("GroupCapturedKeyCount", [0]);
         cases.Add("GroupCapturedKeyCount", [3]);
         cases.Add("GroupCapturedKeyAnonymous", [2]);

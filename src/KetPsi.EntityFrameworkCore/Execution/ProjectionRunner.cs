@@ -428,13 +428,29 @@ internal static class ProjectionRunner
             }
         }
 
-        var propertyNames = rows.PropertyNames.Concat(keyColumns).ToList();
+        // The value an element selector computes is selected as the database computes it, before the key's.
+        var columns = rows.PropertyNames.Where(static n => n != CollectionProjection.GroupElementName).ToList();
+        var readsElement = columns.Count != rows.PropertyNames.Count;
+        if (readsElement)
+        {
+            keyValues.Insert(0, new Infrastructure.Templates.GroupElementValueTemplate());
+        }
+
+        var propertyNames = columns.Concat(keyColumns).ToList();
         var element = new ProjectionNode(chain, propertyNames, rows.EntityPaths, values: keyValues, valueSlots: group.KeySlots);
-        var statement = SqlBuilder.BuildRows(entity, element, dialect, includes: null, filtersFor, rowLimit: null, bind);
-        var ordinals = Ordinals(element);
+        var statement = SqlBuilder.BuildRows(entity, element, dialect, includes: null, filtersFor, rowLimit: null, bind, groupElement: group);
+        var selected = Ordinals(element);
+        var firstKeyValue = propertyNames.Count + (readsElement ? 1 : 0);
         var keyOrdinals = keyPositions
-            .Select(position => position >= 0 ? ordinals[rows.PropertyNames.Count + position] : ordinals[propertyNames.Count - 1 - position])
+            .Select(position => position >= 0 ? selected[columns.Count + position] : selected[firstKeyValue - 1 - position])
             .ToArray();
+
+        // The reader's ordinals are in the order of its property names, the computed element's among them.
+        var ordinals = new int[rows.PropertyNames.Count];
+        for (int i = 0, column = 0; i < rows.PropertyNames.Count; i++)
+        {
+            ordinals[i] = rows.PropertyNames[i] == CollectionProjection.GroupElementName ? selected[propertyNames.Count] : selected[column++];
+        }
 
         // Only the rows of each group the paging keeps are read, one for First, so the others are never tracked.
         var skip = Math.Max(rows.Skip, 0);

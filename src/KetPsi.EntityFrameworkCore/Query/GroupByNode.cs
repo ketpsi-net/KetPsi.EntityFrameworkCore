@@ -19,6 +19,11 @@ namespace KetPsi.EntityFrameworkCore.Query;
 /// property at its path; <see langword="null"/> when every part is a property.
 /// </param>
 /// <param name="keySlots">The value slots of <paramref name="keyValues"/>.</param>
+/// <param name="elementValue">
+/// For an element selector that computes one value, such as <c>x.Rating * factor</c>, that value, which conditions,
+/// orderings and aggregates over the group's rows read; <see langword="null"/> otherwise.
+/// </param>
+/// <param name="elementSlots">The value slots of <paramref name="elementValue"/>.</param>
 /// <param name="keyEntityPaths">
 /// For a key that is an entity or a complex value, such as <c>x =&gt; x.Blog</c>, the path the key reader reads it at,
 /// as a projection reads an entity; the key paths are then its columns, which the groups are told apart by.
@@ -30,9 +35,17 @@ internal sealed class GroupByNode(
     IReadOnlyList<string> elementEntityPaths,
     IReadOnlyList<ValueTemplate?>? keyValues = null,
     IReadOnlyList<object?>? keySlots = null,
-    IReadOnlyList<string>? keyEntityPaths = null)
+    IReadOnlyList<string>? keyEntityPaths = null,
+    ValueTemplate? elementValue = null,
+    IReadOnlyList<object?>? elementSlots = null)
     : QueryNode(parent)
 {
+    /// <summary>The value an element selector computes, or <see langword="null"/>.</summary>
+    public ValueTemplate? ElementValue { get; } = elementValue;
+
+    /// <summary>The value slots of <see cref="ElementValue"/>.</summary>
+    public IReadOnlyList<object?> ElementSlots { get; } = elementSlots ?? [];
+
     /// <summary>The path of a key that is an entity or a complex value; empty for any other key.</summary>
     public IReadOnlyList<string> KeyEntityPaths { get; } = keyEntityPaths ?? [];
 

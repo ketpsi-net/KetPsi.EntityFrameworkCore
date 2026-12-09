@@ -28,6 +28,9 @@ internal sealed partial class ProjectionTranslator
 
     private const string Infrastructure = "global::KetPsi.EntityFrameworkCore.Infrastructure";
     private const string Templates = Infrastructure + ".Templates";
+
+    // The name the rows of a group read the value its element selector computes by, as the runtime knows it.
+    private const string GroupElementName = "<element>";
     private const string ReasonCollectionShape =
         "a projected collection is the navigation itself, or Where, OrderBy, ThenBy and one Select on it, optionally followed by ToList() or ToArray()";
     private const string ReasonCollectionOuterRow =
@@ -42,7 +45,7 @@ internal sealed partial class ProjectionTranslator
     private const string ReasonGroupRowsElement =
         "with an element selector, the rows of a group are filtered, ordered and selected by the element or its members " +
         "when it selects columns, such as GroupBy(x => x.Key, x => x.Name) or GroupBy(x => x.Key, x => new { x.Name, x.Price }), " +
-        "and filtered and ordered by the element when it computes one value without reading a variable, such as GroupBy(x => x.Key, x => x.Price * 2)";
+        "and filtered, ordered and selected by the element when it computes one value from the grouped entity's own columns, such as GroupBy(x => x.Key, x => x.Price * factor)";
     private const string ReasonCollectionSet =
         "a projected collection of an entity set first matches its keys with the queried entity's, such as db.Posts.Where(p => p.BlogId == b.Id), or is the group of a GroupJoin over a whole set";
     private const string ReasonCollectionType = "end the projected collection with ToList() or ToArray() to give it this type";
@@ -258,7 +261,15 @@ internal sealed partial class ProjectionTranslator
         var slots = new List<string>();
 
         // An element selector that computes one value, such as x => x.Price * 2, is compared as the database computes it.
-        var computedElement = elementSelector is not null && elementAliases is null ? ComputedElement(elementSelector, slots) : null;
+        // One the GroupBy sends is read as a value of the rows, which Select reads too.
+        var computedElement = group.Element.HasValue ? GroupElementTemplate
+            : elementSelector is not null && elementAliases is null ? ComputedElement(elementSelector, slots) : null;
+        var elementType = group.Element.HasValue ? ((INamedTypeSymbol)_groupParameter!.Type).TypeArguments[1] : null;
+        if (elementType is not null)
+        {
+            elementAliases = [new Alias("", GroupElementName, element, ScalarType: elementType)];
+        }
+
         string? predicate = null;
         var orderings = new List<string>();
         LambdaExpressionSyntax? selector = null;
@@ -330,6 +341,7 @@ internal sealed partial class ProjectionTranslator
         var (propertyNames, entityPaths, reader) = member is not null ? MemberElement(element, member, memberRead!)
             : selector is not null
             ? elementAliases is not null ? ProjectedElement(selector, elementAliases, selected!) : ProjectedElement(selector, element, selected!)
+            : elementType is not null ? ComputedValueElement(elementType, element, expression)
             : elementSelector is not null ? ProjectedElement(elementSelector, element, groupElement!)
             : EntityElement(element, expression);
 
@@ -703,6 +715,17 @@ internal sealed partial class ProjectionTranslator
             _isElement = true,
         };
         var code = translator.ScalarColumn(primitive, PrimitiveValue, syntax, asNullable: false);
+        return (translator._propertyPaths, [], $"static ({Reader}, {Ordinals}, {Entities}) => {code}");
+    }
+
+    // The value a group's element selector computes, read as the database computes it.
+    private (List<string> PropertyNames, List<string> EntityPaths, string Reader) ComputedValueElement(ITypeSymbol type, INamedTypeSymbol owner, SyntaxNode syntax)
+    {
+        var translator = new ProjectionTranslator(_model, [_parameter], [[new Alias("", GroupElementName, owner, ScalarType: type)]], _location, _cancellationToken)
+        {
+            _isElement = true,
+        };
+        var code = translator.ScalarColumn(type, GroupElementName, syntax, asNullable: false);
         return (translator._propertyPaths, [], $"static ({Reader}, {Ordinals}, {Entities}) => {code}");
     }
 

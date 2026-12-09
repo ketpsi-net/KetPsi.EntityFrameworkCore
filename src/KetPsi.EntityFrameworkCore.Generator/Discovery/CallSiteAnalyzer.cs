@@ -1462,6 +1462,9 @@ internal static partial class CallSiteAnalyzer
             {
                 ElementParameter = hasElementSelector && model.ElementCaptureCount > 0 ? signature.Parameters[2].Name : null,
                 KeyParameter = model.KeySlots.Count > 0 ? signature.Parameters[1].Name : null,
+                ElementValueParameter = hasElementSelector && model.ElementSlots.Any(static s => s.Contains(ProjectionTranslator.ElementCaptures + "["))
+                    ? signature.Parameters[2].Name
+                    : null,
                 Result = model.Result is { } result ? result with { CaptureParameter = signature.Parameters[signature.Parameters.Count - 1].Name } : null,
             };
 
