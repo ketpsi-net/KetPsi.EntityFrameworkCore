@@ -825,12 +825,7 @@ internal sealed partial class ProjectionTranslator
             return (null, []);
         }
 
-        // A value read through a navigation would need its join in every query that reads the element.
-        if (template.Contains("PropertyValueTemplate(\"") && PropertyThroughNavigation.IsMatch(template))
-        {
-            return (null, []);
-        }
-
+        // A value read through a navigation joins it in every statement that reads the element.
         var writer = new CapturedValueWriter(model, parameters[0], cancellationToken);
         for (var i = 0; i < slots.Count; i++)
         {
@@ -840,8 +835,6 @@ internal sealed partial class ProjectionTranslator
         return (template, slots);
     }
 
-    private static readonly System.Text.RegularExpressions.Regex PropertyThroughNavigation =
-        new("PropertyValueTemplate\\(\"[^\"]*\\.", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static GroupElement ElementOf(LambdaExpressionSyntax lambda, INamedTypeSymbol entity, SemanticModel model, CancellationToken cancellationToken)
     {

@@ -203,6 +203,20 @@ public static partial class Queries
     public static object GroupCapturedElementFirst(DiffDb db, int offset)
         => db.Blogs.GroupBy(b => b.IsActive, b => b.Rating + offset).Select(g => new { g.Key, Top = g.OrderByDescending(v => v).First(), All = g.ToList() }).OrderBy(x => x.Key).ToList();
 
+    // An element selector that reads a variable through a navigation: the navigation is joined wherever the element is read.
+    public static object GroupCapturedNavigationElement(DiffDb db, int factor)
+        => db.Posts.GroupBy(p => p.BlogId, p => p.Blog.Rating * factor)
+            .Select(g => new { g.Key, C = g.Count(v => v > 6), L = g.Where(v => v > 6).OrderBy(v => v).ToList(), S = g.Sum(), M = g.Max() })
+            .OrderBy(x => x.Key).ToList();
+
+    public static object GroupCapturedNavigationElementFirst(DiffDb db, string suffix)
+        => db.Posts.GroupBy(p => p.Blog.Status, p => p.Blog.Name + suffix).Select(g => new { g.Key, First = g.OrderBy(v => v).First(), All = g.Select(v => v.Length).ToList() })
+            .OrderBy(x => x.Key).ToList();
+
+    public static object GroupCapturedOptionalNavigationElement(DiffDb db, int offset)
+        => db.Blogs.GroupBy(b => b.IsActive, b => b.Author!.Id + offset).Select(g => new { g.Key, Ids = g.OrderBy(v => v).ToList(), C = g.Count(v => v > offset + 1) })
+            .OrderBy(x => x.Key).ToList();
+
     public static object GroupComputedElementAggregates(DiffDb db)
         => db.Blogs.GroupBy(b => b.Status, b => (b.Views ?? 0) + b.Rating).Select(g => new { g.Key, S = g.Sum(), A = g.Average(), Lo = g.Min(v => v) }).OrderBy(x => x.Key).ToList();
 

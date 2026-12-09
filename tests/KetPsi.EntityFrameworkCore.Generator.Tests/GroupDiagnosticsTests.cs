@@ -77,7 +77,6 @@ public sealed class GroupDiagnosticsTests
     [InlineData("var r = db.Blogs.GroupBy(b => b.Author).Select(g => new { g.Key, C = g.Count() }).ToList();", "KP2011", "g.Key")]
     [InlineData("var r = db.Blogs.GroupBy(b => ValueTuple.Create(b.Status, b.Rating)).Select(g => g.Count()).ToList();", "KP2010", "ValueTuple.Create(b.Status, b.Rating)")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Status).Select(g => g.Last()).ToList();", "KP2009", "g.Last()")]
-    [InlineData("var f = 2; var r = db.Posts.GroupBy(p => p.BlogId, p => p.Blog.Rating * f).Select(g => new { g.Key, Items = g.Where(v => v > 1).ToList() }).ToList();", "KP2009", "g.Where(v => v > 1)")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Status).Select(g => new { g.Key, Items = g.Take(2).Skip(1).ToList() }).ToList();", "KP2009", "g.Take(2).Skip(1)")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Status).Select(g => g).ToList();", "KP2011", "g")]
     [InlineData("var r = db.Blogs.GroupBy(b => b.Status, b => new { b.Rating, b.Name }).Select(g => g.Count(r => r.Rating > 1)).ToList();", "KP2011", "g.Count(r => r.Rating > 1)")]
