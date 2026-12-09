@@ -114,6 +114,15 @@ public static partial class Queries
     public static object GroupComputedElementCaptured(DiffDb db, int factor)
         => db.Posts.GroupBy(p => p.BlogId, p => p.Id * 3).Select(g => new { g.Key, Ids = g.Where(v => v > factor).OrderByDescending(v => v).ToList() }).OrderBy(x => x.Key).ToList();
 
+    public static object GroupCapturedKeyCount(DiffDb db, int offset)
+        => db.Blogs.GroupBy(b => b.Rating + offset).Select(g => new { g.Key, Below = g.Count(b => b.Rating + 2 < g.Key), Same = g.Count(b => b.Rating + offset == g.Key) }).OrderBy(x => x.Key).ToList();
+
+    public static object GroupCapturedKeyAnonymous(DiffDb db, int size)
+        => db.Blogs.GroupBy(b => new { b.IsActive, Band = b.Rating / size }).Select(g => new { g.Key.IsActive, g.Key.Band, Above = g.Count(b => b.Rating > g.Key.Band), Total = g.Count() }).OrderBy(x => x.IsActive).ThenBy(x => x.Band).ToList();
+
+    public static object GroupCapturedKeyDerived(DiffDb db, int offset)
+        => db.Blogs.GroupBy(b => b.Posts.Count() + offset).Select(g => new { g.Key, Rated = g.Count(b => b.Rating < g.Key) }).OrderBy(x => x.Key).ToList();
+
     public static object GroupColumnElementCount(DiffDb db, int limit)
         => db.Blogs.GroupBy(b => b.Status, b => b.Rating).Select(g => new { g.Key, High = g.Count(r => r > limit), Low = g.Where(r => r <= limit).Count() }).OrderBy(x => x.Key).ToList();
 }

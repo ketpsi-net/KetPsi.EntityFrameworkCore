@@ -568,7 +568,8 @@ var stats = await db.Posts
 - Group values: `g.Key` and its members, `g.Count()`, `g.LongCount()`, `g.Count(predicate)` and
   `g.Where(predicate).Count()` (`COUNT(CASE WHEN ...)`, whose predicate can read through references and compare with
   the key, computed keys too (`GroupBy(b => b.Rating % 3)` then `g.Count(b => b.Rating - 1 == g.Key)`, the key's
-  expression computed for the row), unless the key captures a variable: `g.Count(p => p.Blog.IsActive)`,
+  expression computed for the row, or one that reads a variable, `GroupBy(b => b.Rating + offset)`, written as it is
+  grouped by): `g.Count(p => p.Blog.IsActive)`,
   `g.Count(p => p.Id > g.Key * 100)`), `g.Sum/Average/Min/Max(x => x.Property)` and of a value
   computed from the element (`g.Sum(x => x.Price * x.Quantity)`, `g.Max(x => x.Name.Length)`) or read through its
   references (`g.Max(p => p.Blog.Rating)`, joined with `LEFT JOIN` so the group keeps rows without one, as EF Core's
@@ -611,8 +612,7 @@ var stats = await db.Posts
   `g.First().Blog.Name`, is read as that column alone, as EF Core reads it: the entity is neither loaded nor tracked.
   When the row isn't there (`FirstOrDefault` after a `Where`), a reference-type or nullable member is null, and a
   non-nullable value-type member throws what `Nullable<T>.Value` throws, as EF Core does.
-- Not supported yet (KP2011): a count predicate that compares with a computed key that captures a variable
-  (`GroupBy(b => b.Rating + offset)`). Operators other than the ones above on the groups are KP1008.
+- Operators other than the ones above on the groups are KP1008.
 
 ## Tracking
 

@@ -9,6 +9,8 @@ internal sealed record BoundPropertyValue(BoundProperty Property) : BoundValue;
 
 internal sealed record BoundSlotValue(int ValueIndex) : BoundValue;
 
+internal sealed record BoundGroupKeyValue(int KeyIndex) : BoundValue;
+
 internal sealed record BoundBinaryValue(ValueOperator Operator, BoundValue Left, BoundValue Right) : BoundValue;
 
 internal sealed record BoundUnaryValue(UnaryValueOperator Operator, BoundValue Operand) : BoundValue;

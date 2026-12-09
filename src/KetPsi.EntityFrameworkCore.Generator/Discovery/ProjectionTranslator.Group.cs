@@ -1247,7 +1247,9 @@ internal sealed partial class ProjectionTranslator
                 { IsComputed: false } key =>
                     $"new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.PropertyValueTemplate(\"{string.Join(".", key.Path.Select(static p => p.Name))}\")",
                 { InPredicate: { } translate } => translate(_predicateValues),
-                _ => null,
+
+                // One that reads a variable is written as the query groups by it, whose parameters the GroupBy sent.
+                _ => $"new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.GroupKeyValueTemplate({part})",
             }
             : null;
     }

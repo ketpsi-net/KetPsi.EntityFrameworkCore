@@ -1085,7 +1085,7 @@ internal sealed class SqlBuilder
     private static ValueTemplate Renamed(ValueTemplate template, Func<string, int, string> rename, int depth) => template switch
     {
         PropertyValueTemplate property => new PropertyValueTemplate(rename(property.PropertyName, depth)),
-        SlotValueTemplate => template,
+        SlotValueTemplate or GroupKeyValueTemplate => template,
         BinaryValueTemplate binary => new BinaryValueTemplate(binary.Operator, Renamed(binary.Left, rename, depth), Renamed(binary.Right, rename, depth)),
         UnaryValueTemplate unary => new UnaryValueTemplate(unary.Operator, Renamed(unary.Operand, rename, depth)),
         ConvertValueTemplate convert => new ConvertValueTemplate(Renamed(convert.Operand, rename, depth), convert.Type),
@@ -2013,7 +2013,7 @@ internal sealed class SqlBuilder
     private static IEnumerable<string> ValueNames(ValueTemplate template) => template switch
     {
         PropertyValueTemplate property => [property.PropertyName],
-        SlotValueTemplate => [],
+        SlotValueTemplate or GroupKeyValueTemplate => [],
         BinaryValueTemplate binary => ValueNames(binary.Left).Concat(ValueNames(binary.Right)),
         UnaryValueTemplate unary => ValueNames(unary.Operand),
         ConvertValueTemplate convert => ValueNames(convert.Operand),
@@ -3437,6 +3437,14 @@ internal sealed class SqlBuilder
 
                 var sql = _dialect.JsonElementValue(column(element.Container), element.Prefix, index.Sql, element.Suffix, element.StoreType);
                 return new SqlValue(sql, IsNullable: true, Underlying(element.ClrType), ReadsRow: true);
+            }
+
+            case BoundGroupKeyValue groupKey:
+            {
+                // The key as the query groups by it, with the parameters of the variables it read.
+                var keys = State.Keys ?? throw new UnreachableException("Group keys are read after GroupBy.");
+                var key = keys[groupKey.KeyIndex];
+                return new SqlValue(key.Column.Sql, key.Value.IsNullable, Underlying(key.Value.ClrType), ReadsRow: true);
             }
 
             case BoundCountValue count:
