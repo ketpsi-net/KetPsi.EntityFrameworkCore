@@ -374,10 +374,15 @@ internal static class InterceptorEmitter
         }
         else if (projection.Values.Count > 0)
         {
-            // The values the database computes, and the slots they read.
+            // The values the database computes, the slots they read, and what each member reads, by which a set
+            // operation matches the members of its two sides.
             writer
                 .Line($"    new {ValueTemplate}[] {{ {string.Join(", ", projection.Values)} }},")
                 .Line($"    {Slots(projection.ValueSlots)},");
+            if (projection.Members.Count > 0)
+            {
+                writer.Line($"    {Strings(projection.Members)},");
+            }
         }
 
         writer

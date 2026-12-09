@@ -197,6 +197,23 @@ public static partial class Queries
         => db.Blogs.Select(b => new { b.Name, Key = b.Id + offset }).Join(db.Posts, x => x.Key, p => p.BlogId, (x, p) => new { x.Name, p.Title })
             .OrderBy(x => x.Title).ToList();
 
+    // A set operation of projections that compute values: matched by member, then read by the operators after it.
+    public static List<int> ConcatComputedThenWhere(DiffDb db, int min)
+        => db.Blogs.Select(b => b.Rating * 2).Concat(db.Posts.Select(p => p.BlogId)).Where(x => x > min).OrderBy(x => x).ToList();
+
+    public static object UnionComputedMembers(DiffDb db, int offset)
+        => db.Blogs.Select(b => new { b.Id, Label = b.Name.ToUpper() })
+            .Union(db.Posts.Select(p => new { Id = p.BlogId + offset, Label = p.Title }))
+            .Where(x => x.Label.StartsWith("B") || x.Id > offset).OrderBy(x => x.Id).ThenBy(x => x.Label).ToList();
+
+    public static object ConcatComputedEachSide(DiffDb db)
+        => db.Blogs.Select(b => new { Name = b.Name, Score = b.Rating * 10, b.Id })
+            .Concat(db.Posts.Select(p => new { Name = p.Title.ToLower(), Score = p.Id, Id = p.BlogId * 100 }))
+            .Where(x => x.Score > 15).OrderBy(x => x.Score).ThenBy(x => x.Name).ToList();
+
+    public static int IntersectComputedCount(DiffDb db)
+        => db.Blogs.Select(b => new { b.Id, Twice = b.Rating * 2 }).Intersect(db.Blogs.Select(b => new { Id = b.Id, Twice = b.Rating + b.Rating })).Count();
+
     public static bool UnionNamesAny(DiffDb db, string name) => db.Blogs.Select(b => b.Name).Union(db.Posts.Select(p => p.Title)).Any(n => n == name);
 
     public static List<TicketId> UnionConvertedValues(DiffDb db, List<TicketId> ids) => db.Tickets.Select(t => t.Id).Union(ids).ToList();

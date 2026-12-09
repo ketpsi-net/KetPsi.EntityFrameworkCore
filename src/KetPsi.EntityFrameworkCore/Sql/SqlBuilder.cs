@@ -590,7 +590,8 @@ internal sealed class SqlBuilder
                 EnsureEntityRows();
                 WrapIf(State.Distinct);
                 State.Pending = new Projection(
-                    projection.Columns, projection.EntityPaths, projection.Values, projection.ValueSlots, projection.Collections.Count > 0);
+                    projection.Columns, projection.EntityPaths, projection.Values, projection.ValueSlots, projection.Collections.Count > 0,
+                    Members: projection.Members);
 
                 // The operators after it read its computed values as =0, =1, ...; a Select over its members computes
                 // none of its own, so they stay readable through it.
@@ -727,7 +728,7 @@ internal sealed class SqlBuilder
     /// </summary>
     private void ApplySetOperation(SetOperationNode set)
     {
-        var left = RenderSetOperand(out var paths);
+        var left = RenderSetOperand(out var paths, alignTo: null, out var slots);
         if (set.Other is null)
         {
             CombineWithValues(set, left);
@@ -740,7 +741,11 @@ internal sealed class SqlBuilder
         var otherEntity = otherType == _entity.ClrType ? _entity : Bind(otherType);
         var other = new SqlBuilder(this, otherEntity, _filtersFor(otherEntity));
         other.ApplyChain(set.Other);
-        var right = other.RenderSetOperand();
+
+        // Matched by member when either side computes a value next to other members; by position otherwise.
+        var computes = left.Columns is not null && (paths?.Any(static p => p.Path[0] == ProjectedValuePrefix) == true
+            || other.State.Pending is { Values.Count: > 0 });
+        var right = other.RenderSetOperand(out _, computes ? slots : null, out _);
         if (left.Columns is null != right.Columns is null || left.Selected.Count != right.Selected.Count
             || left.Columns is null && otherEntity.ClrType != _entity.ClrType)
         {
@@ -808,12 +813,53 @@ internal sealed class SqlBuilder
         return (key.Column, key.Value with { Name = path, ColumnName = path });
     }
 
+    // The position each member of a projection is selected at: the column it reads or the value it computes, from the
+    // members the generator names; for a projection of columns alone, the order of its columns, which is its members'.
+    private static IReadOnlyList<int>? MemberSlots(Projection? projection)
+    {
+        if (projection is null)
+        {
+            return null;
+        }
+
+        if (projection.Members is not { } members)
+        {
+            return projection.Values.Count == 0 ? [.. Enumerable.Range(0, projection.Columns.Count)]
+                : projection.Columns.Count == 0 && projection.Values.Count == 1 ? [0]
+                : null;
+        }
+
+        var slots = new int[members.Count];
+        for (var i = 0; i < members.Count; i++)
+        {
+            var member = members[i];
+            if (member.Length > 1 && member[0] == ProjectedValuePrefix
+                && int.TryParse(member.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value < projection.Values.Count)
+            {
+                slots[i] = projection.Columns.Count + value;
+            }
+            else if (IndexOf(projection.Columns, member) is >= 0 and var column)
+            {
+                slots[i] = column;
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        return slots;
+    }
+
     /// <summary>What starts the name of a projection's computed value, <c>=0</c>, as the generator writes it.</summary>
     internal const char ProjectedValuePrefix = '=';
 
     private sealed record ProjectedValues(SelectState State, IReadOnlyList<ValueTemplate> Values, IReadOnlyList<object?> Slots);
 
     private ProjectedValues? _projected;
+
+    // What the values of the projection selected last are read as, by the operators after a set operation of it.
+    private IReadOnlyList<BoundProperty> _materializedValues = [];
 
     private sealed record CombinedRows(SelectState State, IReadOnlyList<(string Path, BoundProperty Property)> Paths, IReadOnlyList<SqlColumn> Columns);
 
@@ -896,32 +942,68 @@ internal sealed class SqlBuilder
     /// and values SQL computes, so the operands' columns line up.
     /// </summary>
     private (string Sql, List<SqlColumn> Selected, IReadOnlyList<string> Names, IReadOnlyList<SqlColumn>? Columns) RenderSetOperand()
-        => RenderSetOperand(out _);
+        => RenderSetOperand(out _, alignTo: null, out _);
 
     /// <summary>
     /// <see cref="RenderSetOperand()"/>, with the property each projected column reads, as the operators after the set
     /// operation name it; null for the entity's rows or a computed value.
     /// </summary>
+    /// <remarks>
+    /// The columns of a projection are selected first and the values it computes after them, so two projections whose
+    /// members are columns on one side and computed on the other are matched by member: <paramref name="slots"/> is the
+    /// position each member is selected at, and <paramref name="alignTo"/>, the other operand's, puts this one's in its
+    /// order.
+    /// </remarks>
     private (string Sql, List<SqlColumn> Selected, IReadOnlyList<string> Names, IReadOnlyList<SqlColumn>? Columns) RenderSetOperand(
-        out IReadOnlyList<(string Path, BoundProperty Property)>? paths)
+        out IReadOnlyList<(string Path, BoundProperty Property)>? paths, IReadOnlyList<int>? alignTo, out IReadOnlyList<int>? slots)
     {
-        paths = State.Pending is { Values.Count: 0, Columns.Count: > 0 } projected
-            ? [.. projected.Columns.Select(p => (p, ResolvePath(p).Property))]
-            : _combined is { } previous && ReferenceEquals(State, previous.State) && State.Pending is null ? previous.Paths : null;
-
-        if (State.Keys is not null || State.Pending is { } pending
-            && (pending.EntityPaths.Count > 0 || pending.HasCollections || pending.KeyColumns is not null
-                || pending.Values.Count > 0 && pending.Columns.Count + pending.Values.Count > 1))
+        var projected = State.Pending;
+        if (State.Keys is not null || projected is { } pending
+            && (pending.EntityPaths.Count > 0 || pending.HasCollections || pending.KeyColumns is not null))
         {
             throw new NotSupportedException(ExceptionMessages.SetOperationShapes);
         }
 
+        slots = MemberSlots(projected);
+        if (projected is { Values.Count: > 0 } && projected.Columns.Count + projected.Values.Count > 1 && slots is null
+            || alignTo is not null && (slots is null || slots.Count != alignTo.Count))
+        {
+            throw new NotSupportedException(ExceptionMessages.SetOperationShapes);
+        }
+
+        var columnPaths = projected is { Columns.Count: > 0 } ? projected.Columns.Select(p => (p, ResolvePath(p).Property)).ToList() : [];
+        var previousPaths = _combined is { } previous && ReferenceEquals(State, previous.State) && projected is null ? previous.Paths : null;
         WrapIf(State.HasPaging);
         Materialize();
+        paths = projected is { Columns.Count: > 0 } or { Values.Count: > 0 }
+            ? [.. columnPaths, .. _materializedValues.Select((p, i) => (ProjectedValuePrefix + i.ToString(CultureInfo.InvariantCulture), p))]
+            : previousPaths;
         var state = State;
         List<SqlColumn> selected = state.Columns is { } columns
             ? [.. columns]
             : [.. RootProperties(null).Select(p => RootColumn(p, state.Alias))];
+        if (alignTo is not null)
+        {
+            // The other operand's member at each of its positions, read from where this one selects it.
+            var aligned = new SqlColumn?[alignTo.Max() + 1];
+            for (var member = 0; member < alignTo.Count; member++)
+            {
+                var column = selected[slots![member]];
+                if (aligned[alignTo[member]] is { } taken && taken != column)
+                {
+                    throw new NotSupportedException(ExceptionMessages.SetOperationShapes);
+                }
+
+                aligned[alignTo[member]] = column;
+            }
+
+            if (aligned.Any(static c => c is null))
+            {
+                throw new NotSupportedException(ExceptionMessages.SetOperationShapes);
+            }
+
+            selected = [.. aligned.Select(static c => c!.Value)];
+        }
         var names = UniqueNames(selected);
         var selectList = string.Join(
             ", ", selected.Select((c, i) => names[i] == c.Name && !c.IsComputed ? c.Sql : c.Sql + " AS " + _dialect.QuoteIdentifier(names[i])));
@@ -1296,15 +1378,21 @@ internal sealed class SqlBuilder
     // Server allows; EF Core selects it in a derived table first, which groups the same rows.
     private GroupKey ComputedKey(ValueTemplate template, IReadOnlyList<object?> values)
     {
-        // A value of a converted column is read, and compared, through its converter.
         var value = RenderEntityValue(template, values);
+        return new GroupKey(Computed(value.Sql) with { Converted = value.Converted }, ComputedProperty(value));
+    }
+
+    // What a computed value is read and compared as: through its converter when it is a converted column's, else typed
+    // as a parameter compared with it is.
+    private static BoundProperty ComputedProperty(SqlValue value)
+    {
         if (value.Converted is { } converted)
         {
-            return new GroupKey(Computed(value.Sql) with { Converted = converted }, converted with { IsNullable = value.IsNullable || value.IsNull });
+            return converted with { IsNullable = value.IsNullable || value.IsNull };
         }
 
         var type = value.ClrType ?? typeof(object);
-        return new GroupKey(Computed(value.Sql), new BoundProperty(GroupValueName, GroupValueName, StoreTypeOf(type), value.IsNullable || value.IsNull, type, IsShadow: false));
+        return new BoundProperty(GroupValueName, GroupValueName, StoreTypeOf(type), value.IsNullable || value.IsNull, type, IsShadow: false);
     }
 
     // The SQL Server type of a computed value, as a parameter compared with it is typed.
@@ -2002,10 +2090,15 @@ internal sealed class SqlBuilder
         }
 
         // Values computed in SQL, such as a count of a collection, come next; the entities' columns follow them.
+        var valueProperties = new List<BoundProperty>(projection.Values.Count);
         foreach (var value in projection.Values)
         {
-            columns.Add(Computed(RenderEntityValue(value, projection.ValueSlots).Sql));
+            var rendered = RenderEntityValue(value, projection.ValueSlots);
+            columns.Add(Computed(rendered.Sql));
+            valueProperties.Add(ComputedProperty(rendered));
         }
+
+        _materializedValues = valueProperties;
 
         var offsets = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var path in projection.EntityPaths)
@@ -4117,7 +4210,8 @@ internal sealed class SqlBuilder
         IReadOnlyList<ValueTemplate> Values,
         IReadOnlyList<object?> ValueSlots,
         bool HasCollections = false,
-        IReadOnlyList<SqlColumn>? KeyColumns = null);
+        IReadOnlyList<SqlColumn>? KeyColumns = null,
+        IReadOnlyList<string>? Members = null);
 
     /// <summary>A table a navigation path reaches, and whether it has a row for every row of the query.</summary>
     private sealed record JoinTarget(string Alias, BoundEntity Entity, bool AlwaysExists);

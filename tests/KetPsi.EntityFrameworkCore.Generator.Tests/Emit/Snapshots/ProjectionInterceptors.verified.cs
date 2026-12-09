@@ -64,6 +64,7 @@ namespace KetPsi.EntityFrameworkCore.Generated
                 global::System.Array.Empty<string>(),
                 new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.ValueTemplate[] { new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.FunctionValueTemplate(global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.ValueFunction.ToUpper, new global::KetPsi.EntityFrameworkCore.Infrastructure.Templates.PropertyValueTemplate("Name")) },
                 global::System.Array.Empty<object?>(),
+                new string[] { "=0" },
                 Reader(static (reader, ordinals, entities) => (reader.IsDBNull(ordinals[0]) ? null! : reader.GetString(ordinals[0]))));
         }
 

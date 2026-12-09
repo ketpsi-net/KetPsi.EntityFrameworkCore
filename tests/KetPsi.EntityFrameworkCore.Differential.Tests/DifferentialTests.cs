@@ -1184,6 +1184,10 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("ComputedThenAny", ["?"]);
         cases.Add("ComputedThenFirst", [4]);
         cases.Add("ComputedThenJoin", [1]);
+        cases.Add("ConcatComputedThenWhere", [4]);
+        cases.Add("UnionComputedMembers", [2]);
+        cases.Add("ConcatComputedEachSide", []);
+        cases.Add("IntersectComputedCount", []);
         cases.Add("UpdateGadgetsFromComputedMember", [2]);
         cases.Add("UnionTwiceThenWhere", [3]);
         cases.Add("UnionNavigationThenWhere", []);

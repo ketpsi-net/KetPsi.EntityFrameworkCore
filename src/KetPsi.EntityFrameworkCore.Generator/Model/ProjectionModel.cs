@@ -39,6 +39,10 @@ namespace KetPsi.EntityFrameworkCore.Generator.Model;
 /// C# that constructs each collection the projection selects, a <c>CollectionProjection</c>; with any, the reader returns
 /// what builds the result once they are loaded.
 /// </param>
+/// <param name="Members">
+/// With <paramref name="Values"/>, what each member reads, in order: a property path or <c>=0</c>, <c>=1</c>, ... for a
+/// value; empty when one reads anything else.
+/// </param>
 internal sealed record ProjectionModel(
     EquatableArray<string> PropertyPaths,
     EquatableArray<string> EntityPaths,
@@ -51,7 +55,8 @@ internal sealed record ProjectionModel(
     EquatableArray<GroupMember> GroupMembers = default,
     EquatableArray<string> Values = default,
     EquatableArray<string> ValueSlots = default,
-    EquatableArray<string> Collections = default)
+    EquatableArray<string> Collections = default,
+    EquatableArray<string> Members = default)
 {
     /// <summary>Whether the projection is of groups.</summary>
     public bool IsGrouped => GroupValues.Count > 0;

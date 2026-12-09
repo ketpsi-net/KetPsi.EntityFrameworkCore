@@ -119,11 +119,13 @@ var page = await db.Blogs
   query, such as `db.Posts.Select(p => p.Title)`, or after a `Select` of one value a collection of values in memory
   (`db.Blogs.Select(b => b.Id).Concat(ids)`), sent as parameters, as EF Core sends a parameter collection. A list of
   entities and a comparer overload are KP1006, as EF Core can't translate them either. After a set operation on a
-  projection of columns, `Where`, orderings, `Select` and the predicate terminals read its members, as its derived
-  table's columns (`Select(b => b.Name).Union(...).Where(n => n.StartsWith("B")).OrderBy(n => n)`); after paging
-  (`Skip`, `Take`, `Distinct`) only aggregates and terminals follow (KP1007). Both sides
-  must select the same columns: one entity type, or projections of members read from columns and computed values, matched
-  by position; a projection of an entity or of a collection throws `NotSupportedException`. `IgnoreQueryFilters()` on
+  projection, `Where`, orderings, `Select` and the predicate terminals read its members, columns and values computed
+  in SQL alike, as its derived table's columns (`Select(b => b.Name).Union(...).Where(n => n.StartsWith("B"))`,
+  `Select(b => b.Rating * 2).Concat(...).Where(x => x > 4)`); after paging (`Skip`, `Take`, `Distinct`) only
+  aggregates and terminals follow (KP1007). Both sides must select the same columns: one entity type, or projections
+  of members read from columns and computed in SQL, matched by member, so a member can be a column on one side and
+  computed on the other (`new { b.Id, Label = b.Name.ToUpper() }` with `new { Id = p.BlogId + 1, Label = p.Title }`);
+  a projection of an entity, of a collection, or of a member computed in C# throws `NotSupportedException`. `IgnoreQueryFilters()` on
   either side applies to both, as in EF Core.
 - Aggregates: `Sum`, `Average`, `Min`, `Max` and their `Async` versions, with a selector that reads one property
   (`Sum(o => o.Total)`, `Max(p => p.Blog.Name)`) or after a `Select` of one property (`Select(o => o.Total).Sum()`).

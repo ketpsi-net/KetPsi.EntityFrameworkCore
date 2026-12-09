@@ -173,7 +173,10 @@ internal sealed partial class ProjectionTranslator
                     translator.CaptureCount,
                     Values: translator._values.ToEquatableArray(),
                     ValueSlots: translator._valueSlots.Select(translator.ResolveCaptures).ToEquatableArray(),
-                    Collections: translator._collections.Select(translator.ResolveCaptures).ToEquatableArray()),
+                    Collections: translator._collections.Select(translator.ResolveCaptures).ToEquatableArray(),
+                    Members: translator._values.Count > 0 && translator._collections.Count == 0 && translator.MembersOf(operation) is { } members
+                        ? members.ToEquatableArray()
+                        : default),
                 translator.AliasesOf(operation, memberPath: ""),
                 null);
         }
@@ -181,6 +184,60 @@ internal sealed partial class ProjectionTranslator
         {
             return (null, null, exception.Diagnostic);
         }
+    }
+
+    /// <summary>
+    /// What each member of a projection that computes values reads, in order: the property path of its column, or
+    /// <c>=0</c>, <c>=1</c>, ... for a value it computes in SQL, which a set operation matches with the other side's
+    /// members by; null when one reads anything else.
+    /// </summary>
+    private List<string>? MembersOf(IOperation value)
+    {
+        while (value is IConversionOperation { IsImplicit: true } conversion)
+        {
+            value = conversion.Operand;
+        }
+
+        IReadOnlyList<IOperation>? initializers = value switch
+        {
+            IAnonymousObjectCreationOperation anonymous => anonymous.Initializers,
+            IObjectCreationOperation { Initializer: { } initializer } => initializer.Initializers,
+            _ => null,
+        };
+
+        if (initializers is null)
+        {
+            return MemberOf(value) is { } single ? [single] : null;
+        }
+
+        var members = new List<string>();
+        foreach (var initializer in initializers)
+        {
+            if (initializer is not ISimpleAssignmentOperation { Value: var member } || MemberOf(member) is not { } name)
+            {
+                return null;
+            }
+
+            members.Add(name);
+        }
+
+        return members;
+    }
+
+    private string? MemberOf(IOperation value)
+    {
+        while (value is IConversionOperation { IsImplicit: true } conversion)
+        {
+            value = conversion.Operand;
+        }
+
+        if (value.Syntax is ExpressionSyntax computed && _valueIndexes.TryGetValue(computed, out var index))
+        {
+            return ProjectedValuePrefix + index.ToString(CultureInfo.InvariantCulture);
+        }
+
+        var aliases = AliasesOf(value, memberPath: "");
+        return aliases.Count == 1 && !aliases[0].IsEntity && !aliases[0].IsGroup && _propertyPaths.Contains(aliases[0].Path) ? aliases[0].Path : null;
     }
 
     /// <summary>

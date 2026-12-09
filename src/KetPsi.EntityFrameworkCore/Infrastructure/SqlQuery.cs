@@ -434,6 +434,28 @@ public static class SqlQuery
         object?[] slotValues,
         ProjectionReader<TResult> reader)
         where TSource : class
+        => Select(source, propertyNames, entityPaths, values, slotValues, members: null, reader);
+
+    /// <inheritdoc cref="Select{TSource, TResult}(IQueryable{TSource}, IReadOnlyList{string}, IReadOnlyList{string}, IReadOnlyList{ValueTemplate}, object?[], ProjectionReader{TResult})"/>
+    /// <param name="source">The entity query.</param>
+    /// <param name="propertyNames">The property paths the reader reads, in the order of its ordinals.</param>
+    /// <param name="entityPaths">The navigation paths of the entities the reader uses, in the order of its entities.</param>
+    /// <param name="values">The computed values the reader reads after the properties, in order.</param>
+    /// <param name="slotValues">The value slots of <paramref name="values"/>.</param>
+    /// <param name="members">
+    /// What each member of the projection reads, in order: a path of <paramref name="propertyNames"/>, or <c>=0</c>,
+    /// <c>=1</c>, ... for a value, so a set operation matches it with the other side's by member.
+    /// </param>
+    /// <param name="reader">The generated reader: the <c>Select</c> lambda's body over the row's columns, values and entities.</param>
+    public static IQueryable<TResult> Select<[DynamicallyAccessedMembers(EntityMembers.Required)] TSource, TResult>(
+        IQueryable<TSource> source,
+        IReadOnlyList<string> propertyNames,
+        IReadOnlyList<string> entityPaths,
+        IReadOnlyList<ValueTemplate> values,
+        object?[] slotValues,
+        IReadOnlyList<string>? members,
+        ProjectionReader<TResult> reader)
+        where TSource : class
     {
         ArgumentNullException.ThrowIfNull(propertyNames);
         ArgumentNullException.ThrowIfNull(entityPaths);
@@ -446,7 +468,7 @@ public static class SqlQuery
         }
 
         var query = ToSqlQueryable(source);
-        var projection = new ProjectionNode(query.Tail, propertyNames, entityPaths, values: values, valueSlots: slotValues);
+        var projection = new ProjectionNode(query.Tail, propertyNames, entityPaths, values: values, valueSlots: slotValues, members: members);
         return new ProjectedQueryable<TResult>(query.Context, projection, reader);
     }
 
