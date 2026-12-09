@@ -181,6 +181,8 @@ entity is read, a projected one too, unless the query calls `IgnoreAutoIncludes(
 navigations (`p.Blog.Owner.Name`, joined like an included reference) and entities (`p`, `p.Blog`). Projected entities
 are tracked, identity-resolved and given the includes below them, as in EF Core. A value through a missing optional
 navigation is null, and a non-nullable value type there throws as it does in EF Core unless it is cast to nullable.
+The null-forgiving operator (`c => c.Note!`) only silences the compiler, here and in every other lambda: the
+expression under it is translated as it is, as EF Core does.
 Computed members are computed in SQL when they can be translated, as EF Core computes them (`p.Title.ToUpper()`,
 `p.Created.Year`, `Math.Round(p.Price, 2)`), and otherwise in C# on the values read, as EF Core evaluates the rest of a
 final projection on the client; captured values are read each time the query runs. After `Select`, `Skip`, `Take`, `Distinct`, aggregates and terminals are allowed, and

@@ -23,13 +23,13 @@ internal static class KeySelectorTranslator
 
         if (parameterSyntax is not null
             && model.GetDeclaredSymbol(parameterSyntax, cancellationToken) is { } parameter
-            && lambda.Body is ExpressionSyntax body
+            && lambda.BodyExpression() is { } body
             && PathOf(body, parameter, model, cancellationToken) is { } path)
         {
             return (path, null);
         }
 
-        var node = lambda.Body as ExpressionSyntax ?? (SyntaxNode)lambda;
+        var node = lambda.BodyExpression() ?? (SyntaxNode)lambda;
         return (null, DiagnosticInfo.Create(DiagnosticDescriptors.OrderKeyNotSupported, LocationInfo.From(node.GetLocation()), node.ToString()));
     }
 

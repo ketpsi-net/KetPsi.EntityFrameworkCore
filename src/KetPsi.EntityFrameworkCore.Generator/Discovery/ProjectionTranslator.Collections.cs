@@ -403,7 +403,7 @@ internal sealed partial class ProjectionTranslator
     // translated, or selects an object.
     private string? ComputedElement(LambdaExpressionSyntax elementSelector, List<string> slots)
     {
-        if (ParameterOf(elementSelector) is not { } parameter || elementSelector.Body is not ExpressionSyntax body
+        if (ParameterOf(elementSelector) is not { } parameter || elementSelector.BodyExpression() is not { } body
             || _model.GetTypeInfo(body, _cancellationToken).Type is not { } type || !EntityShapeBuilder.IsReadableScalar(type)
             || CapturesVariables(elementSelector, parameter))
         {
@@ -493,7 +493,7 @@ internal sealed partial class ProjectionTranslator
         }
 
         var groupElement = _group!.Element;
-        var operation = lambda.Body is ExpressionSyntax body ? _model.GetOperation(body, _cancellationToken) : null;
+        var operation = lambda.BodyExpression() is { } body ? _model.GetOperation(body, _cancellationToken) : null;
         var path = operation switch
         {
             IParameterReferenceOperation => groupElement.Path,
@@ -554,7 +554,7 @@ internal sealed partial class ProjectionTranslator
 
         // The first Where matches the set's keys with the row's; the operators after it read only the rows.
         if (calls.Count == 0 || calls[0].TargetMethod.Name != "Where" || calls[0].Arguments.Length != 2 || LambdaOf(calls[0].Arguments[1].Value) is not { } where
-            || where.Body is not ExpressionSyntax body || _model.GetOperation(body, _cancellationToken) is not { } condition
+            || where.BodyExpression() is not { } body || _model.GetOperation(body, _cancellationToken) is not { } condition
             || ParameterOf(where) is not { } row)
         {
             throw Fail(expression, ReasonCollectionSet);
@@ -705,7 +705,7 @@ internal sealed partial class ProjectionTranslator
 
     // An element of a primitive collection ordered by itself, s => s: its value.
     private string? PrimitiveOrdering(LambdaExpressionSyntax lambda)
-        => lambda.Body is ExpressionSyntax body && _model.GetOperation(body, _cancellationToken) is IParameterReferenceOperation ? PrimitiveValue : null;
+        => lambda.BodyExpression() is { } body && _model.GetOperation(body, _cancellationToken) is IParameterReferenceOperation ? PrimitiveValue : null;
 
     // The element of a primitive collection itself: its value.
     private (List<string> PropertyNames, List<string> EntityPaths, string Reader) PrimitiveElement(ITypeSymbol primitive, INamedTypeSymbol owner, SyntaxNode syntax)
@@ -752,7 +752,7 @@ internal sealed partial class ProjectionTranslator
         };
 
         if (parameterSyntax is null || _model.GetDeclaredSymbol(parameterSyntax, _cancellationToken) is not IParameterSymbol parameter
-            || selector.Body is not ExpressionSyntax body || _model.GetOperation(body, _cancellationToken) is not { } operation)
+            || selector.BodyExpression() is not { } body || _model.GetOperation(body, _cancellationToken) is not { } operation)
         {
             throw Fail(selector, ReasonLambda);
         }

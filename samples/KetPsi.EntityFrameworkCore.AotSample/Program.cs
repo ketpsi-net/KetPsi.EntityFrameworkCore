@@ -888,7 +888,7 @@ await CheckAsync(
         var groups = db.Reviews.GroupBy(r => r.ProductId, r => r.Product.Price * factor)
             .Select(g => new { g.Key, High = g.Count(v => v > 30) }).ToList()
             .Sum(static g => g.High) == reviews.Count(r => products.Single(p => p.Id == r.ProductId).Price * factor > 30);
-        var notes = string.Join(",", db.Coupons.AsNoTracking().Where(c => c.Note != null).OrderBy(c => c.Code).Select(c => c.Note).ToList().Select(static n => n!.Text));
+        var notes = string.Join(",", db.Coupons.AsNoTracking().Where(c => c.Note != null).OrderBy(c => c.Code).Select(c => c.Note!).ToList().Select(static n => n.Text));
         return Task.FromResult(Invariant($"{names}|{doubled}|{reviewed}|{mixed}|{groups}|{notes}"));
     },
     "True|True|True|True|True|games only,spring sale");

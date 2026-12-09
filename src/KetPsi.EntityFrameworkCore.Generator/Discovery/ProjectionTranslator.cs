@@ -131,7 +131,7 @@ internal sealed partial class ProjectionTranslator
 
         var symbols = parameterSyntaxes.Select(s => model.GetDeclaredSymbol(s, cancellationToken)).OfType<IParameterSymbol>().ToList();
         if (symbols.Count == 0 || symbols.Count != parameters.Count
-            || lambda.Body is not ExpressionSyntax body
+            || lambda.BodyExpression() is not { } body
             || model.GetOperation(body, cancellationToken) is not { } operation)
         {
             return (null, null, Unsupported(lambda, ReasonLambda));
@@ -339,7 +339,7 @@ internal sealed partial class ProjectionTranslator
 
         if (parameterSyntax is null
             || model.GetDeclaredSymbol(parameterSyntax, cancellationToken) is not IParameterSymbol parameter
-            || lambda.Body is not ExpressionSyntax body
+            || lambda.BodyExpression() is not { } body
             || model.GetOperation(body, cancellationToken) is not { } operation)
         {
             return null;

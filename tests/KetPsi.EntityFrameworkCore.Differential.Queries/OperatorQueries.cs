@@ -214,6 +214,17 @@ public static partial class Queries
     public static int IntersectComputedCount(DiffDb db)
         => db.Blogs.Select(b => new { b.Id, Twice = b.Rating * 2 }).Intersect(db.Blogs.Select(b => new { Id = b.Id, Twice = b.Rating + b.Rating })).Count();
 
+    // The null-forgiving operator only silences the compiler; the expression under it is translated as it is.
+    public static List<string> NullForgivingSelect(DiffDb db) => db.Gadgets.Where(g => g.Code != null).OrderBy(g => g.Code!).Select(g => g.Code!).ToList();
+
+    public static object NullForgivingMembers(DiffDb db)
+        => db.Blogs.Select(b => new { b.Id, Views = b.Views!, Author = b.Author! }).OrderBy(x => x.Id).Select(x => new { x.Id, x.Views, Name = x.Author.Name }).ToList();
+
+    public static object NullForgivingGroups(DiffDb db)
+        => db.Blogs.GroupBy(b => b.Views!, b => b.Rating!).Select(g => new { g.Key, S = g.Sum() }).OrderBy(x => x.Key).ToList();
+
+    public static int? NullForgivingMax(DiffDb db) => db.Blogs.Max(b => b.Views!);
+
     public static bool UnionNamesAny(DiffDb db, string name) => db.Blogs.Select(b => b.Name).Union(db.Posts.Select(p => p.Title)).Any(n => n == name);
 
     public static List<TicketId> UnionConvertedValues(DiffDb db, List<TicketId> ids) => db.Tickets.Select(t => t.Id).Union(ids).ToList();

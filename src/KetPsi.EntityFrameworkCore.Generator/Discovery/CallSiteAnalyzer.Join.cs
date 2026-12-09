@@ -297,7 +297,7 @@ internal static partial class CallSiteAnalyzer
         if (result is not ParenthesizedLambdaExpressionSyntax { ParameterList.Parameters.Count: 2 } lambda
             || model.GetDeclaredSymbol(lambda.ParameterList.Parameters[0], cancellationToken) is not { } outerParameter
             || model.GetDeclaredSymbol(lambda.ParameterList.Parameters[1], cancellationToken) is not { } groupParameter
-            || lambda.Body is not ExpressionSyntax body
+            || lambda.BodyExpression() is not { } body
             || model.GetOperation(body, cancellationToken) is not IAnonymousObjectCreationOperation anonymous)
         {
             return null;
@@ -369,7 +369,7 @@ internal static partial class CallSiteAnalyzer
 
         var path = JoinPathPrefix + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (ParameterOf(collection, model, cancellationToken) is not { } parameter
-            || collection.Body is not ExpressionSyntax body
+            || collection.BodyExpression() is not { } body
             || model.GetOperation(body, cancellationToken) is not { } read)
         {
             return (null, JoinDiagnostic(collection, ReasonSelectManyCollection));
@@ -434,7 +434,7 @@ internal static partial class CallSiteAnalyzer
     {
         if (LambdaAt(selectMany, 1) is not { } collection
             || ParameterOf(collection, model, cancellationToken) is not { } parameter
-            || collection.Body is not ExpressionSyntax body
+            || collection.BodyExpression() is not { } body
             || model.GetOperation(PredicateTranslator.StripParentheses(body), cancellationToken) is not { } read)
         {
             return (null, null, null);
@@ -679,7 +679,7 @@ internal static partial class CallSiteAnalyzer
         LambdaExpressionSyntax lambda, IReadOnlyList<Alias> aliases, bool innerSide, SemanticModel model, CancellationToken cancellationToken)
     {
         if (ParameterOf(lambda, model, cancellationToken) is not { } parameter
-            || lambda.Body is not ExpressionSyntax body
+            || lambda.BodyExpression() is not { } body
             || model.GetOperation(body, cancellationToken) is not { } operation)
         {
             return null;
@@ -1026,7 +1026,7 @@ internal static partial class CallSiteAnalyzer
                     break;
 
                 default:
-                    var key = lambda.Body is ExpressionSyntax body ? semanticModel.GetOperation(body, cancellationToken) : null;
+                    var key = lambda.BodyExpression() is { } body ? semanticModel.GetOperation(body, cancellationToken) : null;
                     while (key is IConversionOperation conversion)
                     {
                         key = conversion.Operand;
@@ -1034,7 +1034,7 @@ internal static partial class CallSiteAnalyzer
 
                     if (key is null || Alias.Resolve(key, parameters) is not { } keyPath || ColumnOf(keyPath) is not var (keyColumn, _))
                     {
-                        var node = lambda.Body as ExpressionSyntax ?? (SyntaxNode)lambda;
+                        var node = lambda.BodyExpression() ?? (SyntaxNode)lambda;
                         return Failed(DiagnosticInfo.Create(
                             DiagnosticDescriptors.OrderKeyNotSupported, LocationInfo.From(node.GetLocation()), node.ToString()));
                     }

@@ -1185,6 +1185,11 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("ComputedThenFirst", [4]);
         cases.Add("ComputedThenJoin", [1]);
         cases.Add("ConcatComputedThenWhere", [4]);
+        cases.Add("NullForgivingSelect", []);
+        cases.Add("NullForgivingMembers", []);
+        cases.Add("NullForgivingGroups", []);
+        cases.Add("NullForgivingMax", []);
+        cases.Add("UpdateNullForgiving", ["!"]);
         cases.Add("UnionComputedMembers", [2]);
         cases.Add("ConcatComputedEachSide", []);
         cases.Add("IntersectComputedCount", []);
