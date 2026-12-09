@@ -126,7 +126,11 @@ public sealed class CallSiteAnalyzerTests
     [InlineData("db.Blogs.ContainsAsync(new Blog())", "ContainsAsync", "Contains", true)]
     [InlineData("db.Blogs.Select(b => b.Name).Contains(\"a\")", "Contains", "Contains", false)]
     [InlineData("db.Blogs.Select(b => b.Rating + 1).ContainsAsync(2)", "ContainsAsync", "Contains", true)]
-    public void Analyze_AllAndContains_AreSupported(string expression, string operatorName, string kind, bool isAsync)
+    [InlineData("db.Blogs.OrderBy(b => b.Id).Reverse()", "Reverse", "Reverse", false)]
+    [InlineData("db.Blogs.OrderBy(b => b.Id).Select(b => b.Name).Reverse()", "Reverse", "Reverse", false)]
+    [InlineData("db.Blogs.DefaultIfEmpty()", "DefaultIfEmpty", "DefaultIfEmpty", false)]
+    [InlineData("db.Blogs.Select(b => b.Id).DefaultIfEmpty()", "DefaultIfEmpty", "DefaultIfEmpty", false)]
+    public void Analyze_QueryOperators_AreSupported(string expression, string operatorName, string kind, bool isAsync)
     {
         var site = AnalyzeSingle(expression, operatorName);
 
@@ -146,7 +150,7 @@ public sealed class CallSiteAnalyzerTests
     [Fact]
     public void Analyze_UnsupportedOperator_HasDiagnosticAndNoOperator()
     {
-        var site = AnalyzeSingle("db.Blogs.Reverse()", "Reverse");
+        var site = AnalyzeSingle("db.Blogs.Cast<Blog>()", "Cast");
 
         Assert.NotNull(site);
         Assert.Null(site.Operator);

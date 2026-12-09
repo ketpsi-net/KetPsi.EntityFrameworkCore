@@ -50,7 +50,7 @@ public sealed class GeneratorDiagnosticsTests
     }
 
     [Theory]
-    [InlineData("var r = db.Blogs.Reverse().ToList();", "Reverse")]
+    [InlineData("var r = db.Blogs.Cast<Blog>().ToList();", "Cast")]
     [InlineData("var r = db.Blogs.SelectMany((b, i) => b.Posts).ToList();", "SelectMany")]
     [InlineData("var r = db.Blogs.DistinctBy(b => b.Rating).ToList();", "DistinctBy")]
     [InlineData("var r = db.Blogs.Max();", "Max")]
@@ -59,7 +59,7 @@ public sealed class GeneratorDiagnosticsTests
     [InlineData("var r = db.Blogs.TemporalAll().ToList();", "TemporalAll")]
     [InlineData("var r = db.Blogs.AsEnumerable().ToList();", "AsEnumerable")]
     [InlineData("var r = await db.Blogs.MaxAsync(ct);", "MaxAsync")]
-    [InlineData("var r = Queryable.Reverse(db.Blogs).ToList();", "Reverse")]
+    [InlineData("var r = Queryable.Cast<Blog>(db.Blogs).ToList();", "Cast")]
     public void UnsupportedOperator_ReportsKP1001AtOperatorName(string body, string operatorName)
     {
         var run = GeneratorHost.Run(TestSources.WithBody(body));
@@ -165,7 +165,7 @@ public sealed class GeneratorDiagnosticsTests
     [Fact]
     public void SeveralUnsupportedOperators_ReportEach()
     {
-        var run = GeneratorHost.Run(TestSources.WithBody("var r = db.Blogs.Include(b => b.Name).Reverse().ToList();"));
+        var run = GeneratorHost.Run(TestSources.WithBody("var r = db.Blogs.Include(b => b.Name).Cast<Blog>().ToList();"));
 
         Assert.Equal(["KP1002", "KP1001"], run.Diagnostics.OrderBy(d => d.Location.SourceSpan.Start).Select(d => d.Id));
     }
@@ -182,7 +182,7 @@ public sealed class GeneratorDiagnosticsTests
     [Fact]
     public void InMemoryQueryOfEntityType_IsCheckedLikeEntityQuery()
     {
-        var run = GeneratorHost.Run(TestSources.WithBody("var r = new List<Blog>().AsQueryable().Reverse().ToList();"));
+        var run = GeneratorHost.Run(TestSources.WithBody("var r = new List<Blog>().AsQueryable().Cast<Blog>().ToList();"));
 
         Assert.Equal("KP1001", Assert.Single(run.Diagnostics).Id);
     }
@@ -218,7 +218,7 @@ public sealed class GeneratorDiagnosticsTests
     [Fact]
     public void InterceptorsDisabled_OnlyUnsupportedOperators_ReportsOnlyThem()
     {
-        var run = GeneratorHost.Run(TestSources.WithBody("var r = db.Blogs.Reverse();"), interceptorsEnabled: false);
+        var run = GeneratorHost.Run(TestSources.WithBody("var r = db.Blogs.Cast<Blog>();"), interceptorsEnabled: false);
 
         Assert.Equal("KP1001", Assert.Single(run.Diagnostics).Id);
     }

@@ -41,4 +41,35 @@ public static partial class Queries
     public static bool ContainsPriority(DiffDb db, Priority priority) => db.Tickets.Where(t => !t.IsOpen).Select(t => t.Priority).Contains(priority);
 
     public static bool ContainsTicketId(DiffDb db, int id) => db.Tickets.Select(t => t.Id).Contains(new TicketId(id));
+
+    public static List<Blog> ReverseOrdered(DiffDb db) => db.Blogs.AsNoTracking().OrderBy(b => b.Rating).ThenBy(b => b.Id).Reverse().ToList();
+
+    public static List<string> ReversePage(DiffDb db) => db.Blogs.OrderBy(b => b.Id).Take(4).Reverse().Select(b => b.Name).ToList();
+
+    public static List<int> ReverseThenTake(DiffDb db) => db.Posts.OrderBy(p => p.Id).Reverse().Take(2).Select(p => p.Id).ToList();
+
+    public static Task<List<string>> ReverseProjectedAsync(DiffDb db)
+        => db.Blogs.OrderBy(b => b.Name).Select(b => b.Name).Reverse().ToListAsync();
+
+    public static Blog ReverseFirstTracked(DiffDb db) => db.Blogs.OrderBy(b => b.Id).Reverse().First();
+
+    public static Blog ReverseLast(DiffDb db) => db.Blogs.AsNoTracking().OrderBy(b => b.Id).Reverse().Last();
+
+    public static List<Blog?> DefaultIfEmptyBlogs(DiffDb db, int rating) => db.Blogs.AsNoTracking().Where(b => b.Rating > rating).DefaultIfEmpty().ToList();
+
+    public static List<int> DefaultIfEmptyIds(DiffDb db, int rating) => db.Blogs.Where(b => b.Rating > rating).Select(b => b.Id).DefaultIfEmpty().ToList();
+
+    public static List<int?> DefaultIfEmptyViews(DiffDb db, int rating) => db.Blogs.Where(b => b.Rating > rating).Select(b => b.Views).DefaultIfEmpty().ToList();
+
+    public static int DefaultIfEmptyCount(DiffDb db, int rating) => db.Blogs.Where(b => b.Rating > rating).DefaultIfEmpty().Count();
+
+    public static List<string?> DefaultIfEmptyNames(DiffDb db, int rating)
+        => db.Blogs.Where(b => b.Rating > rating).OrderBy(b => b.Id).Select(b => b.Name).DefaultIfEmpty().ToList();
+
+    public static List<Blog?> DefaultIfEmptyTracked(DiffDb db, int rating) => db.Blogs.Where(b => b.Rating > rating).DefaultIfEmpty().ToList();
+
+    public static List<Post?> DefaultIfEmptyIncluded(DiffDb db, string title)
+        => db.Posts.AsNoTracking().Include(p => p.Blog).Where(p => p.Title == title).DefaultIfEmpty().ToList();
+
+    public static Blog? DefaultIfEmptyFirst(DiffDb db, int rating) => db.Blogs.AsNoTracking().Where(b => b.Rating > rating).DefaultIfEmpty().First();
 }

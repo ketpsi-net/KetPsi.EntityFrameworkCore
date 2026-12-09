@@ -68,4 +68,10 @@ internal enum OperatorKind
 
     /// <summary><c>Contains(value)</c>: whether the query has the value, or the entity by its key.</summary>
     Contains,
+
+    /// <summary><c>Reverse()</c>: the query's ordering, reversed.</summary>
+    Reverse,
+
+    /// <summary><c>DefaultIfEmpty()</c>: the rows, or one default when there are none.</summary>
+    DefaultIfEmpty,
 }

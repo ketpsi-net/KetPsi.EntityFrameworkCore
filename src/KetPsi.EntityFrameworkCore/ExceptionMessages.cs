@@ -254,6 +254,9 @@ internal static class ExceptionMessages
     public const string FindValueTypeMismatch =
         "The key value at position {0} of the call to 'DbSet<{1}>.Find' was of type '{2}', which does not match the property type of '{3}'.";
 
+    public const string OperatorAfterDefaultIfEmpty =
+        "KetPsi runs DefaultIfEmpty() followed only by Reverse and a terminal, such as ToList, First or Count. Apply the other operators before DefaultIfEmpty().";
+
     public const string VectorMetricNotConstant =
         "EF.Functions.VectorDistance needs the distance metric 'cosine', 'euclidean' or 'dot', as SQL Server takes it as a name rather than a value.";
 

@@ -88,6 +88,20 @@ public static class SqlProjection
         return query.WithTail(new DistinctNode(query.Tail));
     }
 
+    /// <summary>Appends <c>Reverse</c>: the query's ordering, reversed.</summary>
+    public static IQueryable<T> Reverse<T>(IQueryable<T> source)
+    {
+        var query = ToProjected(source);
+        return query.WithTail(new ReverseOrderNode(query.Tail, nameof(Queryable.Reverse)));
+    }
+
+    /// <summary>Appends <c>DefaultIfEmpty</c>: the results, or one default when there are none.</summary>
+    public static IQueryable<T> DefaultIfEmpty<T>(IQueryable<T> source)
+    {
+        var query = ToProjected(source);
+        return query.WithTail(new DefaultIfEmptyNode(query.Tail));
+    }
+
     /// <summary>
     /// Appends <c>Where</c> after a <c>Select</c> on groups: the predicate over the key parts and aggregates the
     /// filtered members read becomes a <c>HAVING</c> condition.

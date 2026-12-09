@@ -233,18 +233,41 @@ internal static class QueryRunner
     {
         if (PrepareIncludes(query, rowLimit) is { } included)
         {
-            return new PreparedQuery<List<T>>(included.Statement.Statement, async (isAsync, cancellationToken) =>
+            return WithDefaultRow(query.Tail, new PreparedQuery<List<T>>(included.Statement.Statement, async (isAsync, cancellationToken) =>
             {
                 var entities = await included.Loader.LoadAsync(included.Statement, isAsync, cancellationToken).ConfigureAwait(false);
                 return entities.ConvertAll(static entity => (T)entity);
-            });
+            }));
         }
 
         var rows = PrepareRows(query, rowLimit);
         var context = query.Context;
-        return new PreparedQuery<List<T>>(
+        return WithDefaultRow(query.Tail, new PreparedQuery<List<T>>(
             rows.Statement,
-            (isAsync, cancellationToken) => QueryExecutor.ReadAllAsync(context, rows.Dialect, rows.Statement, rows.Materialize, isAsync, cancellationToken));
+            (isAsync, cancellationToken) => QueryExecutor.ReadAllAsync(context, rows.Dialect, rows.Statement, rows.Materialize, isAsync, cancellationToken)));
+    }
+
+    /// <summary>
+    /// For a chain that ends in <c>DefaultIfEmpty</c>, the rows read without it, or one default when there are none,
+    /// as EF Core reads the row of nulls its <c>LEFT JOIN</c> gives an empty query.
+    /// </summary>
+    internal static PreparedQuery<List<T>> WithDefaultRow<T>(QueryNode tail, PreparedQuery<List<T>> rows)
+    {
+        if (!DefaultIfEmptyNode.EndsChain(tail))
+        {
+            return rows;
+        }
+
+        return new PreparedQuery<List<T>>(rows.Statement, async (isAsync, cancellationToken) =>
+        {
+            var list = await rows.RunAsync(isAsync, cancellationToken).ConfigureAwait(false);
+            if (list.Count == 0)
+            {
+                list.Add(default!);
+            }
+
+            return list;
+        });
     }
 
     /// <summary>Prepares a scalar terminal, such as <c>Count</c>, <c>Any</c> or an aggregate, over the chain ending at <paramref name="tail"/>.</summary>

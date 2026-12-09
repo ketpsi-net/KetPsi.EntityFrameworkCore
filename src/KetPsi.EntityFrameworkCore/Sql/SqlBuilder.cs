@@ -156,7 +156,10 @@ internal sealed class SqlBuilder
             }
         }
 
-        var builder = new SqlBuilder(entity, dialect, filters ?? [], filtersFor, bindEntity, includes: null);
+        var builder = new SqlBuilder(entity, dialect, filters ?? [], filtersFor, bindEntity, includes: null)
+        {
+            _readsRowsWithoutDefault = terminal == QueryTerminal.Rows && DefaultIfEmptyNode.EndsChain(tail),
+        };
         builder.ApplyChain(tail);
 
         if (terminal == QueryTerminal.Aggregate && aggregate is null)
@@ -210,7 +213,10 @@ internal sealed class SqlBuilder
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit, nameof(rowLimit));
         }
 
-        var builder = new SqlBuilder(entity, dialect, filtersFor(entity), filtersFor, bindEntity, includes);
+        var builder = new SqlBuilder(entity, dialect, filtersFor(entity), filtersFor, bindEntity, includes)
+        {
+            _readsRowsWithoutDefault = DefaultIfEmptyNode.EndsChain(tail),
+        };
         builder.ApplyChain(tail);
 
         var commandText = builder.Tagged(builder.FinishRows(rowLimit));
@@ -511,6 +517,14 @@ internal sealed class SqlBuilder
     private void Apply(QueryNode node)
     {
         _composed |= node is not (RootNode or TrackingNode or IgnoreQueryFiltersNode or IgnoreAutoIncludesNode or TagNode or ProjectionNode { ReadsTheSqlColumns: true });
+
+        // EF Core reads a value of the row of nulls as its default in the operators after DefaultIfEmpty, which SQL doesn't.
+        if (_afterDefaultIfEmpty && node is not (TrackingNode or TagNode or IgnoreQueryFiltersNode or IgnoreAutoIncludesNode or IncludeNode
+            or ReverseOrderNode))
+        {
+            throw new NotSupportedException(ExceptionMessages.OperatorAfterDefaultIfEmpty);
+        }
+
         switch (node)
         {
             case RootNode root:
@@ -621,6 +635,25 @@ internal sealed class SqlBuilder
                 }
 
                 State.Columns = [.. select.Values.Select(v => RenderGroupValue(v, select.PredicateValues).Column)];
+                break;
+            case DefaultIfEmptyNode when _readsRowsWithoutDefault:
+                _afterDefaultIfEmpty = true;
+                // The rows are read as they are, and the runner gives the default when there are none.
+                break;
+            case DefaultIfEmptyNode:
+                _afterDefaultIfEmpty = true;
+
+                // The rows so far are a derived table left joined to one row, so a query without rows reads one of
+                // nulls, as EF Core writes it.
+                WrapIf(true);
+                var rows = State;
+                _state = new SelectState("(SELECT 1 AS " + _dialect.QuoteIdentifier("empty") + ") AS " + NextAlias() + " LEFT JOIN " + rows.Source, rows.Alias, isDerived: true)
+                {
+                    Pending = rows.Pending,
+                    Columns = rows.Columns,
+                };
+                State.Joins.Add("ON 1 = 1");
+                State.Ordering.AddRange(rows.Ordering);
                 break;
             case ReverseOrderNode reverse:
                 // Last reads the rows the operators selected from the end, so paging moves into a derived table first.
@@ -1366,6 +1399,12 @@ internal sealed class SqlBuilder
                 throw new UnreachableException(terminal.ToString());
         }
     }
+
+    // Whether the rows of a chain that ends in DefaultIfEmpty are read without it, the default given when there are none.
+    private bool _readsRowsWithoutDefault;
+
+    // Whether DefaultIfEmpty was applied, after which only Reverse and terminals can follow.
+    private bool _afterDefaultIfEmpty;
 
     // Where a many-to-many load's join entity columns start, after the target's.
     private int _joinOffset = -1;
@@ -2347,7 +2386,8 @@ internal sealed class SqlBuilder
         var names = UniqueNames(selected);
         var selectList = string.Join(
             ", ", selected.Select((c, i) => names[i] == c.Name && !c.IsComputed ? c.Sql : c.Sql + " AS " + _dialect.QuoteIdentifier(names[i])));
-        var source = "(" + RenderSelect(inner, selectList, includeOrdering: true) + ")";
+        // A derived table can only be ordered when it pages; the outer level orders the rows.
+        var source = "(" + RenderSelect(inner, selectList, includeOrdering: inner.HasPaging) + ")";
 
         var outer = new SelectState(source, NextAlias(), isDerived: true) { Pending = inner.Pending };
         SqlColumn Outer(int index) => new(outer.Alias + "." + _dialect.QuoteIdentifier(names[index]), names[index], Converted: selected[index].Converted);

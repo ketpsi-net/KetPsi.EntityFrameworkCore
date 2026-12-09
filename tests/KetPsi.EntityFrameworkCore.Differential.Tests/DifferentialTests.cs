@@ -1145,6 +1145,27 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("ContainsPriority", [Priority.Normal]);
         cases.Add("ContainsTicketId", [4]);
         cases.Add("ContainsTicketId", [40]);
+        cases.Add("ReverseOrdered", []);
+        cases.Add("ReversePage", []);
+        cases.Add("ReverseThenTake", []);
+        cases.Add("ReverseProjectedAsync", []);
+        cases.Add("ReverseFirstTracked", []);
+        cases.Add("ReverseLast", []);
+        cases.Add("DefaultIfEmptyBlogs", [4]);
+        cases.Add("DefaultIfEmptyBlogs", [9]);
+        cases.Add("DefaultIfEmptyIds", [4]);
+        cases.Add("DefaultIfEmptyIds", [9]);
+        cases.Add("DefaultIfEmptyViews", [9]);
+        cases.Add("DefaultIfEmptyCount", [4]);
+        cases.Add("DefaultIfEmptyCount", [9]);
+        cases.Add("DefaultIfEmptyNames", [3]);
+        cases.Add("DefaultIfEmptyNames", [9]);
+        cases.Add("DefaultIfEmptyTracked", [4]);
+        cases.Add("DefaultIfEmptyTracked", [9]);
+        cases.Add("DefaultIfEmptyIncluded", ["p101"]);
+        cases.Add("DefaultIfEmptyIncluded", ["nope"]);
+        cases.Add("DefaultIfEmptyFirst", [4]);
+        cases.Add("DefaultIfEmptyFirst", [9]);
 
         // Where and Select on the rows of a group with an element selector.
         cases.Add("GroupElementsFiltered", [102]);
@@ -1377,6 +1398,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
     // The cases that leave entities in the change tracker; every other case must leave it empty.
     private static readonly HashSet<string> TrackingCases = new(StringComparer.Ordinal)
     {
+        "ReverseFirstTracked()", "DefaultIfEmptyTracked(4)",
         "Tracked(4)", "AsTrackingAfterAsNoTracking()", "AsTrackingWithBehavior(TrackAll)", "TrackedFirst()",
         "TrackedToListAsync()", "GadgetsTrackedByUpperName(DUNE)", "TrackedSingleOrDefaultAsync(5)", "RequeryKeepsTrackedValues()", "LoadModifySave(2)",
         "LoadModifyShadowSaveAsync(7)", "IncludePosts()", "IncludeAuthor()", "IncludeRequiredBlog()", "IncludePostsThenComments()",

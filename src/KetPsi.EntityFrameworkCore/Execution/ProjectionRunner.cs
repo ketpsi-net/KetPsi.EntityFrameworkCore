@@ -166,6 +166,9 @@ internal static class ProjectionRunner
 
     /// <summary>Prepares reading the query's results, at most <paramref name="rowLimit"/> of them, with their entities and collections.</summary>
     internal static PreparedQuery<List<T>> PrepareList<T>(ProjectedQueryable<T> query, int? rowLimit)
+        => QueryRunner.WithDefaultRow(query.Tail, PrepareRowsList(query, rowLimit));
+
+    private static PreparedQuery<List<T>> PrepareRowsList<T>(ProjectedQueryable<T> query, int? rowLimit)
     {
         if (query.Projection is GroupSelectNode { Rows.Count: > 0 })
         {

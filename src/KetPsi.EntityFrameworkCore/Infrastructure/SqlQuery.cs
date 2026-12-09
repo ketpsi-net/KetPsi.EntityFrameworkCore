@@ -341,6 +341,24 @@ public static class SqlQuery
         return query.WithTail(new DistinctNode(query.Tail));
     }
 
+    /// <summary>
+    /// Appends <c>Reverse</c>: the query's ordering, reversed, as EF Core reverses it; a query without one is rejected.
+    /// </summary>
+    public static IQueryable<T> Reverse<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source)
+        where T : class
+    {
+        var query = ToSqlQueryable(source);
+        return query.WithTail(new ReverseOrderNode(query.Tail, nameof(Queryable.Reverse)));
+    }
+
+    /// <summary>Appends <c>DefaultIfEmpty</c>: the rows, or one null entity when there are none.</summary>
+    public static IQueryable<T> DefaultIfEmpty<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source)
+        where T : class
+    {
+        var query = ToSqlQueryable(source);
+        return query.WithTail(new DefaultIfEmptyNode(query.Tail));
+    }
+
     /// <summary>Appends <c>Select</c>: the query returns what <paramref name="reader"/> builds from each row.</summary>
     /// <param name="source">The entity query.</param>
     /// <param name="propertyNames">

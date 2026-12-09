@@ -366,6 +366,10 @@ internal static partial class CallSiteAnalyzer
                     : site.Overload(ReasonRangeCount);
             case "All":
                 return site.Supported(OperatorKind.All, lambdaOrdinal: 1, hasPredicate: true);
+            case "Reverse":
+                return site.Supported(OperatorKind.Reverse);
+            case "DefaultIfEmpty":
+                return parameters.Length == 1 ? site.Supported(OperatorKind.DefaultIfEmpty) : site.Overload(ReasonDefaultValue);
             case "Contains":
                 // An entity is compared by its key, as EF Core compares it.
                 return parameters.Length == 2 ? site.Supported(OperatorKind.Contains) : site.Overload(ReasonComparer);
@@ -539,6 +543,10 @@ internal static partial class CallSiteAnalyzer
                 return site.SupportedAfterSelect(TerminalKind(method.Name));
             case Family.Queryable when method.Name is "ElementAt" or "ElementAtOrDefault" && parameters[1].Type.SpecialType == SpecialType.System_Int32:
                 return site.SupportedAfterSelect(ElementAtKind(method.Name));
+            case Family.Queryable when method.Name == "Reverse":
+                return site.SupportedAfterSelect(OperatorKind.Reverse);
+            case Family.Queryable when method.Name == "DefaultIfEmpty":
+                return parameters.Length == 1 ? site.SupportedAfterSelect(OperatorKind.DefaultIfEmpty) : site.Overload(ReasonDefaultValue);
             case Family.Queryable or Family.EntityFramework when method.Name is "Contains" or "ContainsAsync":
                 // The projected value is compared, as EF Core compares it in IN over the query.
                 return parameters.Length != (family == Family.EntityFramework ? 3 : 2)

@@ -103,6 +103,14 @@ var page = await db.Blogs
   of one value, a column or a computed one (`db.Posts.Select(p => p.BlogId).Distinct().Contains(id)`), compared as
   EF Core's `IN` over the query, a null value matching a null. Paging, `Distinct` and groups before it apply first.
   `Contains` of a projection of several members is KP1007.
+- `Reverse()`, on the entities or after a `Select`, reverses the query's ordering, as EF Core does: after paging the
+  page is read from its end, and a query without an ordering throws `InvalidOperationException` (EF Core's message
+  names the whole expression; KetPsi's names the operator).
+- `DefaultIfEmpty()` on the entities or after a `Select`: the rows, or one default when there are none (a null entity,
+  `0`, `null`). `Count` and `Any` after it count the row of nulls, as EF Core's
+  `(SELECT 1 AS [empty]) LEFT JOIN (...) ON 1 = 1` does. Only `Reverse` and a terminal can follow it; another
+  operator throws `NotSupportedException` (EF Core reads the row of nulls as defaults there; apply the operator before
+  `DefaultIfEmpty()`).
 - Aggregates: `Sum`, `Average`, `Min`, `Max` and their `Async` versions, with a selector that reads one property
   (`Sum(o => o.Total)`, `Max(p => p.Blog.Name)`) or after a `Select` of one property (`Select(o => o.Total).Sum()`).
   The SQL and the empty-set behavior are EF Core's: `Sum` of no rows is 0, a nullable or reference result is null, and
