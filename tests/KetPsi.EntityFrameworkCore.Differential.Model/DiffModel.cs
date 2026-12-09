@@ -118,6 +118,9 @@ public sealed class Comment
 /// <summary>A strongly typed key, stored as its number through a value converter.</summary>
 public readonly record struct TicketId(int Value);
 
+/// <summary>Reads a <see cref="TicketId"/> from its number, the default type mapping of the results of SqlQuery.</summary>
+public sealed class TicketIdConverter() : ValueConverter<TicketId, int>(id => id.Value, value => new TicketId(value));
+
 /// <summary>A value object of a class, stored as its address through a value converter.</summary>
 public sealed record Email(string Address)
 {
@@ -555,6 +558,10 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             optionsBuilder.AddInterceptors(counter);
         }
     }
+
+    // The results of Database.SqlQuery<TicketId> are read through the converter, as in EF Core.
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+        => configurationBuilder.DefaultTypeMapping<TicketId>().HasConversion<TicketIdConverter>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

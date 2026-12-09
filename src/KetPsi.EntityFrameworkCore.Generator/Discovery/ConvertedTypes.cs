@@ -56,13 +56,70 @@ internal static class ConvertedTypes
     /// when it is a class other than <c>string</c> and <c>byte[]</c> that is no collection, whose elements a
     /// primitive collection would store.
     /// </summary>
-    public static ITypeSymbol? ConvertedClass(IMethodSymbol method)
-        => method.ContainingType is { Name: "PropertyBuilder" or "PropertiesConfigurationBuilder", IsGenericType: true } builder
-            && builder.TypeArguments[0] is { IsReferenceType: true, SpecialType: not SpecialType.System_String } type
+    public static ITypeSymbol? ConvertedClass(IMethodSymbol method, InvocationExpressionSyntax invocation, SemanticModel model)
+        => ConvertedType(method, invocation, model) is { IsReferenceType: true, SpecialType: not SpecialType.System_String } type
             && type is not IArrayTypeSymbol and not ITypeParameterSymbol
             && !type.AllInterfaces.Any(static i => i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
                 ? type
                 : null;
+
+    /// <summary>
+    /// The type a converter call converts, or <see langword="null"/> when the build can't tell: the type argument of
+    /// <c>PropertyBuilder&lt;T&gt;</c>, <c>PropertiesConfigurationBuilder&lt;T&gt;</c> and
+    /// <c>TypeMappingConfigurationBuilder&lt;T&gt;</c>, or for the non-generic <c>Property("Name")</c> of an
+    /// <c>EntityTypeBuilder&lt;TEntity&gt;</c>, the type of the entity's property of that name, or the type given with it.
+    /// </summary>
+    public static ITypeSymbol? ConvertedType(IMethodSymbol method, InvocationExpressionSyntax invocation, SemanticModel model)
+    {
+        switch (method.ContainingType)
+        {
+            case { Name: "PropertyBuilder" or "PropertiesConfigurationBuilder" or "TypeMappingConfigurationBuilder", IsGenericType: true } builder:
+                return builder.TypeArguments[0];
+            case { Name: "PropertyBuilder", IsGenericType: false }:
+                break;
+            default:
+                return null;
+        }
+
+        // x.Property("Name") or x.Property(typeof(T), "Name") of an entity type builder.
+        if (invocation.Expression is not MemberAccessExpressionSyntax { Expression: InvocationExpressionSyntax property }
+            || model.GetSymbolInfo(property).Symbol is not IMethodSymbol { Name: "Property" })
+        {
+            return null;
+        }
+
+        string? name = null;
+        foreach (var argument in property.ArgumentList.Arguments)
+        {
+            if (argument.Expression is TypeOfExpressionSyntax typeOf)
+            {
+                return model.GetTypeInfo(typeOf.Type).Type;
+            }
+
+            if (model.GetConstantValue(argument.Expression) is { HasValue: true, Value: string constant })
+            {
+                name = constant;
+            }
+        }
+
+        // Property(string) is declared on the non-generic builder; the receiver's type is the generic one.
+        if (name is null || property.Expression is not MemberAccessExpressionSyntax receiver
+            || model.GetTypeInfo(receiver.Expression).Type is not INamedTypeSymbol { IsGenericType: true } entityBuilder
+            || entityBuilder.TypeArguments[entityBuilder.TypeArguments.Length - 1] is not INamedTypeSymbol entity)
+        {
+            return null;
+        }
+
+        for (var type = entity; type is not null; type = type.BaseType)
+        {
+            if (type.GetMembers(name).OfType<IPropertySymbol>().FirstOrDefault() is { } member)
+            {
+                return member.Type;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>The name a converted class is known by: fully qualified, without a nullable annotation.</summary>
     public static string Key(ITypeSymbol type)
@@ -92,7 +149,7 @@ internal static class ConvertedTypes
                 if (invocation.Expression is MemberAccessExpressionSyntax access && ConverterMethods.Contains(access.Name.Identifier.ValueText))
                 {
                     model ??= compilation.GetSemanticModel(tree);
-                    if (model.GetSymbolInfo(invocation).Symbol is IMethodSymbol method && ConvertedClass(method) is { } converted)
+                    if (model.GetSymbolInfo(invocation).Symbol is IMethodSymbol method && ConvertedClass(method, invocation, model) is { } converted)
                     {
                         names.Add(Key(converted));
                     }

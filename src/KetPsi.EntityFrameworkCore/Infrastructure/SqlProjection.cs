@@ -318,10 +318,11 @@ public static class SqlProjection
         var properties = new List<BoundProperty>(columns.Count);
         for (var i = 0; i < columns.Count; i++)
         {
+            // The model's mapping has the converter of a default type mapping, which EF Core reads the results with.
             var type = columnTypes[i];
-            var storeType = mappings.FindMapping(type)?.StoreType;
+            var mapping = mappings.FindMapping(type, context.Model);
             var nullable = !type.IsValueType || Nullable.GetUnderlyingType(type) is not null;
-            properties.Add(new BoundProperty(columns[i], columns[i], storeType ?? "", nullable, type, IsShadow: false));
+            properties.Add(new BoundProperty(columns[i], columns[i], mapping?.StoreType ?? "", nullable, type, IsShadow: false, Converter: mapping?.Converter));
         }
 
         // An entity the model doesn't have, so it has no key, is never tracked and has no query filters, as in EF Core.

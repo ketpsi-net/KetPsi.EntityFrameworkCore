@@ -110,8 +110,8 @@ public sealed class ValueConverterGenerationTests
         "modelBuilder.Entity<Holder>().Property(h => h.Tags).HasConversion(t => string.Join(',', t), v => v.Split(',', StringSplitOptions.None).ToList());",
         "the property type 'System.Collections.Generic.List<string>' is a collection, which KetPsi.EntityFrameworkCore reads as a primitive collection or a navigation; only value types, strings, byte arrays and classes that are no collection can be converted yet")]
     [InlineData(
-        "modelBuilder.Entity<Holder>().Property(\"Code\").HasConversion<string>();",
-        "configure the property with the generic Property(x => x.Name) or Properties<T>(), so its type is known at build time")]
+        "modelBuilder.Entity(typeof(Holder)).Property(\"Code\").HasConversion<string>();",
+        "configure the property with Property(x => x.Name), Property(\"Name\") of a generic EntityTypeBuilder<TEntity> or Properties<T>(), so its type is known at build time")]
     public void ConverterKetPsiCannotRead_ReportsKP3002(string configuration, string reason)
     {
         var run = GeneratorHost.Run(TestSources.Usings + $$"""
@@ -250,16 +250,47 @@ public sealed class ValueConverterGenerationTests
         Assert.Contains("ValueFunction.VectorDistance", run.Generated("KetPsi.Interceptors.g.cs"), StringComparison.Ordinal);
     }
 
+    // The runtime reads the results of SqlQuery through the model's mapping, which has the default type mapping's converter.
     [Fact]
-    public void DefaultTypeMappingConverter_ReportsKP3002()
+    public void DefaultTypeMappingConverter_IsRead()
     {
         var run = GeneratorHost.Run(TestSources.Usings + Model.Replace(
             "=> configurationBuilder.Properties<TicketId>().HaveConversion<TicketIdConverter>();",
             "=> configurationBuilder.DefaultTypeMapping<TicketId>().HasConversion<TicketIdConverter>();",
             StringComparison.Ordinal));
 
-        var diagnostic = Assert.Single(run.Diagnostics);
-        Assert.Equal("KP3002", diagnostic.Id);
-        Assert.Contains("SqlQuery", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.DoesNotContain(run.Diagnostics, static d => d.Id == "KP3002");
+    }
+
+    [Fact]
+    public void ConverterOnPropertyByName_ReadsTheConvertedClass()
+    {
+        var run = GeneratorHost.Run(TestSources.Usings + """
+            namespace App;
+
+            public sealed class Address(string text) { public string Text { get; } = text; }
+
+            public sealed class Holder
+            {
+                public int Id { get; set; }
+                public Address Address { get; set; } = null!;
+            }
+
+            public sealed class HolderDb : DbContext
+            {
+                public DbSet<Holder> Holders => Set<Holder>();
+
+                protected override void OnModelCreating(ModelBuilder modelBuilder)
+                    => modelBuilder.Entity<Holder>().Property("Address").HasConversion(new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<Address, string>(a => a.Text, t => new Address(t)));
+            }
+
+            public static class Queries
+            {
+                public static List<Holder> All(HolderDb db) => db.Holders.ToList();
+            }
+            """);
+
+        Assert.Empty(run.Diagnostics);
+        Assert.Contains("GetFieldValue<global::App.Address>", run.Generated("KetPsi.EntityReaders.g.cs"), StringComparison.Ordinal);
     }
 }

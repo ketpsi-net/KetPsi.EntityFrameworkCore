@@ -395,6 +395,8 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
 
             // Database.SqlQuery.
             { "SqlQueryFirstColumn", [] },
+            { "SqlQueryDefaultTypeMapping", [] },
+            { "SqlQueryDefaultTypeMappingComposed", [] },
             { "SqlQueryComposed", [3] },
             { "SqlQueryWithoutValue", [] },
             { "SqlQueryNullable", [] },
