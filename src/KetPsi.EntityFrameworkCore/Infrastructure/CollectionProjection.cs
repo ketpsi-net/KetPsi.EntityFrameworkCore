@@ -187,7 +187,11 @@ public sealed class CollectionProjection<TElement> : CollectionProjection
 }
 
 /// <summary>An ordering of the elements of a projected collection, on a property path of the related entity.</summary>
-/// <param name="PropertyPath">The ordered property, or a path to one through references, such as <c>Author.Name</c>.</param>
+/// <param name="PropertyPath">The ordered property, or a path to one through references, such as <c>Author.Name</c>; empty when <paramref name="Key"/> orders.</param>
 /// <param name="Descending">Whether the ordering is descending.</param>
+/// <param name="Key">
+/// A value the database computes to order by, such as the element of a group whose element selector computes it, reading
+/// the collection's values; <see langword="null"/> to order by <paramref name="PropertyPath"/>.
+/// </param>
 [EditorBrowsable(EditorBrowsableState.Never)]
-public readonly record struct CollectionOrdering(string PropertyPath, bool Descending);
+public readonly record struct CollectionOrdering(string PropertyPath, bool Descending, ValueTemplate? Key = null);

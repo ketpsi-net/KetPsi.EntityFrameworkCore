@@ -104,4 +104,16 @@ public static partial class Queries
         => db.Blogs.Except(db.Blogs.Where(b => b.Rating > rating)).Select(b => b.Id).ToList();
 
     public static bool ExceptContains(DiffDb db, int rating) => db.Blogs.Select(b => b.Rating).Except(db.Posts.Select(p => p.BlogId)).Contains(rating);
+
+    public static object GroupComputedElementRows(DiffDb db, int limit)
+        => db.Blogs.GroupBy(b => b.Status, b => b.Rating * 2).Select(g => new { g.Key, Big = g.Where(v => v > limit).OrderBy(v => v).ToList() }).OrderBy(x => x.Key).ToList();
+
+    public static object GroupComputedElementCount(DiffDb db, int limit)
+        => db.Blogs.GroupBy(b => b.IsActive, b => (b.Views ?? 0) + b.Rating).Select(g => new { g.Key, Count = g.Where(v => v >= limit).Count() }).OrderBy(x => x.Key).ToList();
+
+    public static object GroupComputedElementCaptured(DiffDb db, int factor)
+        => db.Posts.GroupBy(p => p.BlogId, p => p.Id * 3).Select(g => new { g.Key, Ids = g.Where(v => v > factor).OrderByDescending(v => v).ToList() }).OrderBy(x => x.Key).ToList();
+
+    public static object GroupColumnElementCount(DiffDb db, int limit)
+        => db.Blogs.GroupBy(b => b.Status, b => b.Rating).Select(g => new { g.Key, High = g.Count(r => r > limit), Low = g.Where(r => r <= limit).Count() }).OrderBy(x => x.Key).ToList();
 }

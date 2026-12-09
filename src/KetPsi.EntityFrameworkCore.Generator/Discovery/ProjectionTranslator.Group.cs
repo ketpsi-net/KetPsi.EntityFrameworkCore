@@ -39,7 +39,7 @@ internal sealed partial class ProjectionTranslator
         "an aggregate through a navigation is a correlated subquery in EF Core, which KetPsi.EntityFrameworkCore does not support yet";
     private const string ReasonGroupElementSelector =
         "an aggregate without a selector needs an element selector that reads one property, such as GroupBy(x => x.Key, x => x.Price)";
-    private const string ReasonGroupPredicate = "a count predicate reads the grouped entity, so GroupBy cannot have an element selector";
+    private const string ReasonGroupPredicate = "a count predicate reads the grouped entity, or the element of an element selector that selects one column or computes one value without reading a variable, such as GroupBy(x => x.Key, x => x.Price * 2)";
     private const string ReasonGroupCorrelated = "a predicate over the group's rows can only compare them with values, not with the group's key or aggregates";
     private const string ReasonGroupSelect = "a Select on groups must read the key or an aggregate";
     private const string ReasonGroupOrder = "an ordering of groups must read the key, a part of it, or an aggregate";
@@ -1192,15 +1192,44 @@ internal sealed partial class ProjectionTranslator
     // The template of a count's predicate over the grouped entity, whose value slots are this call's.
     private string CountPredicate(IArgumentOperation argument, SyntaxNode syntax)
     {
-        if (!_group!.Element.IsEntity)
+        var lambda = Lambda(argument.Value) ?? throw FailGroup(syntax, ReasonGroupOperator);
+        var operands = _group!.Element.IsEntity ? null : ElementOperands(lambda) ?? throw FailGroup(syntax, ReasonGroupPredicate);
+        var (predicate, diagnostic) = PredicateTranslator.Translate(
+            lambda, _model, _cancellationToken, ValueCode, operands, _predicateValues, allowNavigations: true, rowValues: KeyValue);
+        return diagnostic is null ? predicate!.TemplateCode : throw new TranslationException(diagnostic);
+    }
+
+    // How a count predicate reads the element of an element selector: the column it selects, or the value it computes;
+    // null for an object, or a selector that reads a variable, which the interceptor of the Select doesn't capture.
+    private Func<ExpressionSyntax, PredicateOperand?>? ElementOperands(LambdaExpressionSyntax lambda)
+    {
+        var element = _group!.Element;
+        if (ParameterOf(lambda) is not { } parameter || element.Selector is not { Body: ExpressionSyntax body } selector
+            || ParameterOf(selector) is not { } selected || CapturesVariables(selector, selected))
         {
-            throw FailGroup(syntax, ReasonGroupPredicate);
+            return null;
         }
 
-        var lambda = Lambda(argument.Value) ?? throw FailGroup(syntax, ReasonGroupOperator);
-        var (predicate, diagnostic) = PredicateTranslator.Translate(
-            lambda, _model, _cancellationToken, ValueCode, operands: null, _predicateValues, allowNavigations: true, rowValues: KeyValue);
-        return diagnostic is null ? predicate!.TemplateCode : throw new TranslationException(diagnostic);
+        PredicateOperand operand;
+        if (element.Path is { Count: 1 } path)
+        {
+            operand = new PredicateOperand(path[0].Name, path[0].Type);
+        }
+        else if (element.Path is null && element.Members is null && _model.GetTypeInfo(body, _cancellationToken).Type is { } type
+            && EntityShapeBuilder.IsReadableScalar(type))
+        {
+            var computed = PredicateTranslator.TranslateGroupedValue(body, selected, _model, ValueCode, _predicateValues, _cancellationToken);
+            operand = new PredicateOperand("", type, computed);
+        }
+        else
+        {
+            return null;
+        }
+
+        return node => _model.GetSymbolInfo(node, _cancellationToken).Symbol is IParameterSymbol read
+            && SymbolEqualityComparer.Default.Equals(read, parameter)
+                ? operand
+                : null;
     }
 
     // The key, or a part of it, that a count predicate compares the rows with: the property of the row it groups by.

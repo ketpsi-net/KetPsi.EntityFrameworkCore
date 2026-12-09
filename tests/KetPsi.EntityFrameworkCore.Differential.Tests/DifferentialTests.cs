@@ -1171,6 +1171,10 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("ConvertedCollectionTracked", [5]);
         cases.Add("ConvertedCollectionProjected", []);
         cases.Add("ConvertedCollectionAnonymous", []);
+        cases.Add("GroupComputedElementRows", [6]);
+        cases.Add("GroupComputedElementCount", [5]);
+        cases.Add("GroupComputedElementCaptured", [300]);
+        cases.Add("GroupColumnElementCount", [3]);
         cases.Add("UnionBlogs", [4]);
         cases.Add("UnionTracked", [4]);
         cases.Add("UnionWhereCount", [3]);

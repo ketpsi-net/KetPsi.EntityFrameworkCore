@@ -387,9 +387,18 @@ internal static class ProjectionRunner
 
         // The grouped entity's key orders the rows last, as EF Core orders them.
         var ordered = new HashSet<string>(StringComparer.Ordinal);
+        var computedOrderings = 0;
         foreach (var ordering in rows.Orderings)
         {
-            chain = new OrderNode(chain, ordering.PropertyPath, ordering.Descending, isThenBy: ordered.Count > 0);
+            var isThenBy = ordered.Count + computedOrderings > 0;
+            if (ordering.Key is { } key)
+            {
+                chain = new OrderNode(chain, key, rows.SlotValues, ordering.Descending, isThenBy);
+                computedOrderings++;
+                continue;
+            }
+
+            chain = new OrderNode(chain, ordering.PropertyPath, ordering.Descending, isThenBy);
             ordered.Add(ordering.PropertyPath);
         }
 
@@ -397,7 +406,7 @@ internal static class ProjectionRunner
         {
             if (ordered.Add(key.Name))
             {
-                chain = new OrderNode(chain, key.Name, descending: false, isThenBy: ordered.Count > 1);
+                chain = new OrderNode(chain, key.Name, descending: false, isThenBy: ordered.Count + computedOrderings > 1);
             }
         }
 

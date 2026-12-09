@@ -1178,6 +1178,12 @@ internal sealed class PredicateTranslator
                 : Slot(StripParentheses(syntax), convertedTo: null);
         }
 
+        // An operand the database computes, such as the element of a group whose element selector computes a value.
+        if (_operands?.Invoke(StripParentheses(syntax)) is { Computed: { } computed })
+        {
+            return computed;
+        }
+
         if (_rowValues?.Invoke(StripParentheses(syntax)) is { } rowValue)
         {
             return rowValue;
@@ -1625,7 +1631,8 @@ internal sealed class PredicateTranslator
         node = StripParentheses(node);
         if (_operands is not null)
         {
-            return _operands(node);
+            // A computed operand is compared as a value.
+            return _operands(node) is { Computed: null } operand ? operand : null;
         }
 
         if (node is not MemberAccessExpressionSyntax member || PropertyPath(member, out _, out _) is not { } chain
@@ -2150,7 +2157,7 @@ internal sealed class PredicateTranslator
 }
 
 /// <summary>What a predicate compares: an entity property, or a value such as an aggregate of a group, by its name in the template.</summary>
-internal readonly record struct PredicateOperand(string Name, ITypeSymbol Type);
+internal readonly record struct PredicateOperand(string Name, ITypeSymbol Type, string? Computed = null);
 
 /// <summary>Ends a translation with the diagnostic that explains why the construct cannot be translated.</summary>
 internal sealed class TranslationException(DiagnosticInfo diagnostic) : Exception(diagnostic.Descriptor.Id)
