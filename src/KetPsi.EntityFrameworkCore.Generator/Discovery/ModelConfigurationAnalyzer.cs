@@ -61,7 +61,9 @@ internal static class ModelConfigurationAnalyzer
                 ? new ModelConfiguration(null, DiagnosticInfo.Create(DiagnosticDescriptors.ValueConverterNotSupported, name, method.Name, reason))
                 : ConvertedTypes.ConvertedClass(method, invocation, model) is { } converted
                     ? new ModelConfiguration(null, null, ConvertedTypes.Key(converted))
-                    : null;
+                    : ConvertedTypes.ConvertedCollection(method, invocation, model) is { } collection
+                        ? new ModelConfiguration(null, null, collection)
+                        : null;
         }
 
         return method.Name == HasQueryFilter ? AnalyzeQueryFilter(invocation, method, model, cancellationToken) : null;
@@ -92,8 +94,9 @@ internal static class ModelConfigurationAnalyzer
             || type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte }
             || type is ITypeParameterSymbol
             || ConvertedTypes.ConvertedClass(method, invocation, model) is not null
+            || ConvertedTypes.ConvertedCollection(method, invocation, model) is not null
             ? null
-            : $"the property type '{type.ToDisplayString()}' is a collection, which KetPsi.EntityFrameworkCore reads as a primitive collection or a navigation; only value types, strings, byte arrays and classes that are no collection can be converted yet";
+            : $"the type '{type.ToDisplayString()}' is a collection, which KetPsi.EntityFrameworkCore reads as a primitive collection or a navigation unless its converter is configured on the property, with Property(x => x.Name) or Property(\"Name\") of a generic EntityTypeBuilder<TEntity>";
     }
 
     private static ModelConfiguration AnalyzeQueryFilter(

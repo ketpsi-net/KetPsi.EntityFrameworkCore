@@ -1167,6 +1167,10 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("DefaultIfEmptyIncluded", ["p101"]);
         cases.Add("DefaultIfEmptyIncluded", ["nope"]);
         cases.Add("DefaultIfEmptyFirst", [4]);
+        cases.Add("ConvertedCollectionTickets", []);
+        cases.Add("ConvertedCollectionTracked", [5]);
+        cases.Add("ConvertedCollectionProjected", []);
+        cases.Add("ConvertedCollectionAnonymous", []);
         cases.Add("UnionBlogs", [4]);
         cases.Add("UnionTracked", [4]);
         cases.Add("UnionWhereCount", [3]);
@@ -1413,7 +1417,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
     // The cases that leave entities in the change tracker; every other case must leave it empty.
     private static readonly HashSet<string> TrackingCases = new(StringComparer.Ordinal)
     {
-        "ReverseFirstTracked()", "DefaultIfEmptyTracked(4)", "UnionTracked(4)",
+        "ReverseFirstTracked()", "DefaultIfEmptyTracked(4)", "UnionTracked(4)", "ConvertedCollectionTracked(5)",
         "Tracked(4)", "AsTrackingAfterAsNoTracking()", "AsTrackingWithBehavior(TrackAll)", "TrackedFirst()",
         "TrackedToListAsync()", "GadgetsTrackedByUpperName(DUNE)", "TrackedSingleOrDefaultAsync(5)", "RequeryKeepsTrackedValues()", "LoadModifySave(2)",
         "LoadModifyShadowSaveAsync(7)", "IncludePosts()", "IncludeAuthor()", "IncludeRequiredBlog()", "IncludePostsThenComments()",

@@ -226,7 +226,7 @@ internal sealed partial class ProjectionTranslator
             var owner = path.Owner;
             for (var i = 0; i < path.Rest.Count; i++)
             {
-                if (EntityShapeBuilder.IsReadableScalar(path.Rest[i].Type))
+                if (EntityShapeBuilder.IsReadableColumn(path.Rest[i]))
                 {
                     return i == path.Rest.Count - 1 ? [new Alias(memberPath, path.Path, owner, path.Rest[i])] : [];
                 }
@@ -282,7 +282,7 @@ internal sealed partial class ProjectionTranslator
         {
             return translator.MemberPath(operation) is { Column: null, Rest.Count: > 0 } path
                 && IsReadable(path, body)
-                && EntityShapeBuilder.IsReadableScalar(path.Rest[path.Rest.Count - 1].Type)
+                && EntityShapeBuilder.IsReadableColumn(path.Rest[path.Rest.Count - 1])
                     ? path.Path
                     : null;
         }
@@ -629,6 +629,11 @@ internal sealed partial class ProjectionTranslator
         for (var i = 0; i < rest.Count; i++)
         {
             var type = rest[i].Type;
+            if (ConvertedTypes.ContainsProperty(rest[i]))
+            {
+                return i == rest.Count - 1;
+            }
+
             if (EntityShapeBuilder.IsCollectionNavigation(type))
             {
                 throw Fail(syntax, ReasonCollection);
@@ -805,7 +810,7 @@ internal sealed partial class ProjectionTranslator
 
             // A mutable struct can be a complex type or a column with a converter: its reader reads either, as the
             // model says.
-            if (isLast && EntityShapeBuilder.IsReadableScalar(property.Type) && !EntityShapeBuilder.IsComplexStructCandidate(property.Type))
+            if (isLast && EntityShapeBuilder.IsReadableColumn(property) && !EntityShapeBuilder.IsComplexStructCandidate(property.Type))
             {
                 return Column(entity, property, path.Path, syntax, asNullable);
             }
@@ -1202,7 +1207,7 @@ internal sealed partial class ProjectionTranslator
             => Model.GetOperation(expression, CancellationToken) is IPropertyReferenceOperation operation
                 && translator.MemberPath(operation) is { } path
                 && IsReadable(path, expression)
-                && (path.IsColumn || path.Rest.Count > 0 && EntityShapeBuilder.IsReadableScalar(path.Rest[path.Rest.Count - 1].Type));
+                && (path.IsColumn || path.Rest.Count > 0 && EntityShapeBuilder.IsReadableColumn(path.Rest[path.Rest.Count - 1]));
 
         // The name after the dot in a member access, which belongs to the expression before it.
         private static bool IsMemberName(ExpressionSyntax expression)

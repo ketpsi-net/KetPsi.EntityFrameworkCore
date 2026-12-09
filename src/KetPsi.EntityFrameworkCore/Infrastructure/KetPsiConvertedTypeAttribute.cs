@@ -12,6 +12,12 @@ namespace KetPsi.EntityFrameworkCore.Infrastructure;
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
 public sealed class KetPsiConvertedTypeAttribute(Type type) : Attribute
 {
-    /// <summary>The converted class.</summary>
+    /// <summary>The converted class, or the entity whose <see cref="Property"/> is converted.</summary>
     public Type Type { get; } = type;
+
+    /// <summary>
+    /// The property of the entity <see cref="Type"/> whose collection a converter stores in one column, such as a
+    /// <c>List&lt;string&gt;</c> stored as a string; <see langword="null"/> when <see cref="Type"/> is a converted class.
+    /// </summary>
+    public string? Property { get; set; }
 }

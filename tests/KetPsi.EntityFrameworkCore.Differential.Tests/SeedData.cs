@@ -395,5 +395,6 @@ internal static class SeedData
             DueAt = new DateTime(2024, 2, id, 9, 30, 0, DateTimeKind.Utc),
             Link = id % 3 == 0 ? null : new Uri($"https://t.example/{code}"),
             Contact = id % 2 == 0 ? null : new Email($"{code}@t{id % 3}.example"),
+            Labels = id % 2 == 0 ? [] : [code, "l" + id],
         };
 }

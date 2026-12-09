@@ -159,6 +159,9 @@ public sealed class Ticket
     /// <summary>A class EF Core stores as text with its own converter.</summary>
     public Uri? Link { get; set; }
 
+    /// <summary>A collection a converter stores as one comma-separated string, not a primitive collection.</summary>
+    public List<string> Labels { get; set; } = [];
+
     /// <summary>A class stored as text through the model's converter.</summary>
     public Email? Contact { get; set; }
 
@@ -634,6 +637,12 @@ public sealed class DiffDb(string connectionString, int tenantId, CommandCounter
             t.Property(x => x.Points).HasConversion(v => v.ToString(), v => int.Parse(v!, System.Globalization.CultureInfo.InvariantCulture)).HasMaxLength(10);
             t.Property(x => x.DueAt).HasConversion(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
             t.Property(x => x.Link).HasMaxLength(50);
+            t.Property(x => x.Labels).HasConversion(
+                v => string.Join(',', v),
+                v => v.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList(),
+                new Microsoft.EntityFrameworkCore.ChangeTracking.ValueComparer<List<string>>(
+                    (a, b) => a!.SequenceEqual(b!), v => v.Aggregate(0, (h, s) => HashCode.Combine(h, s.GetHashCode(StringComparison.Ordinal))), v => v.ToList()))
+                .HasMaxLength(50);
             t.Property(x => x.Contact).HasConversion(v => v!.Address, v => new Email(v)).HasMaxLength(30);
             t.HasQueryFilter(x => !x.IsArchived);
         });

@@ -162,4 +162,13 @@ public static partial class Queries
         db.SaveChanges();
         return ticket;
     }
+
+    public static List<Ticket> ConvertedCollectionTickets(DiffDb db) => db.Tickets.AsNoTracking().OrderBy(t => t.Id).ToList();
+
+    public static List<Ticket> ConvertedCollectionTracked(DiffDb db, int points) => db.Tickets.Where(t => t.Points > points).OrderBy(t => t.Id).ToList();
+
+    public static List<List<string>> ConvertedCollectionProjected(DiffDb db) => db.Tickets.OrderBy(t => t.Id).Select(t => t.Labels).ToList();
+
+    public static object ConvertedCollectionAnonymous(DiffDb db)
+        => db.Tickets.OrderByDescending(t => t.Id).Select(t => new { t.Id, t.Labels, Count = t.Notes.Count }).ToList();
 }

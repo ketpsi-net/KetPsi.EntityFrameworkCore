@@ -107,9 +107,6 @@ public sealed class ValueConverterGenerationTests
 
     [Theory]
     [InlineData(
-        "modelBuilder.Entity<Holder>().Property(h => h.Tags).HasConversion(t => string.Join(',', t), v => v.Split(',', StringSplitOptions.None).ToList());",
-        "the property type 'System.Collections.Generic.List<string>' is a collection, which KetPsi.EntityFrameworkCore reads as a primitive collection or a navigation; only value types, strings, byte arrays and classes that are no collection can be converted yet")]
-    [InlineData(
         "modelBuilder.Entity(typeof(Holder)).Property(\"Code\").HasConversion<string>();",
         "configure the property with Property(x => x.Name), Property(\"Name\") of a generic EntityTypeBuilder<TEntity> or Properties<T>(), so its type is known at build time")]
     public void ConverterKetPsiCannotRead_ReportsKP3002(string configuration, string reason)
@@ -260,6 +257,44 @@ public sealed class ValueConverterGenerationTests
             StringComparison.Ordinal));
 
         Assert.DoesNotContain(run.Diagnostics, static d => d.Id == "KP3002");
+    }
+
+    [Theory]
+    [InlineData("Property(h => h.Tags)")]
+    [InlineData("Property(\"Tags\")")]
+    public void ConverterOnACollectionProperty_ReadsItAsAColumn(string property)
+    {
+        var run = GeneratorHost.Run(TestSources.Usings + $$"""
+            namespace App;
+
+            public sealed class Holder
+            {
+                public int Id { get; set; }
+                public List<string> Tags { get; set; } = [];
+                public List<int> Scores { get; set; } = [];
+            }
+
+            public sealed class HolderDb : DbContext
+            {
+                public DbSet<Holder> Holders => Set<Holder>();
+
+                protected override void OnModelCreating(ModelBuilder modelBuilder)
+                    => modelBuilder.Entity<Holder>().{{property}}.HasConversion(new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<List<string>, string>(
+                        t => string.Join(',', t), v => v.Split(',', StringSplitOptions.None).ToList()));
+            }
+
+            public static class Queries
+            {
+                public static List<Holder> All(HolderDb db) => db.Holders.ToList();
+
+                public static List<List<string>> Tags(HolderDb db) => db.Holders.Select(h => h.Tags).ToList();
+            }
+            """);
+
+        Assert.Empty(run.Diagnostics);
+        var readers = run.Generated("KetPsi.EntityReaders.g.cs");
+        Assert.Contains("GetFieldValue<global::System.Collections.Generic.List<string>>", readers, StringComparison.Ordinal);
+        Assert.Contains("Property = \"Tags\"", run.Generated("KetPsi.ConvertedTypes.g.cs"), StringComparison.Ordinal);
     }
 
     [Fact]

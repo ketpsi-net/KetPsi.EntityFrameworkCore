@@ -42,6 +42,75 @@ internal static class ConvertedTypes
 
     private const string SqlVector = "global::Microsoft.Data.SqlTypes.SqlVector<T>";
 
+    /// <summary>
+    /// Whether the property, or the one of that name of an entity or a base type, has a converter
+    /// that stores its collection in one column, such as a <c>List&lt;string&gt;</c> stored as a comma-separated string:
+    /// it is a column read through the converter, not a primitive collection.
+    /// </summary>
+    public static bool ContainsProperty(IPropertySymbol property)
+        => property.ContainingType is { } owner && ContainsProperty(owner, property.Name);
+
+    /// <inheritdoc cref="ContainsProperty(IPropertySymbol)"/>
+    public static bool ContainsProperty(INamedTypeSymbol entity, string name)
+    {
+        for (var type = entity; type is not null && t_current is { } current; type = type.BaseType)
+        {
+            if (current.Contains(PropertyKey(Key(type), name)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The name a converted collection property is known by: its entity's <see cref="Key"/>, a bar and its name.</summary>
+    public static string PropertyKey(string entityKey, string name) => entityKey + "|" + name;
+
+    /// <summary>
+    /// The converted collection property a converter call configures, as a <see cref="PropertyKey"/>, or
+    /// <see langword="null"/>: a collection other than <c>string</c> and <c>byte[]</c>, converted on
+    /// <c>Property(x => x.Name)</c> or <c>Property("Name")</c> of a generic entity type builder.
+    /// </summary>
+    public static string? ConvertedCollection(IMethodSymbol method, InvocationExpressionSyntax invocation, SemanticModel model)
+    {
+        if (method.ContainingType?.Name != "PropertyBuilder" || !IsCollection(ConvertedType(method, invocation, model))
+            || invocation.Expression is not MemberAccessExpressionSyntax { Expression: InvocationExpressionSyntax property }
+            || property.Expression is not MemberAccessExpressionSyntax receiver
+            || model.GetTypeInfo(receiver.Expression).Type is not INamedTypeSymbol { IsGenericType: true } entityBuilder
+            || entityBuilder.TypeArguments[entityBuilder.TypeArguments.Length - 1] is not INamedTypeSymbol entity
+            || property.ArgumentList.Arguments.Count != 1)
+        {
+            return null;
+        }
+
+        var name = property.ArgumentList.Arguments[0].Expression switch
+        {
+            LambdaExpressionSyntax { Body: MemberAccessExpressionSyntax member } => member.Name.Identifier.ValueText,
+            var expression when model.GetConstantValue(expression) is { HasValue: true, Value: string constant } => constant,
+            _ => null,
+        };
+
+        // Keyed by the type that declares it, which every entity of a hierarchy reads it through.
+        for (var type = entity; name is not null && type is not null; type = type.BaseType)
+        {
+            if (type.GetMembers(name).OfType<IPropertySymbol>().Any())
+            {
+                return PropertyKey(Key(type), name);
+            }
+        }
+
+        return name is null ? null : PropertyKey(Key(entity), name);
+    }
+
+    /// <summary>Whether the type is a collection a primitive collection or a navigation would read, not a string or bytes.</summary>
+    public static bool IsCollection(ITypeSymbol? type)
+        => type is not null && type.SpecialType != SpecialType.System_String
+            && type is not IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte }
+            && (type is IArrayTypeSymbol
+                || type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
+                || type.AllInterfaces.Any(static i => i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T));
+
     /// <summary>Makes the converted classes of <paramref name="compilation"/> the ones the analysis on this thread sees.</summary>
     public static Scope Enter(Compilation compilation)
     {
@@ -136,7 +205,8 @@ internal static class ConvertedTypes
                     && attribute.ConstructorArguments.Length == 1
                     && attribute.ConstructorArguments[0].Value is ITypeSymbol type)
                 {
-                    names.Add(Key(type));
+                    var property = attribute.NamedArguments.FirstOrDefault(static a => a.Key == "Property").Value.Value as string;
+                    names.Add(property is null ? Key(type) : PropertyKey(Key(type), property));
                 }
             }
         }
@@ -149,9 +219,16 @@ internal static class ConvertedTypes
                 if (invocation.Expression is MemberAccessExpressionSyntax access && ConverterMethods.Contains(access.Name.Identifier.ValueText))
                 {
                     model ??= compilation.GetSemanticModel(tree);
-                    if (model.GetSymbolInfo(invocation).Symbol is IMethodSymbol method && ConvertedClass(method, invocation, model) is { } converted)
+                    if (model.GetSymbolInfo(invocation).Symbol is IMethodSymbol method)
                     {
-                        names.Add(Key(converted));
+                        if (ConvertedClass(method, invocation, model) is { } converted)
+                        {
+                            names.Add(Key(converted));
+                        }
+                        else if (ConvertedCollection(method, invocation, model) is { } collection)
+                        {
+                            names.Add(collection);
+                        }
                     }
                 }
             }

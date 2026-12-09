@@ -346,7 +346,10 @@ internal static class ModelBinder
 
         // A collection: an array, or an enumerable generic type such as List<string>, not Nullable<T> of a converted enum.
         var clrType = property.ClrType;
-        if (clrType == typeof(string) || clrType == typeof(byte[]) || property.GetTypeMapping().Converter?.ProviderClrType != typeof(string)
+        // EF Core's own JSON converter makes a primitive collection; another converter stores the collection as it says.
+        if (clrType == typeof(string) || clrType == typeof(byte[])
+            || property.GetTypeMapping().Converter is not { ProviderClrType: var provider } converter || provider != typeof(string)
+            || !converter.GetType().Name.StartsWith("CollectionToJsonStringConverter", StringComparison.Ordinal)
             || !clrType.IsArray && (Nullable.GetUnderlyingType(clrType) is not null || !typeof(System.Collections.IEnumerable).IsAssignableFrom(clrType)))
         {
             return null;
