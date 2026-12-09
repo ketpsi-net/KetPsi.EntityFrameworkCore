@@ -761,7 +761,8 @@ internal static partial class CallSiteAnalyzer
                         return new ProjectionSource(grouped.EntityType, grouped.Group?.ResultProjection, isPaged);
                     }
 
-                    isPaged |= family == Family.Queryable && name is "Skip" or "Take" or "Distinct" or "Union" or "Concat" or "Intersect" or "Except";
+                    // A set operation's rows are read through the projection's members too, as its derived table names them.
+                    isPaged |= family == Family.Queryable && name is "Skip" or "Take" or "Distinct";
                     source = GetSource(invocation);
                     break;
                 case ILocalReferenceOperation local:

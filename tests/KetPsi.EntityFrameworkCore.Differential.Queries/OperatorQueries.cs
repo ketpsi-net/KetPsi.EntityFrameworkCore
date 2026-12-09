@@ -143,6 +143,34 @@ public static partial class Queries
 
     public static int ConcatValuesDistinct(DiffDb db, List<int> ids) => db.Blogs.Select(b => b.Rating).Concat(ids).Distinct().Count();
 
+    // Where, orderings and the predicate terminals after a set operation of projections read its columns, as EF Core does.
+    public static List<string> UnionNamesThenWhere(DiffDb db, int rating)
+        => db.Blogs.Where(b => b.Rating > rating).Select(b => b.Name).Union(db.Posts.Select(p => p.Title)).Where(n => n.StartsWith("B")).OrderBy(n => n).ToList();
+
+    public static List<int> ConcatValuesThenOrdered(DiffDb db, List<int> ids)
+        => db.Blogs.Select(b => b.Rating).Concat(ids).OrderByDescending(x => x).Take(4).ToList();
+
+    public static object UnionAnonymousThenWhere(DiffDb db, int id)
+        => db.Blogs.Select(b => new { b.Id, b.Name }).Union(db.Posts.Select(p => new { Id = p.BlogId, Name = p.Title }))
+            .Where(x => x.Id > id).OrderBy(x => x.Name).ThenBy(x => x.Id).Select(x => x.Name).ToList();
+
+    public static int ExceptIdsCountWhere(DiffDb db, int rating) => db.Blogs.Select(b => b.Id).Except(db.Posts.Select(p => p.BlogId)).Count(x => x > rating);
+
+    public static List<int> IntersectThenPaged(DiffDb db)
+        => db.Blogs.Select(b => b.Id).Intersect(db.Posts.Select(p => p.BlogId)).OrderBy(x => x).Skip(1).Take(2).ToList();
+
+    public static List<int> UnionTwiceThenWhere(DiffDb db, int min)
+        => db.Blogs.Select(b => b.Id).Union(db.Posts.Select(p => p.BlogId)).Concat(db.Comments.Select(c => c.Id)).Where(x => x > min).OrderBy(x => x).ToList();
+
+    public static List<string> UnionNavigationThenWhere(DiffDb db)
+        => db.Posts.Select(p => p.Blog.Name).Union(db.Blogs.Select(b => b.Name)).Where(n => n != "Alpha").OrderBy(n => n).ToList();
+
+    public static object UnionThenReselect(DiffDb db, int id)
+        => db.Blogs.Select(b => new { b.Id, b.Rating }).Union(db.Posts.Select(p => new { Id = p.Id, Rating = p.BlogId })).Where(x => x.Rating > 1)
+            .OrderBy(x => x.Id).Select(x => new { x.Id, Twice = x.Rating * 2 }).ToList();
+
+    public static bool UnionNamesAny(DiffDb db, string name) => db.Blogs.Select(b => b.Name).Union(db.Posts.Select(p => p.Title)).Any(n => n == name);
+
     public static List<TicketId> UnionConvertedValues(DiffDb db, List<TicketId> ids) => db.Tickets.Select(t => t.Id).Union(ids).ToList();
 
     public static object GroupComputedElementRows(DiffDb db, int limit)

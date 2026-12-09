@@ -719,10 +719,11 @@ internal sealed class SqlBuilder
     /// </summary>
     private void ApplySetOperation(SetOperationNode set)
     {
-        var left = RenderSetOperand();
+        var left = RenderSetOperand(out var paths);
         if (set.Other is null)
         {
             CombineWithValues(set, left);
+            Combine(paths);
             return;
         }
 
@@ -747,7 +748,40 @@ internal sealed class SqlBuilder
         }
 
         _state = outer;
+        Combine(paths);
     }
+
+    // The rows of a set operation of projections: each projected path names a column of its derived table, which the
+    // operators after it read, as EF Core reads the projection's members there.
+    private void Combine(IReadOnlyList<(string Path, BoundProperty Property)>? paths)
+    {
+        _combined = paths is not null && State.Columns is { } columns && columns.Count == paths.Count
+            ? new CombinedRows(State, paths, [.. columns])
+            : null;
+    }
+
+    private (SqlColumn Column, BoundProperty Property)? CombinedColumn(string path)
+    {
+        if (_combined is not { } combined || !ReferenceEquals(State, combined.State))
+        {
+            return null;
+        }
+
+        for (var i = 0; i < combined.Paths.Count; i++)
+        {
+            if (string.Equals(combined.Paths[i].Path, path, StringComparison.Ordinal))
+            {
+                // Either side can hold a null, so the column is read as nullable when the property is.
+                return (combined.Columns[i], combined.Paths[i].Property);
+            }
+        }
+
+        return null;
+    }
+
+    private sealed record CombinedRows(SelectState State, IReadOnlyList<(string Path, BoundProperty Property)> Paths, IReadOnlyList<SqlColumn> Columns);
+
+    private CombinedRows? _combined;
 
     /// <summary>
     /// Combines a projection of one value with values in memory: a table of them, each one a parameter typed as the
@@ -826,7 +860,19 @@ internal sealed class SqlBuilder
     /// and values SQL computes, so the operands' columns line up.
     /// </summary>
     private (string Sql, List<SqlColumn> Selected, IReadOnlyList<string> Names, IReadOnlyList<SqlColumn>? Columns) RenderSetOperand()
+        => RenderSetOperand(out _);
+
+    /// <summary>
+    /// <see cref="RenderSetOperand()"/>, with the property each projected column reads, as the operators after the set
+    /// operation name it; null for the entity's rows or a computed value.
+    /// </summary>
+    private (string Sql, List<SqlColumn> Selected, IReadOnlyList<string> Names, IReadOnlyList<SqlColumn>? Columns) RenderSetOperand(
+        out IReadOnlyList<(string Path, BoundProperty Property)>? paths)
     {
+        paths = State.Pending is { Values.Count: 0, Columns.Count: > 0 } projected
+            ? [.. projected.Columns.Select(p => (p, ResolvePath(p).Property))]
+            : _combined is { } previous && ReferenceEquals(State, previous.State) && State.Pending is null ? previous.Paths : null;
+
         if (State.Keys is not null || State.Pending is { } pending
             && (pending.EntityPaths.Count > 0 || pending.HasCollections || pending.KeyColumns is not null
                 || pending.Values.Count > 0 && pending.Columns.Count + pending.Values.Count > 1))
@@ -871,6 +917,12 @@ internal sealed class SqlBuilder
     /// </summary>
     private void EnsureEntityRows()
     {
+        // The rows of a set operation of projections are read through the projection's paths, which name its columns.
+        if (_combined is { } combined && ReferenceEquals(State, combined.State) && !State.HasPaging && !State.Distinct && State.Keys is null)
+        {
+            return;
+        }
+
         if (State.Columns is not null || State.Keys is not null || State.Pending is not null && (State.HasPaging || State.Distinct))
         {
             throw new UnreachableException("Where, OrderBy, Join and Select follow a projection only before any paging.");
@@ -2351,6 +2403,11 @@ internal sealed class SqlBuilder
     /// </summary>
     private (SqlColumn Column, BoundProperty Property) ResolvePath(string path)
     {
+        if (CombinedColumn(path) is { } combined)
+        {
+            return combined;
+        }
+
         if (IsOuterName(path))
         {
             return OuterBuilder(path).ResolvePath(path[1..]);
@@ -2394,6 +2451,11 @@ internal sealed class SqlBuilder
     /// <summary>The column a property path reads, joining the navigations it goes through.</summary>
     private SqlColumn ResolveColumn(string path)
     {
+        if (CombinedColumn(path) is { } combined)
+        {
+            return combined.Column;
+        }
+
         var (navigationPath, name) = SplitPropertyPath(path);
         var target = GetTarget(navigationPath, entity: null);
         return RootColumn(target.Entity.GetProperty(name), target.Alias);

@@ -1168,6 +1168,16 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("DefaultIfEmptyIncluded", ["p101"]);
         cases.Add("DefaultIfEmptyIncluded", ["nope"]);
         cases.Add("DefaultIfEmptyFirst", [4]);
+        cases.Add("UnionNamesThenWhere", [2]);
+        cases.Add("ConcatValuesThenOrdered", [new List<int> { 100, 3, 7 }]);
+        cases.Add("UnionAnonymousThenWhere", [1]);
+        cases.Add("ExceptIdsCountWhere", [2]);
+        cases.Add("IntersectThenPaged", []);
+        cases.Add("UnionNamesAny", ["Beta"]);
+        cases.Add("UnionTwiceThenWhere", [3]);
+        cases.Add("UnionNavigationThenWhere", []);
+        cases.Add("UnionThenReselect", [1]);
+        cases.Add("UnionNamesAny", ["nope"]);
         cases.Add("DefaultIfEmptyThenNames", [4]);
         cases.Add("DefaultIfEmptyThenNames", [9]);
         cases.Add("DefaultIfEmptyThenRatings", [4]);

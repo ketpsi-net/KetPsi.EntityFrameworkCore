@@ -118,8 +118,10 @@ var page = await db.Blogs
   read, such as `db.Blogs.Where(...).Union(db.Blogs.Where(...)).OrderBy(b => b.Name)`. The other sequence is a
   query, such as `db.Posts.Select(p => p.Title)`, or after a `Select` of one value a collection of values in memory
   (`db.Blogs.Select(b => b.Id).Concat(ids)`), sent as parameters, as EF Core sends a parameter collection. A list of
-  entities and a comparer overload are KP1001, as EF Core can't translate them either. After a set operation on a
-  projection, only `Skip`, `Take`, `Distinct`, aggregates and terminals follow (KP1007). Both sides
+  entities and a comparer overload are KP1006, as EF Core can't translate them either. After a set operation on a
+  projection of columns, `Where`, orderings, `Select` and the predicate terminals read its members, as its derived
+  table's columns (`Select(b => b.Name).Union(...).Where(n => n.StartsWith("B")).OrderBy(n => n)`); after paging
+  (`Skip`, `Take`, `Distinct`) only aggregates and terminals follow (KP1007). Both sides
   must select the same columns: one entity type, or projections of members read from columns and computed values, matched
   by position; a projection of an entity or of a collection throws `NotSupportedException`. `IgnoreQueryFilters()` on
   either side applies to both, as in EF Core.
