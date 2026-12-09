@@ -81,7 +81,8 @@ targets `net9.0`, `net10.0` and `net11.0` with EF Core 9, 10 and 11; EF Core 8 i
   (`GREATEST`, `LEAST`), and `EF.Functions.Greatest` and `Least` with EF Core 11.
 - The SQL Server functions of `EF.Functions`: `DateFromParts` and the other `*FromParts`, `DataLength`, `IsDate`,
   `IsNumeric`, `Collate`, `Random`, `AtTimeZone`, `PatIndex`, the full-text `Contains` and `FreeText`, and
-  `VectorDistance` of SQL Server 2025 on a `SqlVector<float>` column (EF Core 10 and later); the
+  `VectorDistance` of SQL Server 2025 on a `SqlVector<float>` column (EF Core 10 and later; from EF Core 11 on, a
+  vector is not loaded with its entity, only when projected, as in EF Core); the
   statistics `EF.Functions.StandardDeviationSample`, `StandardDeviationPopulation`, `VarianceSample` and
   `VariancePopulation` of a group's values.
 - `string.Equals(value)`, enums, nullable properties.

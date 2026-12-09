@@ -50,6 +50,7 @@ internal sealed class EntityTracker<[DynamicallyAccessedMembers(EntityMembers.Re
         }
 
         entry.State = EntityState.Unchanged;
+        EntityTracker.MarkNotLoaded(entry, _entity);
         EntityTracker.AttachOwned(entry, _entity);
         return entity;
     }
@@ -58,6 +59,20 @@ internal sealed class EntityTracker<[DynamicallyAccessedMembers(EntityMembers.Re
 /// <summary>Tracks the owned objects stored in a tracked entity's row.</summary>
 internal static class EntityTracker
 {
+    /// <summary>Marks the properties the entity's row doesn't hold as not loaded, as EF Core marks them.</summary>
+    public static void MarkNotLoaded(Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry entry, BoundEntity entity)
+    {
+#if NET11_0_OR_GREATER
+        foreach (var property in entity.NotLoaded)
+        {
+            if (entry.Metadata.FindProperty(property.Name) is not null)
+            {
+                entry.Property(property.Name).IsLoaded = false;
+            }
+        }
+#endif
+    }
+
     /// <summary>Tracks the owned objects of <paramref name="entity"/>'s row, which <paramref name="owner"/> tracks.</summary>
     public static void AttachOwned(Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry owner, BoundEntity entity)
     {

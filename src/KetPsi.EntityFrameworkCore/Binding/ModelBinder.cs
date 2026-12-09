@@ -183,7 +183,9 @@ internal static class ModelBinder
 
         // A primitive collection's column is its own property; other JSON documents' columns are added once each.
         var columns = new HashSet<BoundProperty>(bound.Values, ReferenceEqualityComparer.Instance);
+        var notLoaded = NotLoaded(bound);
         var properties = bound.Values
+            .Where(p => !notLoaded.Contains(p))
             .Concat(nested.SelectMany(static n => n.AllProperties))
             .Concat(json.Select(static j => j.Container).Where(columns.Add))
             .ToArray();
@@ -227,7 +229,25 @@ internal static class ModelBinder
             json: json,
             source: source,
             isView: isView,
-            functionWithParameters: functionWithParameters);
+            functionWithParameters: functionWithParameters,
+            notLoaded: [.. notLoaded]);
+    }
+
+    // The properties EF Core leaves out of the entity's row: from EF Core 11 on, those whose IsAutoLoaded is false, such
+    // as a vector. Earlier versions load every property.
+    private static HashSet<BoundProperty> NotLoaded(Dictionary<IProperty, BoundProperty> bound)
+    {
+        var notLoaded = new HashSet<BoundProperty>(ReferenceEqualityComparer.Instance);
+#if NET11_0_OR_GREATER
+        foreach (var (property, column) in bound)
+        {
+            if (!property.IsAutoLoaded)
+            {
+                notLoaded.Add(column);
+            }
+        }
+#endif
+        return notLoaded;
     }
 
     /// <summary>

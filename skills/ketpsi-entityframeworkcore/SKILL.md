@@ -225,7 +225,9 @@ on a `DbSet`, but after any KetPsi operator they run the query and finish in mem
   - `EF.Functions.VectorDistance("cosine", x.Embedding, probe)` (EF Core 10 and later, SQL Server 2025) of a
     `SqlVector<float>` property mapped to a `vector(n)` column, in filters, orderings and projections:
     `VECTOR_DISTANCE(N'cosine', ...)`, the metric (`cosine`, `euclidean` or `dot`) written as a constant, as EF
-    Core writes it. The vector property is read like any column.
+    Core needs it. The vector property is read like any column, and a captured probe vector is a parameter. From EF
+    Core 11 on, a vector isn't loaded with its entity (`IsAutoLoaded` is false): the property keeps its default and
+    is marked not loaded when tracked, as EF Core does; project it (`Select(x => x.Embedding)`) to read it.
   - `EF.Functions.Greatest(a, b, ...)` and `Least(...)` are `GREATEST` and `LEAST` with EF Core 11, which translates
     them; EF Core 9 and 10 throw for them, and KetPsi reports KP2004 there.
   - Not translated, as in EF Core (KP2003): `DayOfWeek`, `Ticks`, `AddTicks`, `new DateTime(...)` of the row's values,
