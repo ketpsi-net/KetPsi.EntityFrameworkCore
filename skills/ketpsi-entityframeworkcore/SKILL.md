@@ -45,7 +45,7 @@ var page = await db.Blogs
 - `Include(x => x.Navigation)`, `ThenInclude(x => x.Navigation)`, `AsSplitQuery()`, `AsSingleQuery()`,
   `IgnoreAutoIncludes()` (see Include below).
 - `Select(x => ...)`, then `Skip`, `Take`, `Distinct`, aggregates and the terminals below, with a predicate when it
-  reads the projection's entity and column members (see Projections below).
+  reads the projection's entity and column members and the values it computes in SQL (see Projections below).
 - `FromSql($"...")`, `FromSqlInterpolated($"...")` and `FromSqlRaw("...", args)` on a `DbSet`, with any operator after
   them, and `db.Database.SqlQuery<T>($"...")` and `SqlQueryRaw<T>` for scalars and unmapped types (see Raw SQL below).
 - `Join(inner, outerKey, innerKey, (o, i) => ...)`, inner joins in method syntax (see Join below).
@@ -255,7 +255,9 @@ constant or a variable, orders nothing, as in EF Core. String methods work as in
 `b => b.Name.ToLower()`), and so do related collections (`b => b.Posts.Count`, `b => b.Posts.Max(p => p.Rating)`,
 `b => b.Posts.Any()`). Other collection queries (KP2005) and other methods (KP2003) are not translatable yet;
 anything else is KP2008. Computed keys are supported on the
-entity query; after a `Select` or `Join`, order by members that read one column.
+entity query; after a `Select` or `Join`, order by members that read one column or that the projection computes in
+SQL (`Select(b => new { b.Id, Score = b.Rating * 2 }).OrderBy(x => x.Score)`), which is computed again in the
+ordering, as EF Core writes it.
 
 **Lambdas** must be written at the call site, not passed as variables or method groups (KP1005).
 
@@ -860,7 +862,7 @@ use(count.Value, posts.Value, blog.Value);
 | KP1004 | Make the `SqlQuery<T>` result a scalar, or a class or record of column properties without navigations, constructible by generated code |
 | KP1005 | Write the lambda inline at the call |
 | KP1006 | Use the plain overload (no comparer, no index, no default value) |
-| KP1007 | Filter and order before `Select`; after it use `Skip`, `Take`, `Distinct` (no computed members), aggregates of one property, and terminals, plus `Where`, `OrderBy`, `Select`, `Join`, `ExecuteUpdate`, `ExecuteDelete` (of a projected entity) and terminals with a predicate that read its entity and column members before any paging (after a `Select` on groups, `Where` and `OrderBy` on keys and aggregates); `GroupBy` after the `Select`, or after `Where` and orderings on its members |
+| KP1007 | Filter and order before `Select`; after it use `Skip`, `Take`, `Distinct` (no computed members), aggregates of one property, and terminals, plus `Where`, `OrderBy`, `Select`, `Join`, `ExecuteUpdate`, `ExecuteDelete` (of a projected entity) and terminals with a predicate that read its entity and column members and the values it computes in SQL, before any paging (after a `Select` on groups, `Where` and `OrderBy` on keys and aggregates); `GroupBy` after the `Select`, or after `Where` and orderings on its members |
 | KP1008 | On groups use `Where`, `OrderBy`/`ThenBy`, `Select`, `Count`, `LongCount`, `Any`, `ToList`, `ToArray`; select the key and aggregates to page or take the first |
 | KP1009 | Rewrite the query expression with methods: `where` is `Where`, `orderby` is `OrderBy`/`ThenBy`, `select` is `Select` |
 | KP2001–KP2005 | Simplify the predicate to comparisons, arithmetic and the supported string methods on properties (or ones through reference navigations) and values; use `EF.Functions.Like` for patterns; query related collections with `Any`, `All`, counts and aggregates on the entity query |

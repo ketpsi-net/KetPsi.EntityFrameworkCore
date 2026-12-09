@@ -97,6 +97,12 @@ public static partial class Queries
             .Where(x => x.Category.Name.StartsWith("G"))
             .ExecuteUpdate(s => s.SetProperty(x => x.g.Note, x => x.Category.Name).SetProperty(x => x.g.Quantity, x => x.g.Quantity + 1)));
 
+    // A member the projection computes is read by the setters and the filter, computed again where they read it.
+    public static object UpdateGadgetsFromComputedMember(DiffDb db, int factor)
+        => UpdatedWithCategories(db, () => db.Gadgets.Select(g => new { g, Doubled = g.Quantity * factor })
+            .Where(x => x.Doubled > 4)
+            .ExecuteUpdate(s => s.SetProperty(x => x.g.Quantity, x => x.Doubled)));
+
     public static object UpdateCategoriesThroughProjection(DiffDb db, string suffix)
         => UpdatedWithCategories(db, () => db.Gadgets.Where(g => g.Quantity > 2).Select(g => g.Category).ExecuteUpdate(s => s.SetProperty(c => c.Name, c => c.Name + suffix)));
 

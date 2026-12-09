@@ -185,8 +185,9 @@ navigation is null, and a non-nullable value type there throws as it does in EF 
 Computed members are computed in SQL when they can be translated, as EF Core computes them (`p.Title.ToUpper()`,
 `p.Created.Year`, `Math.Round(p.Price, 2)`), and otherwise in C# on the values read, as EF Core evaluates the rest of a
 final projection on the client; captured values are read each time the query runs. After `Select`, `Skip`, `Take`, `Distinct`, aggregates and terminals are allowed, and
-`Where`, `OrderBy`, `Select`, `Join` and terminals with a predicate that read only its entity and column members, before
-any paging.
+`Where`, `OrderBy`, `Select`, `Join` and terminals with a predicate that read its entity and column members and the values
+it computes in SQL, before any paging: `Select(b => b.Rating * 2).Where(x => x > 4)` is `WHERE [b].[Rating] * 2 > 4`, as
+EF Core writes it. A member computed in C# can't be read by them (KP1007).
 Members can also be values of related collections, computed by the database as EF Core does: `Any`, `All`, counts,
 `Sum`, `Average`, `Min` and `Max` (`b.Posts.Count(p => p.IsPublic)`, `(int?)b.Posts.Max(p => p.Rating)`). They can be
 related collections too, such as `b.Posts` or `b.Posts.Where(...).OrderBy(...).Select(p => p.Title).ToList()`: each is

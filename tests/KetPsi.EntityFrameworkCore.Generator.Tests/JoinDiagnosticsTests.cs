@@ -47,7 +47,7 @@ public sealed class JoinDiagnosticsTests
     [InlineData("var r = db.Posts.Join(db.Blogs, p => p.BlogId + 1, b => b.Id, (p, b) => p.Id).ToList();", "KP2012", "p.BlogId + 1")]
     [InlineData("var r = db.Posts.Join(db.Blogs, p => p.BlogId, b => b.Id, (p, b) => b.Author!.Id).ToList();", "KP2009", "b.Author!.Id")]
     [InlineData("var r = db.Posts.Join(db.Blogs, p => p.BlogId, b => b.Id, (p, b) => new { p, b }).Take(2).Where(x => x.b.Rating > 1).ToList();", "KP1007", "Where")]
-    [InlineData("var r = db.Posts.Select(p => new { L = p.Id + 1 }).Where(x => x.L > 1).ToList();", "KP1007", "Where")]
+    [InlineData("var r = db.Posts.Select(p => new { L = p.Id + 1 }).Take(1).Where(x => x.L > 1).ToList();", "KP1007", "Where")]
     [InlineData("var r = db.Posts.Join(db.Blogs, p => p.BlogId, b => b.Id, (p, b) => new { p, b }).Skip(1).Any(x => x.b.Rating > 1);", "KP1007", "Any")]
     [InlineData("var r = db.Posts.Join(db.Blogs, p => p.BlogId, b => b.Id, (p, b) => new { p, b }).Count(x => x.b.Name.PadLeft(2) == \"a\");", "KP2001", "x.b.Name.PadLeft(2)")]
     [InlineData("var r = db.Posts.Join(db.Blogs, p => p.BlogId, b => b.Id, (p, b) => new { p, b }).Where(x => x.b.Name.PadLeft(2) == \"a\").ToList();", "KP2001", "x.b.Name.PadLeft(2)")]

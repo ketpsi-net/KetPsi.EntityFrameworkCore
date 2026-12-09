@@ -591,6 +591,14 @@ internal sealed class SqlBuilder
                 WrapIf(State.Distinct);
                 State.Pending = new Projection(
                     projection.Columns, projection.EntityPaths, projection.Values, projection.ValueSlots, projection.Collections.Count > 0);
+
+                // The operators after it read its computed values as =0, =1, ...; a Select over its members computes
+                // none of its own, so they stay readable through it.
+                if (projection.Values.Count > 0)
+                {
+                    _projected = new ProjectedValues(State, projection.Values, projection.ValueSlots);
+                }
+
                 break;
             case DistinctNode when State.Pending is { HasCollections: true }:
                 throw new InvalidOperationException(ExceptionMessages.DistinctWithCollections);
@@ -778,6 +786,34 @@ internal sealed class SqlBuilder
 
         return null;
     }
+
+    /// <summary>
+    /// A value a projection computes, named <c>=0</c>, <c>=1</c>, ... by its index, as the operators after the projection
+    /// read its member: computed again where they read it, as EF Core writes it, and typed as a computed key is.
+    /// </summary>
+    private (SqlColumn Column, BoundProperty Property)? ProjectedValue(string path)
+    {
+        if (path.Length < 2 || path[0] != ProjectedValuePrefix
+            || !int.TryParse(path.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var index))
+        {
+            return null;
+        }
+
+        if (_projected is not { } projected || !ReferenceEquals(projected.State, State) || index >= projected.Values.Count)
+        {
+            throw new UnreachableException("A projection's computed value is read only by the operators on its rows.");
+        }
+
+        var key = ComputedKey(projected.Values[index], projected.Slots);
+        return (key.Column, key.Value with { Name = path, ColumnName = path });
+    }
+
+    /// <summary>What starts the name of a projection's computed value, <c>=0</c>, as the generator writes it.</summary>
+    internal const char ProjectedValuePrefix = '=';
+
+    private sealed record ProjectedValues(SelectState State, IReadOnlyList<ValueTemplate> Values, IReadOnlyList<object?> Slots);
+
+    private ProjectedValues? _projected;
 
     private sealed record CombinedRows(SelectState State, IReadOnlyList<(string Path, BoundProperty Property)> Paths, IReadOnlyList<SqlColumn> Columns);
 
@@ -2408,6 +2444,11 @@ internal sealed class SqlBuilder
             return combined;
         }
 
+        if (ProjectedValue(path) is { } projected)
+        {
+            return projected;
+        }
+
         if (IsOuterName(path))
         {
             return OuterBuilder(path).ResolvePath(path[1..]);
@@ -2451,7 +2492,7 @@ internal sealed class SqlBuilder
     /// <summary>The column a property path reads, joining the navigations it goes through.</summary>
     private SqlColumn ResolveColumn(string path)
     {
-        if (CombinedColumn(path) is { } combined)
+        if ((CombinedColumn(path) ?? ProjectedValue(path)) is { } combined)
         {
             return combined.Column;
         }

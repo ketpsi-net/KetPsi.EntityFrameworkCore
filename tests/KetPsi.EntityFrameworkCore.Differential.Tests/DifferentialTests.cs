@@ -1174,6 +1174,17 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("ExceptIdsCountWhere", [2]);
         cases.Add("IntersectThenPaged", []);
         cases.Add("UnionNamesAny", ["Beta"]);
+        cases.Add("ComputedThenWhere", [4]);
+        cases.Add("ComputedMembersThenWhere", [2, 4]);
+        cases.Add("ComputedThenReselect", [10]);
+        cases.Add("CountedThenWhere", [1]);
+        cases.Add("EntityAndComputedThenWhere", [6]);
+        cases.Add("ComputedThenCount", [3]);
+        cases.Add("ComputedThenAny", ["!"]);
+        cases.Add("ComputedThenAny", ["?"]);
+        cases.Add("ComputedThenFirst", [4]);
+        cases.Add("ComputedThenJoin", [1]);
+        cases.Add("UpdateGadgetsFromComputedMember", [2]);
         cases.Add("UnionTwiceThenWhere", [3]);
         cases.Add("UnionNavigationThenWhere", []);
         cases.Add("UnionThenReselect", [1]);

@@ -57,6 +57,9 @@ internal sealed partial class ProjectionTranslator
 
     // The values the database computes, such as counts of collection navigations, and the slots their templates read.
     private readonly List<string> _values = [];
+
+    // The index of each value computed in SQL, by its expression, which the operators after the projection read as =i.
+    private readonly Dictionary<SyntaxNode, int> _valueIndexes = [];
     private readonly List<string> _valueSlots = [];
 
     // Captured values are numbered in source order, which is the order the runtime reads them from the tree, whatever
@@ -210,6 +213,14 @@ internal sealed partial class ProjectionTranslator
             return [.. group.Aliases.Select(a => a with { MemberPath = Alias.Combine(memberPath, [a.MemberPath.Substring(group.Prefix.Length).TrimStart('.')]) })];
         }
 
+        // A value computed in SQL, such as x.Rating * 2 or x.Posts.Count(), is read by the operators after the projection
+        // as its value, computed again where they read it, as EF Core does.
+        if (value.Syntax is ExpressionSyntax computed && _valueIndexes.TryGetValue(computed, out var valueIndex) && value.Type is { } valueType
+            && _parameters[_parameter] is { Count: 1 } rootAliases && rootAliases[0].Entity is var root)
+        {
+            return [new Alias(memberPath, ProjectedValuePrefix + valueIndex.ToString(CultureInfo.InvariantCulture), root, ScalarType: valueType)];
+        }
+
         // A value computed from a collection navigation stands for nothing an operator could read.
         if (MemberPath(value) is { } collectionPath && collectionPath.Rest.Any(static p => EntityShapeBuilder.IsCollectionNavigation(p.Type)))
         {
@@ -341,6 +352,9 @@ internal sealed partial class ProjectionTranslator
         return HoistedName(_hoisted.Count - 1);
     }
 
+    /// <summary>What starts the path of a value the projection computes, <c>=0</c>, as the runtime reads it.</summary>
+    public const string ProjectedValuePrefix = "=";
+
     private static string HoistedName(int index) => "__kp_read" + index.ToString(CultureInfo.InvariantCulture);
 
     // Values are read after the property paths, whose number is known once the translation is done.
@@ -417,6 +431,7 @@ internal sealed partial class ProjectionTranslator
 
         var index = _values.Count;
         _values.Add(template);
+        _valueIndexes[expression] = index;
         return Hoist(ReadColumn(shape, $"{Ordinals}[{ValueOrdinalPlaceholder(index)}]", throughNavigation: true, asNullable));
     }
 
@@ -527,6 +542,7 @@ internal sealed partial class ProjectionTranslator
 
         var index = _values.Count;
         _values.Add(template);
+        _valueIndexes[expression] = index;
         return Hoist(ReadColumn(shape, $"{Ordinals}[{ValueOrdinalPlaceholder(index)}]", throughNavigation: true, asNullable));
     }
 

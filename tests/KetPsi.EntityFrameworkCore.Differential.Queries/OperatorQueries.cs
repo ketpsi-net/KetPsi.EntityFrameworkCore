@@ -169,6 +169,34 @@ public static partial class Queries
         => db.Blogs.Select(b => new { b.Id, b.Rating }).Union(db.Posts.Select(p => new { Id = p.Id, Rating = p.BlogId })).Where(x => x.Rating > 1)
             .OrderBy(x => x.Id).Select(x => new { x.Id, Twice = x.Rating * 2 }).ToList();
 
+    // Where, orderings and Select after a projection that computes a value read it computed again, as EF Core writes it.
+    public static List<int> ComputedThenWhere(DiffDb db, int min) => db.Blogs.Select(b => b.Rating * 2).Where(x => x > min).OrderBy(x => x).ToList();
+
+    public static object ComputedMembersThenWhere(DiffDb db, int factor, int min)
+        => db.Blogs.Select(b => new { b.Id, Score = b.Rating * factor, Upper = b.Name.ToUpper() })
+            .Where(x => x.Score > min && x.Upper.StartsWith("B") || x.Id == 1).OrderByDescending(x => x.Score).ThenBy(x => x.Id).ToList();
+
+    public static object ComputedThenReselect(DiffDb db, int offset)
+        => db.Blogs.Select(b => new { b.Id, Next = b.Rating + offset }).Where(x => x.Next > offset + 2).OrderBy(x => x.Next).ThenBy(x => x.Id)
+            .Select(x => new { x.Id, Twice = x.Next * 2 }).ToList();
+
+    public static object CountedThenWhere(DiffDb db, int min)
+        => db.Blogs.Select(b => new { b.Name, Posts = b.Posts.Count() }).Where(x => x.Posts >= min).OrderBy(x => x.Posts).ThenBy(x => x.Name).ToList();
+
+    public static object EntityAndComputedThenWhere(DiffDb db, int min)
+        => db.Blogs.Select(b => new { Blog = b, Score = b.Rating * 3 }).Where(x => x.Score > min).OrderBy(x => x.Blog.Id).Select(x => x.Blog.Name).ToList();
+
+    public static int ComputedThenCount(DiffDb db, int min) => db.Blogs.Select(b => (b.Views ?? 0) + b.Rating).Count(x => x > min);
+
+    public static bool ComputedThenAny(DiffDb db, string suffix) => db.Blogs.Select(b => b.Name + suffix).Any(n => n == "Beta!");
+
+    public static object ComputedThenFirst(DiffDb db, int min)
+        => db.Blogs.Select(b => new { b.Id, Score = b.Rating * 2 }).OrderBy(x => x.Score).ThenBy(x => x.Id).First(x => x.Score > min);
+
+    public static object ComputedThenJoin(DiffDb db, int offset)
+        => db.Blogs.Select(b => new { b.Name, Key = b.Id + offset }).Join(db.Posts, x => x.Key, p => p.BlogId, (x, p) => new { x.Name, p.Title })
+            .OrderBy(x => x.Title).ToList();
+
     public static bool UnionNamesAny(DiffDb db, string name) => db.Blogs.Select(b => b.Name).Union(db.Posts.Select(p => p.Title)).Any(n => n == name);
 
     public static List<TicketId> UnionConvertedValues(DiffDb db, List<TicketId> ids) => db.Tickets.Select(t => t.Id).Union(ids).ToList();
