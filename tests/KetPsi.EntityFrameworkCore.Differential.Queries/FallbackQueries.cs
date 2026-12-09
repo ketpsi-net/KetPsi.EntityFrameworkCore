@@ -12,7 +12,7 @@ public static partial class Queries
     public static Task<int> FallbackUnincludedAsync(DiffDb db)
         => db.Posts.AsNoTracking().Select(p => p.Title).Concat(db.Posts.AsNoTracking().Select(p => p.Title)).CountAsync();
 
-    public static bool FallbackAll(DiffDb db, int rating) => db.Blogs.All(b => b.Rating >= rating);
+    public static bool FallbackAll(DiffDb db, int rating) => db.Blogs.Cast<Blog>().All(b => b.Rating >= rating);
 
     public static List<string> FallbackQuerySyntax(DiffDb db, int rating)
         => (from b in db.Blogs where b.Rating >= rating orderby b.Name select b.Name).ToList();

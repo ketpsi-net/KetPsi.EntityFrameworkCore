@@ -148,6 +148,26 @@ internal static class QueryRunner
         where T : class
         => Convert.ToBoolean(await ExecuteScalarAsync(query, QueryTerminal.Any, cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture);
 
+    public static bool Contains<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(SqlQueryable<T> query, T? item)
+        where T : class
+        => Any(query.WithTail(new ContainsNode(query.Tail, KeyValues(query.Context, item))));
+
+    public static Task<bool> ContainsAsync<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(
+        SqlQueryable<T> query, T? item, CancellationToken cancellationToken)
+        where T : class
+        => AnyAsync(query.WithTail(new ContainsNode(query.Tail, KeyValues(query.Context, item))), cancellationToken);
+
+    // An entity is in a query when its key is, as EF Core compares entities; a null entity has no key to match.
+    private static object?[] KeyValues<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(DbContext context, T? item)
+        where T : class
+    {
+        var key = context.Model.FindEntityType(typeof(T))?.FindPrimaryKey()
+            ?? throw new InvalidOperationException(ExceptionMessages.KeyReaderRequiresKey);
+        return item is null
+            ? new object?[key.Properties.Count]
+            : [.. key.Properties.Select(p => p.GetGetter().GetClrValueUsingContainingEntity(item))];
+    }
+
     /// <summary>Deletes the rows the query selects, without loading or tracking them, and returns how many were deleted.</summary>
     public static int ExecuteDelete<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(SqlQueryable<T> query)
         where T : class

@@ -214,6 +214,21 @@ public static class SqlProjection
     public static Task<bool> AnyAsync<T>(IQueryable<T> source, CancellationToken cancellationToken = default)
         => ProjectionRunner.AnyAsync(ToProjected(source), cancellationToken);
 
+    /// <summary>Whether every result matches the predicate, which is whether none fails it: <c>All</c>.</summary>
+    public static bool All<T>(IQueryable<T> source, PredicateTemplate predicate, object?[] values)
+        => !Any(Where(source, new NotTemplate(predicate), values));
+
+    /// <summary>Whether every result matches the predicate: <c>AllAsync</c>.</summary>
+    public static async Task<bool> AllAsync<T>(IQueryable<T> source, PredicateTemplate predicate, object?[] values, CancellationToken cancellationToken = default)
+        => !await AnyAsync(Where(source, new NotTemplate(predicate), values), cancellationToken).ConfigureAwait(false);
+
+    /// <summary>Whether a result is the value, a null one too: <c>Contains</c>, as EF Core's <c>IN</c> over the query.</summary>
+    public static bool Contains<T>(IQueryable<T> source, T value) => ProjectionRunner.Contains(ToProjected(source), value);
+
+    /// <summary>Whether a result is the value: <c>ContainsAsync</c>.</summary>
+    public static Task<bool> ContainsAsync<T>(IQueryable<T> source, T value, CancellationToken cancellationToken = default)
+        => ProjectionRunner.ContainsAsync(ToProjected(source), value, cancellationToken);
+
     /// <summary>
     /// Starts a query of a scalar or an unmapped type from SQL: <c>Database.SqlQuery</c>. The result columns are a
     /// scalar's <c>Value</c>, or the type's properties, which the operators after it read as any projection's.

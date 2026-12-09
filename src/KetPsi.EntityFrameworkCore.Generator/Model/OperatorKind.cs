@@ -62,4 +62,10 @@ internal enum OperatorKind
 
     /// <summary>A table-valued function's method of the context, which starts a query at the function.</summary>
     FromFunction,
+
+    /// <summary><c>All(predicate)</c>: whether no row fails the predicate.</summary>
+    All,
+
+    /// <summary><c>Contains(value)</c>: whether the query has the value, or the entity by its key.</summary>
+    Contains,
 }

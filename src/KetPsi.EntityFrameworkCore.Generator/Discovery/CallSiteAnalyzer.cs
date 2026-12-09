@@ -28,6 +28,8 @@ internal static partial class CallSiteAnalyzer
         "Distinct compares the projected values in SQL, so the projection cannot compute values in C#";
     private const string ReasonDistinctCollections =
         "Distinct cannot follow a projection that selects a collection, as in EF Core";
+    private const string ReasonContainsProjection =
+        "Contains works on a projection of one value, such as Select(x => x.Id).Contains(id)";
     private const string ReasonAggregateProjection =
         "an aggregate works on a projection of one property, such as Select(x => x.Price).Sum()";
     private const string ReasonAggregateSelector =
@@ -362,6 +364,11 @@ internal static partial class CallSiteAnalyzer
                 return parameters[1].Type.SpecialType == SpecialType.System_Int32
                     ? site.Supported(ElementAtKind(method.Name))
                     : site.Overload(ReasonRangeCount);
+            case "All":
+                return site.Supported(OperatorKind.All, lambdaOrdinal: 1, hasPredicate: true);
+            case "Contains":
+                // An entity is compared by its key, as EF Core compares it.
+                return parameters.Length == 2 ? site.Supported(OperatorKind.Contains) : site.Overload(ReasonComparer);
             default:
                 return site.Unsupported();
         }
@@ -411,6 +418,10 @@ internal static partial class CallSiteAnalyzer
                     : site.Supported(kind, isAsync: true);
             case "ElementAtAsync" or "ElementAtOrDefaultAsync":
                 return site.Supported(ElementAtKind(method.Name.Substring(0, method.Name.Length - "Async".Length)), isAsync: true);
+            case "AllAsync":
+                return site.Supported(OperatorKind.All, lambdaOrdinal: 1, hasPredicate: true, isAsync: true);
+            case "ContainsAsync":
+                return site.Supported(OperatorKind.Contains, isAsync: true);
             default:
                 return site.Unsupported();
         }
@@ -528,6 +539,13 @@ internal static partial class CallSiteAnalyzer
                 return site.SupportedAfterSelect(TerminalKind(method.Name));
             case Family.Queryable when method.Name is "ElementAt" or "ElementAtOrDefault" && parameters[1].Type.SpecialType == SpecialType.System_Int32:
                 return site.SupportedAfterSelect(ElementAtKind(method.Name));
+            case Family.Queryable or Family.EntityFramework when method.Name is "Contains" or "ContainsAsync":
+                // The projected value is compared, as EF Core compares it in IN over the query.
+                return parameters.Length != (family == Family.EntityFramework ? 3 : 2)
+                    ? site.Overload(ReasonComparer)
+                    : projection is { IsSingleValue: true } && IsColumnValue(parameters[1].Type)
+                        ? site.SupportedAfterSelect(OperatorKind.Contains, isAsync: family == Family.EntityFramework)
+                        : site.Reject(DiagnosticDescriptors.OperatorAfterSelectNotSupported, method.Name, ReasonContainsProjection);
             case Family.EntityFramework when method.Name is "ElementAtAsync" or "ElementAtOrDefaultAsync":
                 return site.SupportedAfterSelect(ElementAtKind(method.Name.Substring(0, method.Name.Length - "Async".Length)), isAsync: true);
             case Family.EntityFramework when method.Name is "ToListAsync" or "ToArrayAsync":
@@ -1054,9 +1072,16 @@ internal static partial class CallSiteAnalyzer
         };
         return count > 0 && parameters.Length == count && IsPredicate(parameters[1].Type)
             && name is "First" or "FirstOrDefault" or "Last" or "LastOrDefault" or "Single" or "SingleOrDefault" or "Any" or "Count" or "LongCount"
+                or "All"
                 ? (TerminalKind(name), family == Family.EntityFramework)
                 : null;
     }
+
+    // A value a column holds, rather than an object of several members, such as an anonymous type of one member.
+    private static bool IsColumnValue(ITypeSymbol type)
+        => type is { IsAnonymousType: false, IsTupleType: false }
+            && (type.IsValueType || type.SpecialType == SpecialType.System_String
+                || type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte } || ConvertedTypes.Contains(type));
 
     private static OperatorKind ElementAtKind(string name)
         => name == "ElementAt" ? OperatorKind.ElementAt : OperatorKind.ElementAtOrDefault;
@@ -1070,6 +1095,7 @@ internal static partial class CallSiteAnalyzer
         "Single" => OperatorKind.Single,
         "SingleOrDefault" => OperatorKind.SingleOrDefault,
         "Any" => OperatorKind.Any,
+        "All" => OperatorKind.All,
         "Count" => OperatorKind.Count,
         _ => OperatorKind.LongCount,
     };

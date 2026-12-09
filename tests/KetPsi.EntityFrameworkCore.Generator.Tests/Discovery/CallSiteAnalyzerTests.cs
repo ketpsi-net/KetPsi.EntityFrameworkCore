@@ -118,6 +118,31 @@ public sealed class CallSiteAnalyzerTests
         Assert.Equal(isAsync, site?.IsAsync);
     }
 
+    [Theory]
+    [InlineData("db.Blogs.All(b => b.IsActive)", "All", "All", false)]
+    [InlineData("db.Blogs.Where(b => b.Rating > 1).AllAsync(b => b.IsActive)", "AllAsync", "All", true)]
+    [InlineData("db.Blogs.Select(b => new { b.Name, b.Rating }).All(x => x.Rating > 1)", "All", "All", false)]
+    [InlineData("db.Blogs.Contains(new Blog())", "Contains", "Contains", false)]
+    [InlineData("db.Blogs.ContainsAsync(new Blog())", "ContainsAsync", "Contains", true)]
+    [InlineData("db.Blogs.Select(b => b.Name).Contains(\"a\")", "Contains", "Contains", false)]
+    [InlineData("db.Blogs.Select(b => b.Rating + 1).ContainsAsync(2)", "ContainsAsync", "Contains", true)]
+    public void Analyze_AllAndContains_AreSupported(string expression, string operatorName, string kind, bool isAsync)
+    {
+        var site = AnalyzeSingle(expression, operatorName);
+
+        Assert.Null(site?.Diagnostic);
+        Assert.Equal(kind, site?.Operator?.ToString());
+        Assert.Equal(isAsync, site?.IsAsync);
+    }
+
+    [Fact]
+    public void Analyze_ContainsOfAnObjectProjection_ReportsKP1007()
+    {
+        var site = AnalyzeSingle("db.Blogs.Select(b => new { b.Name }).Contains(new { Name = \"a\" })", "Contains");
+
+        Assert.Equal("KP1007", site?.Diagnostic?.Descriptor.Id);
+    }
+
     [Fact]
     public void Analyze_UnsupportedOperator_HasDiagnosticAndNoOperator()
     {

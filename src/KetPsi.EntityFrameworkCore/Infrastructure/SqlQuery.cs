@@ -1077,6 +1077,31 @@ public static class SqlQuery
         => QueryRunner.AnyAsync(ToSqlQueryable(source), cancellationToken);
 
     /// <summary>
+    /// Returns whether every row matches the predicate: <c>All</c>, which is whether no row fails it, as EF Core writes
+    /// it with <c>NOT EXISTS</c>.
+    /// </summary>
+    public static bool All<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source, PredicateTemplate predicate, object?[] values)
+        where T : class
+        => !Any(Where(source, new NotTemplate(predicate), values));
+
+    /// <summary>Returns whether every row matches the predicate: <c>AllAsync</c>.</summary>
+    public static async Task<bool> AllAsync<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(
+        IQueryable<T> source, PredicateTemplate predicate, object?[] values, CancellationToken cancellationToken = default)
+        where T : class
+        => !await AnyAsync(Where(source, new NotTemplate(predicate), values), cancellationToken).ConfigureAwait(false);
+
+    /// <summary>Returns whether the query has the entity, compared by key as EF Core compares it: <c>Contains</c>.</summary>
+    public static bool Contains<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(IQueryable<T> source, T? item)
+        where T : class
+        => QueryRunner.Contains(ToSqlQueryable(source), item);
+
+    /// <summary>Returns whether the query has the entity: <c>ContainsAsync</c>.</summary>
+    public static Task<bool> ContainsAsync<[DynamicallyAccessedMembers(EntityMembers.Required)] T>(
+        IQueryable<T> source, T? item, CancellationToken cancellationToken = default)
+        where T : class
+        => QueryRunner.ContainsAsync(ToSqlQueryable(source), item, cancellationToken);
+
+    /// <summary>
     /// Starts a query from SQL: <c>FromSql</c> and <c>FromSqlInterpolated</c>. Each interpolated value becomes a
     /// parameter, or is the <see cref="System.Data.Common.DbParameter"/> it is.
     /// </summary>

@@ -759,6 +759,10 @@ internal static class InterceptorEmitter
             var filtered = $"{SqlProjection}.Where(query, {template}, {Values(predicate)})";
             var result = site.Operator == OperatorKind.Where
                 ? filtered
+                : site.Operator == OperatorKind.All
+                    ? site.IsAsync
+                        ? $"{SqlProjection}.AllAsync(query, {template}, {Values(predicate)}, {parameters[parameters.Count - 1].Name})"
+                        : $"{SqlProjection}.All(query, {template}, {Values(predicate)})"
                 : site.IsAsync
                     ? $"{SqlProjection}.{site.Operator}{AsyncSuffix}({filtered}, {parameters[parameters.Count - 1].Name})"
                     : $"{SqlProjection}.{site.Operator}({filtered})";
@@ -785,6 +789,8 @@ internal static class InterceptorEmitter
                 propertyPath: null,
                 aggregate),
             OperatorKind.ElementAt or OperatorKind.ElementAtOrDefault => ElementAt(SqlProjection, site, "query"),
+            OperatorKind.Contains when site.IsAsync => $"{SqlProjection}.ContainsAsync(query, {parameters[1].Name}, {parameters[parameters.Count - 1].Name})",
+            OperatorKind.Contains => $"{SqlProjection}.Contains(query, {parameters[1].Name})",
             _ when site.IsAsync => $"{SqlProjection}.{site.Operator}{AsyncSuffix}(query, {parameters[parameters.Count - 1].Name})",
             _ => $"{SqlProjection}.{site.Operator}(query)",
         };
@@ -1059,6 +1065,14 @@ internal static class InterceptorEmitter
                     : $"{SqlQuery}.IgnoreQueryFilters({source})";
             case OperatorKind.ElementAt or OperatorKind.ElementAtOrDefault:
                 return ElementAt(SqlQuery, site, source);
+            case OperatorKind.All:
+                return site.IsAsync
+                    ? $"{SqlQuery}.AllAsync({source}, {template}, {values}, {parameters[parameters.Count - 1].Name})"
+                    : $"{SqlQuery}.All({source}, {template}, {values})";
+            case OperatorKind.Contains:
+                return site.IsAsync
+                    ? $"{SqlQuery}.ContainsAsync({source}, {parameters[1].Name}, {parameters[parameters.Count - 1].Name})"
+                    : $"{SqlQuery}.Contains({source}, {parameters[1].Name})";
             default:
                 // Terminals; a predicate becomes a Where before the terminal.
                 var query = site.HasPredicate ? $"{SqlQuery}.Where({source}, {template}, {values})" : source;

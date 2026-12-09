@@ -1111,6 +1111,41 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("ElementAtOrDefaultProjectedAsync", [400]);
         cases.Add("ElementAtOfPage", []);
 
+        cases.Add("AllRated", [1]);
+        cases.Add("AllRated", [2]);
+        cases.Add("AllViewsAbove", [5]);
+        cases.Add("AllViewsAbove", [-1]);
+        cases.Add("AllActiveAsync", [4]);
+        cases.Add("AllActiveAsync", [5]);
+        cases.Add("AllOfProjection", [1]);
+        cases.Add("AllOfProjection", [3]);
+        cases.Add("AllOfPage", []);
+        cases.Add("AllOfPosts", ["nope"]);
+        cases.Add("AllOfPosts", ["alpha"]);
+        cases.Add("ContainsBlog", [1]);
+        cases.Add("ContainsBlog", [4]);
+        cases.Add("ContainsBlog", [9]);
+        cases.Add("ContainsBlogAsync", [4]);
+        cases.Add("ContainsBlogAsync", [1]);
+        cases.Add("ContainsName", ["Beta"]);
+        cases.Add("ContainsName", ["beta"]);
+        cases.Add("ContainsName", ["theta"]);
+        cases.Add("ContainsViews", [40]);
+        cases.Add("ContainsViews", [null]);
+        cases.Add("ContainsViews", [300]);
+        cases.Add("ContainsIdOfPageAsync", [3]);
+        cases.Add("ContainsIdOfPageAsync", [1]);
+        cases.Add("ContainsDistinctBlog", [1]);
+        cases.Add("ContainsDistinctBlog", [99]);
+        cases.Add("ContainsComputed", [51]);
+        cases.Add("ContainsComputed", [50]);
+        cases.Add("ContainsNavigationName", ["alpha"]);
+        cases.Add("ContainsNavigationName", ["zz"]);
+        cases.Add("ContainsPriority", [Priority.Low]);
+        cases.Add("ContainsPriority", [Priority.Normal]);
+        cases.Add("ContainsTicketId", [4]);
+        cases.Add("ContainsTicketId", [40]);
+
         // Where and Select on the rows of a group with an element selector.
         cases.Add("GroupElementsFiltered", [102]);
         cases.Add("GroupElementsSelected", []);

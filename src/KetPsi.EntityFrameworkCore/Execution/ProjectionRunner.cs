@@ -114,6 +114,13 @@ internal static class ProjectionRunner
     public static async Task<bool> AnyAsync<T>(ProjectedQueryable<T> query, CancellationToken cancellationToken)
         => Convert.ToBoolean(await ExecuteScalarAsync(query, QueryTerminal.Any, cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture);
 
+    // Contains is Any over the rows whose value is the given one.
+    public static bool Contains<T>(ProjectedQueryable<T> query, T value)
+        => Any(query.WithTail(new ContainsNode(query.Tail, [value])));
+
+    public static Task<bool> ContainsAsync<T>(ProjectedQueryable<T> query, T value, CancellationToken cancellationToken)
+        => AnyAsync(query.WithTail(new ContainsNode(query.Tail, [value])), cancellationToken);
+
     /// <summary>
     /// For each property name the reader was created with, its ordinal in the statement, which selects
     /// <see cref="ProjectionNode.Columns"/> in order, then for each of its values, its ordinal after them.

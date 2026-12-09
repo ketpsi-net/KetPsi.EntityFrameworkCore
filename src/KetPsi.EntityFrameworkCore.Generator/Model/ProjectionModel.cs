@@ -60,6 +60,11 @@ internal sealed record ProjectionModel(
     public bool IsSingleColumn
         => PropertyPaths.Count + GroupValues.Count == 1 && EntityPaths.Count == 0 && Values.Count == 0 && Collections.Count == 0
             && !HasComputedValues;
+
+    /// <summary>Whether the projection is one value SQL reads or computes, which <c>Contains</c> compares.</summary>
+    public bool IsSingleValue
+        => PropertyPaths.Count + Values.Count == 1 && GroupValues.Count == 0 && EntityPaths.Count == 0 && Collections.Count == 0
+            && !HasComputedValues;
 }
 
 /// <summary>A member of a <c>Select</c> on groups that is a key part or aggregate as it is.</summary>

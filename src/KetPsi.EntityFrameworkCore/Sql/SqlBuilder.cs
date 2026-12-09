@@ -637,6 +637,21 @@ internal sealed class SqlBuilder
                 }
 
                 break;
+            case ContainsNode contains:
+                // The rows whose value is the given one; paged, distinct or grouped rows are a derived table first, so
+                // the condition reads what they select. A query of entities compares their key, as EF Core does.
+                WrapIf(State.HasPaging || State.Distinct || State.Keys is not null);
+                Materialize();
+                var compared = State.Columns
+                    ?? (_entity.PrimaryKey ?? throw new InvalidOperationException(ExceptionMessages.KeyReaderRequiresKey)).Select(p => RootColumn(p, State.Alias)).ToList();
+                for (var i = 0; i < compared.Count; i++)
+                {
+                    State.Predicates.Add(contains.Values[i] is { } value
+                        ? compared[i].Sql + " = " + AddParameter(value, compared[i].Converted)
+                        : compared[i].Sql + " IS NULL");
+                }
+
+                break;
             case TrackingNode or IgnoreQueryFiltersNode or IgnoreAutoIncludesNode or IncludeNode:
                 // Tracking doesn't change the SQL, ignored filters were already left out of the resolved filters, and
                 // includes are applied when the rows are read; scalar terminals ignore them, as in EF Core.

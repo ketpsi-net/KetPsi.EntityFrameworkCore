@@ -97,6 +97,12 @@ var page = await db.Blogs
 - `ElementAt(n)`, `ElementAtOrDefault(n)` and their `Async` versions, on the entities or after a `Select`, read the row
   at an index as EF Core does: the first row after `Skip(n)`, with `OFFSET` and `FETCH NEXT`. `ElementAt` past the end
   throws `InvalidOperationException`, and `ElementAtOrDefault` returns the default.
+- `All(predicate)` and `AllAsync`, on the entities or through a projection's members, as EF Core runs it: whether no
+  row fails the predicate (`NOT EXISTS` of the negated condition, so a null fails it).
+- `Contains(value)` and `ContainsAsync`: on the entities, compared by key (`db.Blogs.Contains(blog)`); after a `Select`
+  of one value, a column or a computed one (`db.Posts.Select(p => p.BlogId).Distinct().Contains(id)`), compared as
+  EF Core's `IN` over the query, a null value matching a null. Paging, `Distinct` and groups before it apply first.
+  `Contains` of a projection of several members is KP1007.
 - Aggregates: `Sum`, `Average`, `Min`, `Max` and their `Async` versions, with a selector that reads one property
   (`Sum(o => o.Total)`, `Max(p => p.Blog.Name)`) or after a `Select` of one property (`Select(o => o.Total).Sum()`).
   The SQL and the empty-set behavior are EF Core's: `Sum` of no rows is 0, a nullable or reference result is null, and
