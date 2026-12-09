@@ -784,6 +784,7 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
             { "GadgetDateParts", [] },
             { "GadgetDatesAdded", [3] },
             { "GadgetShippedParts", [] },
+            { "GadgetDaysSinceCaptured", [5] },
             { "GadgetShippedYearsNonNullable", [] },
             { "GadgetMath", [] },
             { "GadgetRoundingHalves", [] },

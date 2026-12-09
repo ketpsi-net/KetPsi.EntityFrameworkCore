@@ -413,6 +413,8 @@ internal sealed partial class ProjectionTranslator
             });
         }
 
+        NoteFunctionReceivers(expression);
+
         var index = _values.Count;
         _values.Add(template);
         return Hoist(ReadColumn(shape, $"{Ordinals}[{ValueOrdinalPlaceholder(index)}]", throughNavigation: true, asNullable));
@@ -521,9 +523,27 @@ internal sealed partial class ProjectionTranslator
             });
         }
 
+        NoteFunctionReceivers(expression);
+
         var index = _values.Count;
         _values.Add(template);
         return Hoist(ReadColumn(shape, $"{Ordinals}[{ValueOrdinalPlaceholder(index)}]", throughNavigation: true, asNullable));
+    }
+
+    // EF.Functions is a static property, which the runtime reads from the tree as a captured value, in source order,
+    // though no slot reads it: it is counted, so the variables after it keep their indexes.
+    private void NoteFunctionReceivers(ExpressionSyntax expression)
+    {
+        foreach (var access in expression.DescendantNodesAndSelf().OfType<MemberAccessExpressionSyntax>())
+        {
+            if (_model.GetSymbolInfo(access, _cancellationToken).Symbol is IPropertySymbol
+                {
+                    IsStatic: true, Name: "Functions", ContainingType: { Name: "EF", ContainingNamespace: { Name: "EntityFrameworkCore", ContainingNamespace.Name: "Microsoft" } },
+                })
+            {
+                _captureSpans.Add(access.SpanStart);
+            }
+        }
     }
 
     /// <summary>Replaces each capture placeholder in <paramref name="code"/> with its index in source order.</summary>
