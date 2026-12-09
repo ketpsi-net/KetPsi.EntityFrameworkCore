@@ -154,14 +154,25 @@ public sealed class CallSiteAnalyzerTests
 
     [Theory]
     [InlineData("db.Blogs.Union(new List<Blog>())", "Union")]
-    [InlineData("db.Blogs.Select(b => b.Id).Concat(new[] { 1, 2 })", "Concat")]
     [InlineData("db.Blogs.Select(b => b.Name).Except(db.Blogs.Select(b => b.Name), StringComparer.Ordinal)", "Except")]
     public void Analyze_SetOperationWithoutAQuery_IsAnUnsupportedOverload(string expression, string operatorName)
     {
         var site = AnalyzeSingle(expression, operatorName);
 
         Assert.Null(site?.Operator);
-        Assert.Contains("collection in memory", site?.Diagnostic?.ToDiagnostic().GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains("collection of values in memory", site?.Diagnostic?.ToDiagnostic().GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // EF Core sends values in memory as a parameter collection after a Select of one value.
+    [Theory]
+    [InlineData("db.Blogs.Select(b => b.Id).Concat(new[] { 1, 2 })", "Concat")]
+    [InlineData("db.Blogs.Select(b => b.Name).Union(new List<string> { \"a\" })", "Union")]
+    public void Analyze_SetOperationWithValues_IsSupported(string expression, string operatorName)
+    {
+        var site = AnalyzeSingle(expression, operatorName);
+
+        Assert.NotNull(site?.Operator);
+        Assert.Null(site?.Diagnostic);
     }
 
     [Fact]

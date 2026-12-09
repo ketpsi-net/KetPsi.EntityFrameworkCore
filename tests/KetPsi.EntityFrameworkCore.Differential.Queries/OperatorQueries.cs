@@ -105,6 +105,20 @@ public static partial class Queries
 
     public static bool ExceptContains(DiffDb db, int rating) => db.Blogs.Select(b => b.Rating).Except(db.Posts.Select(p => p.BlogId)).Contains(rating);
 
+    public static List<int> ConcatValues(DiffDb db, int rating, List<int> ids) => db.Blogs.Where(b => b.Rating > rating).Select(b => b.Id).Concat(ids).ToList();
+
+    public static List<int> UnionValues(DiffDb db, int rating, List<int> ids) => db.Blogs.Where(b => b.Rating > rating).Select(b => b.Id).Union(ids).ToList();
+
+    public static List<int> IntersectValues(DiffDb db, int rating, int[] ids) => db.Blogs.Where(b => b.Rating > rating).Select(b => b.Id).Intersect(ids).ToList();
+
+    public static List<int> ExceptValues(DiffDb db, int rating, int[] ids) => db.Blogs.Where(b => b.Rating > rating).Select(b => b.Id).Except(ids).ToList();
+
+    public static int UnionNamesCount(DiffDb db, List<string?> names) => db.Blogs.Select(b => b.Name).Union(names).Count();
+
+    public static int ConcatValuesDistinct(DiffDb db, List<int> ids) => db.Blogs.Select(b => b.Rating).Concat(ids).Distinct().Count();
+
+    public static List<TicketId> UnionConvertedValues(DiffDb db, List<TicketId> ids) => db.Tickets.Select(t => t.Id).Union(ids).ToList();
+
     public static object GroupComputedElementRows(DiffDb db, int limit)
         => db.Blogs.GroupBy(b => b.Status, b => b.Rating * 2).Select(g => new { g.Key, Big = g.Where(v => v > limit).OrderBy(v => v).ToList() }).OrderBy(x => x.Key).ToList();
 

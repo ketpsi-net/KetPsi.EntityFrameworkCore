@@ -47,8 +47,8 @@ internal sealed class IgnoredQueryFilters
                 case JoinNode join:
                     all |= Collect(join.Inner, keys);
                     break;
-                case SetOperationNode set:
-                    all |= Collect(set.Other, keys);
+                case SetOperationNode { Other: { } other }:
+                    all |= Collect(other, keys);
                     break;
             }
         }

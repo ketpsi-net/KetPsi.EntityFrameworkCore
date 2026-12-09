@@ -468,8 +468,8 @@ internal sealed class SqlBuilder
                     }
 
                     break;
-                case SetOperationNode set:
-                    foreach (var other in RawSources(Chain(set.Other)))
+                case SetOperationNode { Other: { } otherTail }:
+                    foreach (var other in RawSources(Chain(otherTail)))
                     {
                         yield return other;
                     }
@@ -722,6 +722,12 @@ internal sealed class SqlBuilder
     private void ApplySetOperation(SetOperationNode set)
     {
         var left = RenderSetOperand();
+        if (set.Other is null)
+        {
+            CombineWithValues(set, left);
+            return;
+        }
+
         var otherNodes = Chain(set.Other);
         var otherType = ((RootNode)otherNodes[0]).EntityType;
         var otherEntity = otherType == _entity.ClrType ? _entity : Bind(otherType);
@@ -734,13 +740,7 @@ internal sealed class SqlBuilder
             throw new NotSupportedException(ExceptionMessages.SetOperationShapes);
         }
 
-        var keyword = set.Operation switch
-        {
-            SetOperation.Union => "UNION",
-            SetOperation.Concat => "UNION ALL",
-            SetOperation.Intersect => "INTERSECT",
-            _ => "EXCEPT",
-        };
+        var keyword = SetKeyword(set.Operation);
         var outer = new SelectState("(" + left.Sql + " " + keyword + " " + right.Sql + ")", NextAlias(), isDerived: true);
         if (left.Columns is not null)
         {
@@ -750,6 +750,41 @@ internal sealed class SqlBuilder
 
         _state = outer;
     }
+
+    /// <summary>
+    /// Combines a projection of one value with values in memory: a table of them, each one a parameter typed as the
+    /// column, as EF Core sends a parameter collection.
+    /// </summary>
+    private void CombineWithValues(SetOperationNode set, (string Sql, List<SqlColumn> Selected, IReadOnlyList<string> Names, IReadOnlyList<SqlColumn>? Columns) left)
+    {
+        if (left.Columns is not { Count: 1 })
+        {
+            throw new NotSupportedException(ExceptionMessages.SetOperationShapes);
+        }
+
+        var name = _dialect.QuoteIdentifier(left.Names[0]);
+        var alias = NextAlias();
+        var rows = new List<string>();
+        foreach (var value in set.Values!)
+        {
+            rows.Add("(" + (value is null ? "NULL" : AddParameter(value, left.Selected[0].Converted)) + ")");
+        }
+
+        var right = rows.Count == 0
+            ? "SELECT " + alias + "." + name + " FROM (SELECT NULL AS " + name + ") AS " + alias + " WHERE 0 = 1"
+            : "SELECT " + alias + "." + name + " FROM (VALUES " + string.Join(", ", rows) + ") AS " + alias + " (" + name + ")";
+        var outer = new SelectState("(" + left.Sql + " " + SetKeyword(set.Operation) + " " + right + ")", NextAlias(), isDerived: true);
+        outer.Columns = [new SqlColumn(outer.Alias + "." + name, left.Names[0], Converted: left.Selected[0].Converted)];
+        _state = outer;
+    }
+
+    private static string SetKeyword(SetOperation operation) => operation switch
+    {
+        SetOperation.Union => "UNION",
+        SetOperation.Concat => "UNION ALL",
+        SetOperation.Intersect => "INTERSECT",
+        _ => "EXCEPT",
+    };
 
     /// <summary>
     /// The SELECT of a set operation's operand: its entity's columns, or its projection's, which can only be columns

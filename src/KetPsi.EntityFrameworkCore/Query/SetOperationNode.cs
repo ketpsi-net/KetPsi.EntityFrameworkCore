@@ -23,10 +23,17 @@ internal enum SetOperation
 /// </summary>
 /// <param name="parent">The node before it.</param>
 /// <param name="operation">The set operation.</param>
-/// <param name="other">The tail of the other query.</param>
-internal sealed class SetOperationNode(QueryNode parent, SetOperation operation, QueryNode other) : QueryNode(parent)
+/// <param name="other">The tail of the other query, or <see langword="null"/> for values in memory.</param>
+/// <param name="values">
+/// For a projection of one value, the values in memory the rows are combined with, enumerated when the query runs, as
+/// EF Core sends them.
+/// </param>
+internal sealed class SetOperationNode(QueryNode parent, SetOperation operation, QueryNode? other, System.Collections.IEnumerable? values = null)
+    : QueryNode(parent)
 {
     public SetOperation Operation { get; } = operation;
 
-    public QueryNode Other { get; } = other;
+    public QueryNode? Other { get; } = other;
+
+    public System.Collections.IEnumerable? Values { get; } = values;
 }

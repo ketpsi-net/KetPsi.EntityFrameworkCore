@@ -95,7 +95,7 @@ public static class SqlProjection
         return query.WithTail(new ReverseOrderNode(query.Tail, nameof(Queryable.Reverse)));
     }
 
-    /// <summary>Appends <c>Union</c>: the distinct results of both queries.</summary>
+    /// <summary>Appends <c>Union</c>: the distinct results of both queries, or of the query and values in memory.</summary>
     public static IQueryable<T> Union<T>(IQueryable<T> source, IEnumerable<T> other) => Combine(source, other, SetOperation.Union);
 
     /// <summary>Appends <c>Concat</c>: the results of both queries.</summary>
@@ -109,9 +109,13 @@ public static class SqlProjection
 
     private static IQueryable<T> Combine<T>(IQueryable<T> source, IEnumerable<T> other, SetOperation operation)
     {
+        ArgumentNullException.ThrowIfNull(other);
+
+        // Values in memory are a table of parameters, as EF Core sends a collection.
         var query = ToProjected(source);
-        var otherQuery = ToProjected(other as IQueryable<T> ?? throw new NotSupportedException(ExceptionMessages.SetOperationShapes));
-        return query.WithTail(new SetOperationNode(query.Tail, operation, otherQuery.Tail));
+        return other is IQueryable<T> otherSource
+            ? query.WithTail(new SetOperationNode(query.Tail, operation, ToProjected(otherSource).Tail))
+            : query.WithTail(new SetOperationNode(query.Tail, operation, other: null, other));
     }
 
     /// <summary>Appends <c>DefaultIfEmpty</c>: the results, or one default when there are none.</summary>

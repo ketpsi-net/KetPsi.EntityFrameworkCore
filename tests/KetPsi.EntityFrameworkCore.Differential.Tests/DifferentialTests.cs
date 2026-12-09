@@ -1182,6 +1182,16 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("GroupCapturedKeyCount", [3]);
         cases.Add("GroupCapturedKeyAnonymous", [2]);
         cases.Add("GroupCapturedKeyDerived", [2]);
+        cases.Add("ConcatValues", [3, new List<int> { 1, 2, 99 }]);
+        cases.Add("ConcatValues", [100, new List<int>()]);
+        cases.Add("UnionValues", [3, new List<int> { 1, 2, 99 }]);
+        cases.Add("IntersectValues", [3, new[] { 1, 2, 99 }]);
+        cases.Add("IntersectValues", [3, Array.Empty<int>()]);
+        cases.Add("ExceptValues", [3, new[] { 1, 2, 99 }]);
+        cases.Add("ExceptValues", [3, Array.Empty<int>()]);
+        cases.Add("UnionNamesCount", [new List<string?> { "x", "alpha", null }]);
+        cases.Add("ConcatValuesDistinct", [new List<int> { 9, 4, 1 }]);
+        cases.Add("UnionConvertedValues", [new List<TicketId> { new(1), new(42) }]);
         cases.Add("UnionBlogs", [4]);
         cases.Add("UnionTracked", [4]);
         cases.Add("UnionWhereCount", [3]);

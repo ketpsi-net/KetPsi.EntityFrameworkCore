@@ -113,8 +113,11 @@ var page = await db.Blogs
   `DefaultIfEmpty()`).
 - `Union`, `Concat`, `Intersect` and `Except` of two queries of the context, on the entities or after a `Select`, as
   EF Core writes them: `UNION`, `UNION ALL`, `INTERSECT` and `EXCEPT` in a derived table that the operators after it
-  read, such as `db.Blogs.Where(...).Union(db.Blogs.Where(...)).OrderBy(b => b.Name)`. The other sequence must be a
-  query, such as `db.Posts.Select(p => p.Title)`, not a list in memory, and a comparer overload is KP1001. Both sides
+  read, such as `db.Blogs.Where(...).Union(db.Blogs.Where(...)).OrderBy(b => b.Name)`. The other sequence is a
+  query, such as `db.Posts.Select(p => p.Title)`, or after a `Select` of one value a collection of values in memory
+  (`db.Blogs.Select(b => b.Id).Concat(ids)`), sent as parameters, as EF Core sends a parameter collection. A list of
+  entities and a comparer overload are KP1001, as EF Core can't translate them either. After a set operation on a
+  projection, only `Skip`, `Take`, `Distinct`, aggregates and terminals follow (KP1007). Both sides
   must select the same columns: one entity type, or projections of members read from columns and computed values, matched
   by position; a projection of an entity or of a collection throws `NotSupportedException`. `IgnoreQueryFilters()` on
   either side applies to both, as in EF Core.

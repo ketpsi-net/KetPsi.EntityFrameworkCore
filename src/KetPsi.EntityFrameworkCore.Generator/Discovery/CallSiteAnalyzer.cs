@@ -23,7 +23,7 @@ internal static partial class CallSiteAnalyzer
     private const string ReasonRangeCount = "only an int count is supported";
     private const string ReasonDefaultValue = "overloads with a default value are not supported";
     private const string ReasonSetOperationSource =
-        "the other sequence must be a query of the context, such as db.Blogs.Where(...), not a collection in memory, and without a comparer";
+        "the other sequence must be a query of the context, such as db.Blogs.Where(...), or after a Select of one value a collection of values in memory, and without a comparer, as EF Core translates it";
     private const string ReasonAfterSelect =
         "only Skip, Take, Distinct, aggregates and terminals can follow Select, and Where, orderings, Select, Join and predicates only when they read its entity and column members before any paging; filter and order the entities before it";
     private const string ReasonDistinctComputed =
@@ -550,7 +550,9 @@ internal static partial class CallSiteAnalyzer
             case Family.Queryable when method.Name == "Reverse":
                 return site.SupportedAfterSelect(OperatorKind.Reverse);
             case Family.Queryable when method.Name is "Union" or "Concat" or "Intersect" or "Except":
-                return site.ArgumentIsQuery(1) ? site.SupportedAfterSelect(SetOperationKind(method.Name)) : site.Overload(ReasonSetOperationSource);
+                return site.ArgumentIsQuery(1) || site.ArgumentIsValues(1)
+                    ? site.SupportedAfterSelect(SetOperationKind(method.Name))
+                    : site.Overload(ReasonSetOperationSource);
             case Family.Queryable when method.Name == "DefaultIfEmpty":
                 return parameters.Length == 1 ? site.SupportedAfterSelect(OperatorKind.DefaultIfEmpty) : site.Overload(ReasonDefaultValue);
             case Family.Queryable or Family.EntityFramework when method.Name is "Contains" or "ContainsAsync":
@@ -1596,6 +1598,29 @@ internal static partial class CallSiteAnalyzer
                 && (IsQueryable(type) || type.AllInterfaces.Any(IsQueryable));
 
             static bool IsQueryable(ITypeSymbol type) => type.OriginalDefinition.ToDisplayString() == "System.Linq.IQueryable<T>";
+        }
+
+        /// <summary>
+        /// Whether the argument of the parameter at <paramref name="ordinal"/> is a collection in memory of values a
+        /// column holds, such as a <c>List&lt;int&gt;</c>, and the method takes nothing else after it: EF Core sends it
+        /// as a parameter collection.
+        /// </summary>
+        public bool ArgumentIsValues(int ordinal)
+        {
+            var method = operation.TargetMethod.ReducedFrom ?? operation.TargetMethod;
+            if (method.Parameters.Length != ordinal + 1 || operation.TargetMethod.TypeArguments is not { Length: 1 } typeArguments
+                || !EntityShapeBuilder.IsReadableScalar(typeArguments[0]))
+            {
+                return false;
+            }
+
+            var argument = operation.Arguments.FirstOrDefault(a => a.Parameter?.Ordinal == ordinal)?.Value;
+            while (argument is IConversionOperation { IsImplicit: true } conversion)
+            {
+                argument = conversion.Operand;
+            }
+
+            return argument?.Type is { } type && !ArgumentIsQuery(ordinal);
         }
 
         // A rejected operator on a projection is reported when the projection is of an entity query.
