@@ -137,7 +137,7 @@ internal sealed class PredicateTranslator
 
         if (parameterSyntax is null
             || model.GetDeclaredSymbol(parameterSyntax, cancellationToken) is not { } parameter
-            || lambda.Body is not ExpressionSyntax body)
+            || lambda.BodyExpression() is not { } body)
         {
             return (null, Diagnostic(DiagnosticDescriptors.ExpressionNotSupported, lambda));
         }
@@ -173,7 +173,7 @@ internal sealed class PredicateTranslator
 
         if (parameterSyntax is null
             || model.GetDeclaredSymbol(parameterSyntax, cancellationToken) is not { } parameter
-            || lambda.Body is not ExpressionSyntax body)
+            || lambda.BodyExpression() is not { } body)
         {
             return (null, Diagnostic(DiagnosticDescriptors.OrderKeyNotSupported, lambda));
         }
@@ -284,7 +284,7 @@ internal sealed class PredicateTranslator
 
         if (parameterSyntax is null
             || model.GetDeclaredSymbol(parameterSyntax, cancellationToken) is not { } parameter
-            || lambda.Body is not ExpressionSyntax body)
+            || lambda.BodyExpression() is not { } body)
         {
             throw Fail(DiagnosticDescriptors.ExpressionNotSupported, lambda);
         }
@@ -319,7 +319,7 @@ internal sealed class PredicateTranslator
 
         if (parameterSyntax is null
             || model.GetDeclaredSymbol(parameterSyntax, cancellationToken) is not { } parameter
-            || lambda.Body is not ExpressionSyntax body)
+            || lambda.BodyExpression() is not { } body)
         {
             throw Fail(DiagnosticDescriptors.ExpressionNotSupported, lambda);
         }

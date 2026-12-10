@@ -1,7 +1,7 @@
 # KetPsi.EntityFrameworkCore
 
 [![NuGet](https://img.shields.io/nuget/v/KetPsi.EntityFrameworkCore.svg)](https://www.nuget.org/packages/KetPsi.EntityFrameworkCore/)
-[![.NET](https://img.shields.io/badge/.NET-8.0%20%7C%209.0%20%7C%2010.0-purple.svg?style=flat-square)](https://dotnet.microsoft.com/)
+[![.NET](https://img.shields.io/badge/.NET-9.0%20%7C%2010.0%20%7C%2011.0-purple.svg?style=flat-square)](https://dotnet.microsoft.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 
 **Plain EF Core LINQ that runs under Native AOT.**
@@ -31,7 +31,7 @@ to EF Core's runtime pipeline.
 | **[KetPsi.EntityFrameworkCore](./src/KetPsi.EntityFrameworkCore)** | Runtime, source generator and MSBuild settings. Comes with the dialect package. |
 
 ```bash
-dotnet add package KetPsi.EntityFrameworkCore.SqlServer --prerelease
+dotnet add package KetPsi.EntityFrameworkCore.SqlServer
 ```
 
 Targets `net9.0`, `net10.0` and `net11.0`, each with its own EF Core major version.
@@ -51,7 +51,7 @@ Targets `net9.0`, `net10.0` and `net11.0`, each with its own EF Core major versi
 
 ## Status
 
-Preview. Done: filtering and ordering on properties and values computed from them (through reference navigations
+Stable since 1.0.0. Supported: filtering and ordering on properties and values computed from them (through reference navigations
 too), `Any`, `All`, counts and aggregates of related collections, paging, terminals, `Find`,
 `ExecuteDelete`, `ExecuteUpdate`, `FromSql` and `SqlQuery`, query filters, tracking, identity resolution, `Include` / `ThenInclude` (chains and string paths too), `TagWith`, `AsAsyncEnumerable`,
 `Select` (properties, reference navigations, entities and computed members), `Distinct`, `Sum` / `Average` / `Min` /

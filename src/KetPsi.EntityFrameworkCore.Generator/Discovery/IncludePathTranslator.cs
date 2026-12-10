@@ -30,7 +30,7 @@ internal static class IncludePathTranslator
             _ => null,
         };
 
-        var body = lambda.Body as ExpressionSyntax;
+        var body = lambda.BodyExpression();
         var stripped = body is null ? null : PredicateTranslator.StripParentheses(body);
         if (parameterSyntax is not null
             && model.GetDeclaredSymbol(parameterSyntax, cancellationToken) is IParameterSymbol { Type: INamedTypeSymbol } parameter

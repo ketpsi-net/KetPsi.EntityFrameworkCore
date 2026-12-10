@@ -1,7 +1,7 @@
 # KetPsi.EntityFrameworkCore
 
 [![NuGet](https://img.shields.io/nuget/v/KetPsi.EntityFrameworkCore.svg)](https://www.nuget.org/packages/KetPsi.EntityFrameworkCore/)
-[![.NET](https://img.shields.io/badge/.NET-8.0%20%7C%209.0%20%7C%2010.0-purple.svg?style=flat-square)](https://dotnet.microsoft.com/)
+[![.NET](https://img.shields.io/badge/.NET-9.0%20%7C%2010.0%20%7C%2011.0-purple.svg?style=flat-square)](https://dotnet.microsoft.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 
 **Plain EF Core LINQ that runs under Native AOT.**
@@ -23,15 +23,14 @@ That is the whole API: you keep writing EF Core LINQ, in method syntax. The only
 (`from b in db.Blogs where ... select ...`) is a build error (KP1009), because interceptors cannot replace the calls
 the compiler makes for it.
 
-> **Preview.** Filtering, ordering, paging, tracking, `Include`/`ThenInclude`, projection (`Select`), `Distinct`,
-> aggregates, `GroupBy`, `Join` and the common terminals work today. Anything not supported yet is a
-> **build error** with a `KP` diagnostic, never a silent fallback to EF Core's runtime pipeline. Apps that don't
-> publish with Native AOT can opt in to let EF Core run those queries instead, each one reported as a warning.
+> A query KetPsi can't translate is a **build error** with a `KP` diagnostic, never a silent fallback to EF Core's
+> runtime pipeline. Apps that don't publish with Native AOT can opt in to let EF Core run those queries instead, each
+> one reported as a warning.
 
 ## Install
 
 ```bash
-dotnet add package KetPsi.EntityFrameworkCore.SqlServer --prerelease
+dotnet add package KetPsi.EntityFrameworkCore.SqlServer
 ```
 
 The SQL Server package brings in `KetPsi.EntityFrameworkCore`, which contains the runtime, the source generator and the
@@ -182,6 +181,8 @@ entity is read, a projected one too, unless the query calls `IgnoreAutoIncludes(
 navigations (`p.Blog.Owner.Name`, joined like an included reference) and entities (`p`, `p.Blog`). Projected entities
 are tracked, identity-resolved and given the includes below them, as in EF Core. A value through a missing optional
 navigation is null, and a non-nullable value type there throws as it does in EF Core unless it is cast to nullable.
+The null-forgiving operator (`c => c.Note!`) only silences the compiler, here and in every other lambda: the
+expression under it is translated as it is, as EF Core does.
 Computed members are computed in SQL when they can be translated, as EF Core computes them (`p.Title.ToUpper()`,
 `p.Created.Year`, `Math.Round(p.Price, 2)`), and otherwise in C# on the values read, as EF Core evaluates the rest of a
 final projection on the client; captured values are read each time the query runs. After `Select`, `Skip`, `Take`, `Distinct`, aggregates and terminals are allowed, and

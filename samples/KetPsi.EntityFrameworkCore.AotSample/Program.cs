@@ -867,6 +867,32 @@ await CheckAsync(
     },
     "True|True|True|True|True");
 
+var offset = 100;
+await CheckAsync(
+    "Operators after computed members and set operations, an element selector through a navigation, and a converter configured in a helper",
+    db =>
+    {
+        var products = db.Products.AsNoTracking().OrderBy(p => p.Id).ToList();
+        var reviews = db.Reviews.AsNoTracking().ToList();
+        var codes = db.Coupons.AsNoTracking().Select(c => c.Code).ToList();
+        var names = db.Products.Select(p => p.Name).Union(db.Coupons.Select(c => c.Code)).Where(n => n.StartsWith("D") || n.StartsWith("S")).OrderBy(n => n).ToList()
+            .SequenceEqual(products.Select(p => p.Name).Union(codes).Where(n => n.StartsWith('D') || n.StartsWith('S')).Order(StringComparer.Ordinal));
+        var doubled = db.Products.Select(p => new { p.Id, Twice = p.Price * 2 }).Where(x => x.Twice > 30).OrderBy(x => x.Twice).Select(x => x.Id).ToList()
+            .SequenceEqual(products.Where(p => p.Price * 2 > 30).OrderBy(p => p.Price).Select(p => p.Id));
+        var reviewed = db.Products.Select(p => new { p.Id, Count = p.Reviews.Count() }).Count(x => x.Count > 1)
+            == reviews.GroupBy(r => r.ProductId).Count(g => g.Count() > 1);
+        var mixed = db.Products.Select(p => new { p.Id, Label = p.Name.ToUpper() })
+            .Concat(db.Reviews.Select(r => new { Id = r.ProductId + offset, Label = r.Product.Name }))
+            .Where(x => x.Id > offset).Select(x => x.Label).ToList().Order(StringComparer.Ordinal)
+            .SequenceEqual(reviews.Select(r => products.Single(p => p.Id == r.ProductId).Name).Order(StringComparer.Ordinal));
+        var groups = db.Reviews.GroupBy(r => r.ProductId, r => r.Product.Price * factor)
+            .Select(g => new { g.Key, High = g.Count(v => v > 30) }).ToList()
+            .Sum(static g => g.High) == reviews.Count(r => products.Single(p => p.Id == r.ProductId).Price * factor > 30);
+        var notes = string.Join(",", db.Coupons.AsNoTracking().Where(c => c.Note != null).OrderBy(c => c.Code).Select(c => c.Note!).ToList().Select(static n => n.Text));
+        return Task.FromResult(Invariant($"{names}|{doubled}|{reviewed}|{mixed}|{groups}|{notes}"));
+    },
+    "True|True|True|True|True|games only,spring sale");
+
 var title = "dune";
 var cheapest = 10m;
 await CheckAsync(

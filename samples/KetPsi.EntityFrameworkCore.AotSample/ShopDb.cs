@@ -258,6 +258,9 @@ public sealed class ShopDb(DbContextOptions<ShopDb> options) : DbContext(options
         return builder.Options;
     }
 
+    private static void ConfigureNote(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder builder)
+        => builder.Property("Note").HasConversion(new ValueConverter<CouponNote, string>(n => n.Text, v => new CouponNote(v))).HasMaxLength(30);
+
     // Compiled models cannot contain query filters, so this model has none.
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -323,8 +326,10 @@ public sealed class ShopDb(DbContextOptions<ShopDb> options) : DbContext(options
             b.HasOne(c => c.Product).WithMany().HasForeignKey(c => c.ProductId);
             b.Navigation(c => c.Product).AutoInclude();
             b.Property(c => c.Terms).HasMaxLength(50);
-            b.Property(c => c.Note).HasConversion(n => n!.Text, v => new CouponNote(v)).HasMaxLength(30);
         });
+
+        // A converter configured in a helper on the non-generic builder, whose entity the build finds from the call.
+        ConfigureNote(modelBuilder.Entity(typeof(Coupon)));
 
         modelBuilder.Entity<Promotion>(b =>
         {

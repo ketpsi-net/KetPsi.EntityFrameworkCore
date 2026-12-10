@@ -13,7 +13,7 @@ unless a project that doesn't publish with Native AOT opts in with `KetPsiEfCore
 ## Setup
 
 ```bash
-dotnet add package KetPsi.EntityFrameworkCore.SqlServer --prerelease
+dotnet add package KetPsi.EntityFrameworkCore.SqlServer
 ```
 
 - That package depends on `KetPsi.EntityFrameworkCore` (runtime + generator + MSBuild props/targets). Nothing else to
@@ -336,6 +336,9 @@ var rows = await db.Posts
     .Take(20)
     .ToListAsync(ct);
 ```
+
+The null-forgiving operator (`Select(c => c.Note!)`, `OrderBy(b => b.Views!)`) is read through in every lambda, as
+EF Core reads it: it only silences the compiler.
 
 - The statement reads only the columns the lambda uses. Results can be anonymous types (nested too), records and
   other constructors, object initializers, `ValueTuple.Create(...)`, or a single member (`p => p.Title`).

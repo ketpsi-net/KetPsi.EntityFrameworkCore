@@ -1,14 +1,14 @@
 # KetPsi.EntityFrameworkCore.SqlServer
 
 [![NuGet](https://img.shields.io/nuget/v/KetPsi.EntityFrameworkCore.SqlServer.svg)](https://www.nuget.org/packages/KetPsi.EntityFrameworkCore.SqlServer/)
-[![.NET](https://img.shields.io/badge/.NET-8.0%20%7C%209.0%20%7C%2010.0-purple.svg?style=flat-square)](https://dotnet.microsoft.com/)
+[![.NET](https://img.shields.io/badge/.NET-9.0%20%7C%2010.0%20%7C%2011.0-purple.svg?style=flat-square)](https://dotnet.microsoft.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 
 The SQL Server dialect for [KetPsi.EntityFrameworkCore](https://www.nuget.org/packages/KetPsi.EntityFrameworkCore/):
 EF Core LINQ queries translated at build time and run on SQL Server, Native AOT friendly.
 
 ```bash
-dotnet add package KetPsi.EntityFrameworkCore.SqlServer --prerelease
+dotnet add package KetPsi.EntityFrameworkCore.SqlServer
 ```
 
 This is the only package an application needs. It depends on `KetPsi.EntityFrameworkCore`, which brings the runtime,

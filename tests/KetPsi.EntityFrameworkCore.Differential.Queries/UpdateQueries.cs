@@ -103,6 +103,9 @@ public static partial class Queries
             .Where(x => x.Doubled > 4)
             .ExecuteUpdate(s => s.SetProperty(x => x.g.Quantity, x => x.Doubled)));
 
+    public static object UpdateNullForgiving(DiffDb db, string suffix)
+        => Updated(db, () => db.Gadgets.Where(g => g.Code != null).ExecuteUpdate(s => s.SetProperty(g => g.Note!, g => g.Code! + suffix)));
+
     public static object UpdateCategoriesThroughProjection(DiffDb db, string suffix)
         => UpdatedWithCategories(db, () => db.Gadgets.Where(g => g.Quantity > 2).Select(g => g.Category).ExecuteUpdate(s => s.SetProperty(c => c.Name, c => c.Name + suffix)));
 

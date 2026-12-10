@@ -46,7 +46,7 @@ internal static class UpdateTranslator
         CancellationToken cancellationToken,
         IReadOnlyList<Alias>? aliases = null)
     {
-        if (Parameter(lambda, model, cancellationToken) is not { } parameter || lambda.Body is not ExpressionSyntax body
+        if (Parameter(lambda, model, cancellationToken) is not { } parameter || lambda.BodyExpression() is not { } body
             || model.GetOperation(body, cancellationToken) is not { } operation)
         {
             return (default, Diagnostic(lambda, ReasonChain));
@@ -85,7 +85,7 @@ internal static class UpdateTranslator
                     codes = [];
                     var valueParameter = Parameter(valueLambda, model, cancellationToken)!;
                     template = PredicateTranslator.TranslateProjectedValue(
-                        (ExpressionSyntax)valueLambda.Body, valueParameter, model, codes, cancellationToken, Operands(valueParameter, aliases, model, cancellationToken));
+                        valueLambda.BodyExpression()!, valueParameter, model, codes, cancellationToken, Operands(valueParameter, aliases, model, cancellationToken));
                 }
                 else
                 {
@@ -174,7 +174,7 @@ internal static class UpdateTranslator
         }
 
         var parameter = Parameter(lambda, model, cancellationToken);
-        if (lambda.Body is not ExpressionSyntax body
+        if (lambda.BodyExpression() is not { } body
             || model.GetOperation(body, cancellationToken) is not { } operation
             || Unwrapped(operation) is not IPropertyReferenceOperation { Instance: var instance, Property: var property })
         {

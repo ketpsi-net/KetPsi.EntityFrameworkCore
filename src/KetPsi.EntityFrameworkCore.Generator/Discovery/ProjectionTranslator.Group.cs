@@ -207,7 +207,7 @@ internal sealed partial class ProjectionTranslator
         LambdaExpressionSyntax lambda, GroupShape group, SemanticModel model, LocationInfo location, CancellationToken cancellationToken)
     {
         if (ForGroup(lambda, group, model, location, cancellationToken) is not { } translator
-            || lambda.Body is not ExpressionSyntax body
+            || lambda.BodyExpression() is not { } body
             || model.GetOperation(body, cancellationToken) is not { } operation)
         {
             return (null, Unsupported(lambda, ReasonLambda));
@@ -279,7 +279,7 @@ internal sealed partial class ProjectionTranslator
         LambdaExpressionSyntax lambda, GroupShape group, SemanticModel model, LocationInfo location, CancellationToken cancellationToken)
     {
         if (ForGroup(lambda, group, model, location, cancellationToken) is not { } translator
-            || lambda.Body is not ExpressionSyntax body
+            || lambda.BodyExpression() is not { } body
             || model.GetOperation(body, cancellationToken) is not { } operation)
         {
             return (null, Unsupported(lambda, ReasonLambda));
@@ -325,7 +325,7 @@ internal sealed partial class ProjectionTranslator
         LambdaExpressionSyntax lambda, ProjectionModel projection, INamedTypeSymbol entity, SemanticModel model, LocationInfo location, CancellationToken cancellationToken)
     {
         if (ForProjected(lambda, projection, entity, model, location, cancellationToken) is not { } translator
-            || lambda.Body is not ExpressionSyntax body)
+            || lambda.BodyExpression() is not { } body)
         {
             return (null, Unsupported(lambda, ReasonLambda));
         }
@@ -431,7 +431,7 @@ internal sealed partial class ProjectionTranslator
     {
         var node = lambda.Body as SyntaxNode ?? lambda;
         if (Parameters(lambda, model, cancellationToken) is not { Count: 1 } parameters
-            || lambda.Body is not ExpressionSyntax body
+            || lambda.BodyExpression() is not { } body
             || model.GetOperation(body, cancellationToken) is not { } operation)
         {
             return (null, KeyNotSupported(node));
@@ -807,7 +807,7 @@ internal sealed partial class ProjectionTranslator
         var slots = new List<string>();
         if (element.IsEntity || element.Path is not null || element.Members is not null
             || Parameters(lambda, model, cancellationToken) is not { Count: 1 } parameters
-            || lambda.Body is not ExpressionSyntax body
+            || lambda.BodyExpression() is not { } body
             || model.GetTypeInfo(body, cancellationToken).Type is not { } type
             || !EntityShapeBuilder.IsReadableScalar(type)
             || EntityShapeBuilder.NeedsConverter(type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : type))
@@ -839,7 +839,7 @@ internal sealed partial class ProjectionTranslator
     private static GroupElement ElementOf(LambdaExpressionSyntax lambda, INamedTypeSymbol entity, SemanticModel model, CancellationToken cancellationToken)
     {
         if (Parameters(lambda, model, cancellationToken) is not { Count: 1 } parameters
-            || lambda.Body is not ExpressionSyntax body
+            || lambda.BodyExpression() is not { } body
             || model.GetOperation(body, cancellationToken) is not { } operation)
         {
             return new GroupElement(IsEntity: false);
@@ -873,7 +873,7 @@ internal sealed partial class ProjectionTranslator
         LambdaExpressionSyntax lambda, INamedTypeSymbol entity, GroupElement projected, SemanticModel model, CancellationToken cancellationToken)
     {
         if (Parameters(lambda, model, cancellationToken) is not { Count: 1 } parameters
-            || lambda.Body is not ExpressionSyntax body
+            || lambda.BodyExpression() is not { } body
             || model.GetOperation(body, cancellationToken) is not { } operation)
         {
             return new GroupElement(IsEntity: false);
@@ -1324,7 +1324,7 @@ internal sealed partial class ProjectionTranslator
     {
         // The element a selector computes, aggregated as the database computes it.
         if (_group!.Element.HasValue && (selector is null
-            || selector.Body is ExpressionSyntax self && ParameterOf(selector) is { } own
+            || selector.BodyExpression() is { } self && ParameterOf(selector) is { } own
                 && _model.GetSymbolInfo(self, _cancellationToken).Symbol is IParameterSymbol read && SymbolEqualityComparer.Default.Equals(read, own)))
         {
             return GroupElementTemplate;
@@ -1332,7 +1332,7 @@ internal sealed partial class ProjectionTranslator
 
         if (selector is null || !_group!.Element.IsEntity
             || Parameters(selector, _model, _cancellationToken) is not { Count: 1 } parameters
-            || selector.Body is not ExpressionSyntax body
+            || selector.BodyExpression() is not { } body
             || _model.GetOperation(body, _cancellationToken) is not { } operation
             || PathOf(operation, parameters[0], _group.Entity) is { Path.Count: 1 })
         {
@@ -1352,7 +1352,7 @@ internal sealed partial class ProjectionTranslator
             path = element.Path ?? throw FailGroup(syntax, ReasonGroupElementSelector);
         }
         else if (Parameters(selector, _model, _cancellationToken) is not { Count: 1 } parameters
-            || selector.Body is not ExpressionSyntax body
+            || selector.BodyExpression() is not { } body
             || _model.GetOperation(body, _cancellationToken) is not { } operation)
         {
             throw FailGroup(selector, ReasonGroupSelector);
