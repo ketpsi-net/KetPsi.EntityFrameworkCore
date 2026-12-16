@@ -7,6 +7,10 @@
     <IsPackable>false</IsPackable>
     <!-- Test classes are public for xUnit but are not API. -->
     <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <!-- Tests aren't shipped, and the snapshot tests find their files through [CallerFilePath]: keep the real source
+         paths instead of the /_/ ones a CI build maps them to. -->
+    <ContinuousIntegrationBuild>false</ContinuousIntegrationBuild>
+    <DeterministicSourcePaths>false</DeterministicSourcePaths>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(IsKetPsiTestProject)' == 'true'">
