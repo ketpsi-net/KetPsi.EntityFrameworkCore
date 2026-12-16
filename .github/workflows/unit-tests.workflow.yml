@@ -8,60 +8,35 @@ on:
       - release/**
 
 jobs:
-  test-prerequisite:
-    runs-on: ubuntu-latest
-    outputs:
-      should_run_test: ${{ steps.check-branches.outputs.should_run_test }}
-    steps:
-      - name: CheckBranches
-        id: check-branches
-        run: |
-          if [[ ($GITHUB_BASE_REF == "main" && ! $GITHUB_HEAD_REF =~ release/*) ||
-               ($GITHUB_BASE_REF == "dev" && $GITHUB_HEAD_REF != "main" && ! $GITHUB_HEAD_REF =~ release/*) ||
-               ($GITHUB_BASE_REF =~ release/* && $GITHUB_HEAD_REF != "main" && $GITHUB_HEAD_REF != "dev") ]]; then
-             echo "should_run_test=true" >> $GITHUB_OUTPUT
-          else
-             echo "should_run_test=false" >> $GITHUB_OUTPUT
-          fi
+  flow:
+    uses: ketpsi-net/Workflows/.github/workflows/branch-flow.yml@v2
 
   # Linux, because the differential tests start SQL Server in Docker through Testcontainers.
+  # The tests run on Microsoft.Testing.Platform (global.json), so the VSTest TRX report and coverage are off.
   build-and-test:
-    runs-on: ubuntu-latest
-    needs: [test-prerequisite]
-    if: needs.test-prerequisite.outputs.should_run_test == 'true'
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: |
-            9.0.x
-            10.0.x
-          global-json-file: global.json
-
-      - name: Restore
-        run: dotnet restore
-
-      - name: Build
-        run: dotnet build --no-restore --configuration Release
-
-      - name: Test
-        run: dotnet test --no-build --configuration Release
-
-      - name: Pack
-        run: dotnet pack --no-build --configuration Release --output artifacts/packages
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: packages
-          path: artifacts/packages/*.nupkg
+    needs: flow
+    if: needs.flow.outputs.should-run == 'true'
+    uses: ketpsi-net/Workflows/.github/workflows/dotnet-tests.yml@v2
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+    with:
+      runs-on: ubuntu-latest
+      dotnet-version: |
+        9.0.x
+        10.0.x
+      global-json-file: global.json
+      report: false
+      coverage: false
+      pack: true
 
   # Publishes the sample with Native AOT, checks its trim and AOT warnings against the baseline, and runs it.
   # Windows, because the baselines are for win-x64 and the runner has SQL Server LocalDB to run the sample against.
   aot:
     runs-on: windows-2022
-    needs: [test-prerequisite]
-    if: needs.test-prerequisite.outputs.should_run_test == 'true'
+    needs: flow
+    if: needs.flow.outputs.should-run == 'true'
     strategy:
       fail-fast: false
       matrix:
