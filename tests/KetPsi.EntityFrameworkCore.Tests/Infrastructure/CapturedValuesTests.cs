@@ -27,6 +27,21 @@ public sealed class CapturedValuesTests
         Assert.Equal(["!", 7, (2, "x"), 9], CapturedValues.ReadAll(selector));
     }
 
+    // A local declared in a block gets a closure of its own, which reaches the outer variables through the outer closure.
+    [Theory]
+    [InlineData("x", "y")]
+    public void ReadAll_ReadsVariablesOfOuterScopesThroughNestedClosures(string prefix, string code)
+    {
+        var outer = 3;
+        {
+            var inner = "z";
+            Expression<Func<Blog, bool>> predicate = b => b.Name.StartsWith(prefix) && (b.Name == code || b.Name == inner)
+                && b.Rating > outer && b.Rating < _instanceLimit + s_limit;
+
+            Assert.Equal(["x", "y", "z", 3, 9, 7], CapturedValues.ReadAll(predicate));
+        }
+    }
+
     [Fact]
     public void ReadAll_WithoutCapturedValues_IsEmpty()
     {

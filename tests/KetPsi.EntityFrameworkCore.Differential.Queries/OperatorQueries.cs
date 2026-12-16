@@ -214,6 +214,42 @@ public static partial class Queries
     public static int IntersectComputedCount(DiffDb db)
         => db.Blogs.Select(b => new { b.Id, Twice = b.Rating * 2 }).Intersect(db.Blogs.Select(b => new { Id = b.Id, Twice = b.Rating + b.Rating })).Count();
 
+    public const string FallbackName = "eta";
+
+    // A captured local next to captured parameters, and a pattern variable captured by a second Where.
+    public static async Task<List<int>> CapturedLocalAndParametersAsync(DiffDb db, string prefix, string name, Status? status)
+    {
+        var fallback = FallbackName;
+        var query = db.Blogs.AsNoTracking().Where(b => b.IsActive && b.Name.StartsWith(prefix) && (b.Name == name || b.Name == fallback));
+        if (status is { } wanted)
+        {
+            query = query.Where(b => b.Status == wanted);
+        }
+
+        return await query.OrderBy(b => b.Rating).ThenBy(b => b.Id).Select(b => b.Id).ToListAsync();
+    }
+
+    // A local declared in an inner block lives in a closure of its own, which reaches the parameters through the
+    // method's closure.
+    public static async Task<List<int>> CapturedLocalInBlockAsync(DiffDb db, string prefix, string name, Status? status)
+    {
+        try
+        {
+            var fallback = FallbackName;
+            var query = db.Blogs.AsNoTracking().Where(b => b.IsActive && b.Name.StartsWith(prefix) && (b.Name == name || b.Name == fallback));
+            if (status is { } wanted)
+            {
+                query = query.Where(b => b.Status == wanted && b.Name != name);
+            }
+
+            return await query.OrderBy(b => b.Rating).ThenBy(b => b.Id).Select(b => b.Id).ToListAsync();
+        }
+        catch (InvalidOperationException)
+        {
+            throw;
+        }
+    }
+
     // The null-forgiving operator only silences the compiler; the expression under it is translated as it is.
     public static List<string> NullForgivingSelect(DiffDb db) => db.Gadgets.Where(g => g.Code != null).OrderBy(g => g.Code!).Select(g => g.Code!).ToList();
 
