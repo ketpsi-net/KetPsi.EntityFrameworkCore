@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 
 namespace KetPsi.EntityFrameworkCore.Infrastructure;
 
@@ -75,7 +76,7 @@ public static class CapturedValues
 
         protected override Expression VisitMember(MemberExpression node)
         {
-            if (node.Expression is null or ConstantExpression)
+            if (node.Expression is null || IsClosure(node.Expression))
             {
                 Values.Add(Read(node));
                 return node;
@@ -83,5 +84,14 @@ public static class CapturedValues
 
             return base.VisitMember(node);
         }
+
+        // A closure is a constant, or a closure of an outer scope that a closure of an inner one points to: a local
+        // declared in a block (try, if, { }) gets a closure of its own, which reaches the variables of the scopes
+        // around it through a field the compiler generates.
+        private static bool IsClosure(Expression expression)
+            => expression is ConstantExpression
+               || expression is MemberExpression { Member: FieldInfo field, Expression: { } owner }
+                  && field.FieldType.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false)
+                  && IsClosure(owner);
     }
 }

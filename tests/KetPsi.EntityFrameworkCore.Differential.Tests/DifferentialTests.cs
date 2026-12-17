@@ -1189,6 +1189,11 @@ public sealed class DifferentialTests(SqlServerFixture fixture)
         cases.Add("NullForgivingMembers", []);
         cases.Add("NullForgivingGroups", []);
         cases.Add("NullForgivingMax", []);
+        cases.Add("CapturedLocalAndParametersAsync", ["e", "epsilon", Status.Published]);
+        cases.Add("CapturedLocalAndParametersAsync", ["e", "epsilon", null]);
+        cases.Add("CapturedLocalAndParametersAsync", ["", "Alpha", Status.Draft]);
+        cases.Add("CapturedLocalInBlockAsync", ["e", "epsilon", Status.Published]);
+        cases.Add("CapturedLocalInBlockAsync", ["e", "epsilon", null]);
         cases.Add("UpdateNullForgiving", ["!"]);
         cases.Add("UnionComputedMembers", [2]);
         cases.Add("ConcatComputedEachSide", []);

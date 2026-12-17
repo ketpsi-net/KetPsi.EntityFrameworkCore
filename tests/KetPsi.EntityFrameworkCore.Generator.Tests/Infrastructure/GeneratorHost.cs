@@ -33,7 +33,9 @@ internal static class GeneratorHost
 
     public static CSharpCompilation Compile(string assemblyName, string source, string? excludedAssembly, params MetadataReference[] extraReferences)
     {
-        var tree = CSharpSyntaxTree.ParseText(source, ParseOptions, TestFilePath);
+        // The sources are raw string literals, which take the line endings of the checkout (CRLF on Windows with
+        // core.autocrlf, LF on Linux); interceptor locations hash the text, so the snapshots need the same text on both.
+        var tree = CSharpSyntaxTree.ParseText(source.Replace("\r\n", "\n", StringComparison.Ordinal), ParseOptions, TestFilePath);
         var references = References.Value.Where(r => excludedAssembly is null
             || !string.Equals(Path.GetFileName(((PortableExecutableReference)r).FilePath), excludedAssembly, StringComparison.OrdinalIgnoreCase));
         var compilation = CSharpCompilation.Create(
